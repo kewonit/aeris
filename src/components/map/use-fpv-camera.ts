@@ -182,8 +182,15 @@ export function useFpvCamera(
     const onProjectionChange = () => {
       try {
         map.setSky(fpvSky(map));
-      } catch {
-        /* The style is still loading in. */
+      } catch (error) {
+        // Only MapLibre's refusal while the style loads in is expected.
+        // isStyleLoaded() can't tell it apart: it is false whenever tiles
+        // are loading, as they nearly always are mid-zoom.
+        const loadingIn =
+          error instanceof Error && /not done loading/i.test(error.message);
+        if (!loadingIn) {
+          console.error("[aeris] First person sky failed:", error);
+        }
       }
     };
     map.on("projectiontransition", onProjectionChange);
