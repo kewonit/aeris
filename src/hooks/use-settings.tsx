@@ -323,10 +323,17 @@ export function useSettings() {
 export function SettingsProvider({
   children,
   overrides,
+  pageDefaults,
 }: {
   children: ReactNode;
   /** Settings a page fixes for itself, over the visitor's saved ones. Keep it stable. */
   overrides?: Partial<Settings>;
+  /**
+   * Settings a page starts with instead of the visitor's saved ones, which
+   * the visitor can still change there. Those changes last the visit and
+   * aren't saved, so they don't carry over to other pages. Keep it stable.
+   */
+  pageDefaults?: Partial<Settings>;
 }) {
   const hydrated = useSyncExternalStore(
     subscribeNoop,
@@ -335,10 +342,16 @@ export function SettingsProvider({
   );
 
   const [override, setOverride] = useState<Settings | undefined>();
+  const [page, setPage] = useState<Partial<Settings> | undefined>(pageDefaults);
   const saved = override ?? hydrated;
   const settings = useMemo(
-    () => (overrides ? { ...saved, ...overrides } : saved),
-    [saved, overrides],
+    () =>
+      overrides || page ? { ...saved, ...page, ...overrides } : saved,
+    [saved, page, overrides],
+  );
+  const pageKeys = useMemo(
+    () => new Set(Object.keys(pageDefaults ?? {})),
+    [pageDefaults],
   );
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -356,17 +369,22 @@ export function SettingsProvider({
 
   const update = useCallback(
     <K extends keyof Settings>(key: K, value: Settings[K]) => {
+      if (pageKeys.has(key)) {
+        setPage((prev) => ({ ...prev, [key]: value }));
+        return;
+      }
       setOverride((prev) => {
         const base = prev ?? getSettingsSnapshot();
         return normalizeSettings({ ...base, [key]: value });
       });
     },
-    [],
+    [pageKeys],
   );
 
   const reset = useCallback(() => {
     setOverride({ ...DEFAULT_SETTINGS });
-  }, []);
+    setPage(pageDefaults);
+  }, [pageDefaults]);
 
   return (
     <SettingsContext.Provider value={{ settings, update, reset }}>

@@ -91,10 +91,15 @@ type LiveFlightMapProps = {
  */
 export function LiveFlightMap({
   overrides,
+  pageDefaults,
   ...props
-}: LiveFlightMapProps & { overrides?: Partial<Settings> }) {
+}: LiveFlightMapProps & {
+  overrides?: Partial<Settings>;
+  /** Settings the page starts with; see SettingsProvider. */
+  pageDefaults?: Partial<Settings>;
+}) {
   return (
-    <SettingsProvider overrides={overrides}>
+    <SettingsProvider overrides={overrides} pageDefaults={pageDefaults}>
       <LiveFlightMapInner {...props} />
     </SettingsProvider>
   );

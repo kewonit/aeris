@@ -116,6 +116,11 @@ function OutboundLink() {
 const POP = { type: "spring", stiffness: 520, damping: 38 } as const;
 /** The map holds still around the tower, whatever the tracker is set to. */
 const MAP_SETTINGS: Partial<Settings> = { autoOrbit: false };
+/**
+ * Trails start off here, for a calmer backdrop and less to draw, whatever
+ * the main map is set to; the toggle still turns them on for the visit.
+ */
+const MAP_PAGE_DEFAULTS: Partial<Settings> = { showTrails: false };
 /** How long the camera buttons stay up after the last touch, key or mouse move. */
 const CONTROLS_IDLE_MS = 3000;
 const CAMERA_GROUPS = ["pitch"] as const;
@@ -364,12 +369,20 @@ export function AtcRadio({
   const PlayIcon = onAir ? Square : status === "error" ? RotateCcw : Play;
 
   return (
-    <main className="relative h-dvh w-full overflow-hidden bg-background">
+    // --peek is how much of the tower list shows at the bottom; the player
+    // card and the map credits sit just above it.
+    <main
+      className="relative h-dvh w-full overflow-hidden bg-background"
+      style={{ "--peek": `${peek}px` } as React.CSSProperties}
+    >
       <div className="absolute inset-0">
         <LiveFlightMap
           city={city}
           overrides={MAP_SETTINGS}
-          attributionClassName="absolute right-4 top-[calc(max(16px,env(safe-area-inset-top))+48px)] z-10"
+          pageDefaults={MAP_PAGE_DEFAULTS}
+          // Bottom left: beside the player card where there's room for it,
+          // and just above the card where it fills the width.
+          attributionClassName="absolute bottom-[calc(var(--peek)+92px)] left-4 z-10 max-w-[min(22rem,calc(100vw-32px))] lg:bottom-[calc(var(--peek)+16px)] lg:max-w-[calc(50vw-352px)]"
         >
           {/* The trail and altitude toggles, opposite the camera buttons and
               fading with them; inside the map, whose settings they change. */}
@@ -398,7 +411,7 @@ export function AtcRadio({
       <motion.section
         aria-label="Now playing"
         className="absolute bottom-[calc(var(--peek)+12px)] left-1/2 z-10 w-[min(calc(100%-32px),640px)] -translate-x-1/2 sm:bottom-[calc(var(--peek)+16px)]"
-        style={{ "--peek": `${peek}px`, pointerEvents: peek ? "auto" : "none" } as React.CSSProperties}
+        style={{ pointerEvents: peek ? "auto" : "none" }}
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: peek ? 1 : 0, y: peek ? 0 : 12 }}
         transition={{ type: "spring", stiffness: 300, damping: 32 }}
