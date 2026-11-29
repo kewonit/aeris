@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { PickingInfo } from "@deck.gl/core";
 import { loadMapStyle } from "@/components/flight-tracker-utils";
 import { MapAttribution } from "@/components/ui/map-attribution";
@@ -27,6 +27,7 @@ function LiveFlightMapInner({
   city,
   onFlightClick,
   attributionClassName,
+  children,
 }: LiveFlightMapProps) {
   const { settings } = useSettings();
   const style = useSyncExternalStore(subscribeNoop, loadMapStyle, () => DEFAULT_STYLE);
@@ -56,11 +57,13 @@ function LiveFlightMapInner({
           selectedIcao24={null}
           {...flightLayerSettings(settings)}
           fpvDrawnRef={drawnRef}
+          backdrop
         />
       </MapView>
       <div className={attributionClassName}>
         <MapAttribution styleId={style.id} startCollapsed />
       </div>
+      {children}
     </>
   );
 }
@@ -71,13 +74,20 @@ type LiveFlightMapProps = {
   onFlightClick?: (flight: FlightState) => void;
   /** Positions the map's attribution, which every page showing it must keep. */
   attributionClassName?: string;
+  /**
+   * Controls drawn over the map that read or change its settings, such as
+   * the map toggles: inside the map's settings, so they act on it.
+   */
+  children?: ReactNode;
 };
 
 /**
  * The Aeris 3D map with live traffic around one place, and none of the
  * tracker's controls: the same map, camera, flight layers and trails as the
- * home page, in the visitor's chosen map style. Pages that want it as a
- * backdrop, like /atc, pass `overrides` to fix settings such as orbiting.
+ * home page, in the visitor's chosen map style. It is a backdrop to a page
+ * with its own job, like /atc, so moving traffic redraws at a backdrop's
+ * gentler rate (BACKDROP_FRAME_RATE). Pages pass `overrides` to fix
+ * settings such as orbiting, and any controls of their own as children.
  */
 export function LiveFlightMap({
   overrides,

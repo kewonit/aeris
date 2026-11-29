@@ -75,6 +75,8 @@ export type FlightLayerProps = {
    * the camera can follow it exactly; null while it is not drawn.
    */
   fpvDrawnRef?: MutableRefObject<FpvDrawnPosition | null>;
+  /** The map is a backdrop behind a page with its own job; see BACKDROP_FRAME_RATE. */
+  backdrop?: boolean;
 };
 
 /** Where the first person aircraft is drawn this frame. */

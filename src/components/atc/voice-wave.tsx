@@ -6,7 +6,13 @@ import {
   releaseAudioConnection,
 } from "@/components/ui/atc-waveform";
 
-const FRAME_MS = 1000 / 60;
+/**
+ * Frame rates while a feed plays: enough for a voice to swell smoothly,
+ * and less in the gaps, where the wave only breathes. Stopped, it draws
+ * one still frame and no more, so an idle page asks nothing of the GPU.
+ */
+const SPEAKING_FRAME_MS = 1000 / 30;
+const QUIET_FRAME_MS = 1000 / 15;
 /** Voice lives in the lowest quarter of the analyser's bins; see atc-waveform. */
 const VOICE_BINS = 0.25;
 const ATTACK = 0.35;
@@ -62,9 +68,6 @@ export function VoiceWave({
       canvas.height = Math.max(1, Math.round(height * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
-    const observer = new ResizeObserver(resize);
-    observer.observe(canvas);
-    resize();
 
     // Colours come from the theme through CSS, so the wave matches the card.
     const style = getComputedStyle(canvas);
@@ -77,12 +80,7 @@ export function VoiceWave({
     let raf = 0;
     let last = 0;
 
-    const draw = (now: number) => {
-      raf = requestAnimationFrame(draw);
-      if (now - last < FRAME_MS) return;
-      const dt = Math.min(now - last, 100) / 1000;
-      last = now;
-
+    const draw = (now: number, dt: number) => {
       let target = 0;
       if (analyser && bins) {
         analyser.getByteFrequencyData(bins);
@@ -130,7 +128,24 @@ export function VoiceWave({
       }
       ctx.globalAlpha = 1;
     };
-    raf = requestAnimationFrame(draw);
+
+    const loop = (now: number) => {
+      raf = requestAnimationFrame(loop);
+      const interval = level > 0.02 ? SPEAKING_FRAME_MS : QUIET_FRAME_MS;
+      if (now - last < interval) return;
+      const dt = Math.min(now - last, 100) / 1000;
+      last = now;
+      draw(now, dt);
+    };
+
+    const observer = new ResizeObserver(() => {
+      resize();
+      if (!active) draw(performance.now(), 0);
+    });
+    observer.observe(canvas);
+    resize();
+    if (active) raf = requestAnimationFrame(loop);
+    else draw(performance.now(), 0);
 
     return () => {
       cancelAnimationFrame(raf);

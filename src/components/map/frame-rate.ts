@@ -23,6 +23,14 @@ export function overviewFrameIntervalMs(maxPixelsPerSecond: number): number {
   return 1000 / rate;
 }
 /**
+ * Behind a page with its own job, such as the radio at /atc, the map is a
+ * backdrop: moving traffic is redrawn at most this often, which a glance
+ * can't tell from smooth and which keeps a laptop cool. A moving camera
+ * still gets the full rate, so dragging the map stays responsive.
+ */
+export const BACKDROP_FRAME_RATE = 10;
+export const BACKDROP_FRAME_INTERVAL_MS = 1000 / BACKDROP_FRAME_RATE;
+/**
  * While the camera moves, layers rebuild at up to this rate so sizes and
  * trail joins that depend on the camera keep up with it.
  */
@@ -67,19 +75,24 @@ export function frameIntervalMs({
   fpv,
   cameraMoving,
   fading = false,
+  backdrop = false,
   maxPixelsPerSecond = Infinity,
   groundPixelsPerSecond = Infinity,
 }: {
   fpv: boolean;
   cameraMoving: boolean;
   fading?: boolean;
+  /** The map is a backdrop; see BACKDROP_FRAME_RATE. */
+  backdrop?: boolean;
   maxPixelsPerSecond?: number;
   groundPixelsPerSecond?: number;
 }): number {
   if (fpv) return fpvFrameIntervalMs(groundPixelsPerSecond);
   if (cameraMoving) return CAMERA_FRAME_INTERVAL_MS;
-  if (fading) return OVERVIEW_FRAME_INTERVAL_MS;
-  return overviewFrameIntervalMs(maxPixelsPerSecond);
+  const overview = fading
+    ? OVERVIEW_FRAME_INTERVAL_MS
+    : overviewFrameIntervalMs(maxPixelsPerSecond);
+  return backdrop ? Math.max(overview, BACKDROP_FRAME_INTERVAL_MS) : overview;
 }
 
 export function isFrameDue(

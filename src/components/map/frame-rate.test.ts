@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   ACTIVE_FRAME_INTERVAL_MS,
+  BACKDROP_FRAME_INTERVAL_MS,
   CAMERA_FRAME_INTERVAL_MS,
   MIN_FPV_FRAME_RATE,
   MIN_OVERVIEW_FRAME_RATE,
@@ -91,4 +92,21 @@ test("first person view is paced by how fast the ground goes by", () => {
 test("frame gate recovers safely from invalid clocks", () => {
   assert.equal(isFrameDue(Number.NaN, 100), true);
   assert.equal(isFrameDue(100, Number.POSITIVE_INFINITY), true);
+});
+
+test("a backdrop map redraws its traffic at most ten times a second", () => {
+  // Fast traffic would want the full overview rate...
+  const busy = frameIntervalMs({ fpv: false, cameraMoving: false, maxPixelsPerSecond: 500 });
+  assert.equal(busy, OVERVIEW_FRAME_INTERVAL_MS);
+  // ...which a backdrop holds to ten a second, selection fades included.
+  const held = frameIntervalMs({ fpv: false, cameraMoving: false, backdrop: true, maxPixelsPerSecond: 500 });
+  assert.equal(held, BACKDROP_FRAME_INTERVAL_MS);
+  const fading = frameIntervalMs({ fpv: false, cameraMoving: false, backdrop: true, fading: true });
+  assert.equal(fading, BACKDROP_FRAME_INTERVAL_MS);
+  // Slow traffic keeps its own, slower rate.
+  const slow = frameIntervalMs({ fpv: false, cameraMoving: false, backdrop: true, maxPixelsPerSecond: 0.5 });
+  assert.ok(slow > BACKDROP_FRAME_INTERVAL_MS);
+  // Dragging the map stays at the full rate.
+  const dragging = frameIntervalMs({ fpv: false, cameraMoving: true, backdrop: true });
+  assert.equal(dragging, CAMERA_FRAME_INTERVAL_MS);
 });

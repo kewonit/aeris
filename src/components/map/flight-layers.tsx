@@ -131,8 +131,13 @@ export function FlightLayers({
   globeMode = false,
   fpvIcao24 = null,
   fpvDrawnRef,
+  backdrop = false,
 }: FlightLayerProps) {
   const { map, isLoaded } = useMap();
+  const backdropRef = useRef(backdrop);
+  useEffect(() => {
+    backdropRef.current = backdrop;
+  }, [backdrop]);
   const overlayRef = useRef<MapboxOverlay | null>(null);
   const atlasUrl = getAircraftAtlasUrl();
   const haloUrl = getHaloUrl();
@@ -735,6 +740,7 @@ export function FlightLayers({
           (selectedIcao24Ref.current != null ||
             prevSelectedRef.current != null) &&
           now - selectionChangeTimeRef.current < SELECTION_FADE_MS,
+        backdrop: backdropRef.current,
         maxPixelsPerSecond,
         groundPixelsPerSecond:
           fpvId && map
