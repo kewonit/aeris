@@ -22,7 +22,7 @@ import {
 import type { AltitudeDisplayMode } from "@/lib/altitude-display-mode";
 import type { FlightState } from "@/lib/opensky";
 import { altitudeThemeKey, altitudeToColor } from "@/lib/flight-utils";
-import { aircraftColor } from "./aircraft-appearance";
+import { aircraftColor, AIRCRAFT_OUTLINE_COLOR } from "./aircraft-appearance";
 import { COORDINATE_SYSTEM, type PickingInfo } from "@deck.gl/core";
 import {
   type AircraftModelKey,
@@ -195,7 +195,17 @@ export interface AircraftLayerParams {
   bankByIcao: Map<string, number>;
   handleHover: (info: PickingInfo<FlightState>) => void;
   handleClick: (info: PickingInfo<FlightState>) => void;
+  /**
+   * Over aerial imagery the traffic is drawn solid, each aircraft over a
+   * dark outline of its own shape, so its colour reads against the ground.
+   */
+  onImagery?: boolean;
 }
+
+/** How far the outline reaches past the aircraft, in pixels. */
+const OUTLINE_PX = 2;
+/** Drawn behind the aircraft without hiding them: it writes no depth. */
+const OUTLINE_PARAMETERS = { depthWriteEnabled: false } as const;
 
 // ── Builder ────────────────────────────────────────────────────────────
 
@@ -230,7 +240,7 @@ export function buildAircraftModelLayers(
     }
   }
 
-  return ALL_MODEL_KEYS.filter((key) => {
+  const keys = ALL_MODEL_KEYS.filter((key) => {
     const hasData = (buckets.get(key)?.length ?? 0) > 0;
     if (hasData) {
       modelLastUsed.set(key, now);
@@ -241,14 +251,28 @@ export function buildAircraftModelLayers(
     // fifteen seconds after the page loaded.
     const lastUsed = modelLastUsed.get(key);
     return lastUsed !== undefined && now - lastUsed < MODEL_DEACTIVATE_MS;
-  }).map((modelKey) =>
+  });
+  const aircraft = keys.map((modelKey) =>
     modelLayer(
       `flight-aircraft-${modelKey}`,
       modelKey,
       buckets.get(modelKey) ?? EMPTY_DATA,
       params,
+      { opaque: params.onImagery === true, unshaded: params.onImagery === true },
     ),
   );
+  if (!params.onImagery) return aircraft;
+  // Every outline first, so none is drawn over another type's aircraft.
+  const outlines = keys.map((modelKey) =>
+    modelLayer(
+      `flight-aircraft-${modelKey}-outline`,
+      modelKey,
+      buckets.get(modelKey) ?? EMPTY_DATA,
+      params,
+      { outline: true },
+    ),
+  );
+  return [...outlines, ...aircraft];
 }
 
 /**
@@ -300,6 +324,16 @@ type ModelLayerOptions = {
   anchor?: [number, number] | null;
   /** Drawn solid rather than see-through like the traffic. */
   opaque?: boolean;
+  /**
+   * Drawn in its colour as it is, unshaded: over imagery, shading darkened
+   * aircraft into the ground around them.
+   */
+  unshaded?: boolean;
+  /**
+   * The dark outline drawn behind the aircraft on imagery: the same model,
+   * OUTLINE_PX wider all round, in one flat colour.
+   */
+  outline?: boolean;
 };
 
 function modelLayer(
@@ -307,7 +341,14 @@ function modelLayer(
   modelKey: AircraftModelKey,
   flights: FlightState[],
   params: Omit<AircraftLayerParams, "rawFlights">,
-  { detail = "map", shown = true, anchor = null, opaque = false }: ModelLayerOptions = {},
+  {
+    detail = "map",
+    shown = true,
+    anchor = null,
+    opaque = false,
+    unshaded = false,
+    outline = false,
+  }: ModelLayerOptions = {},
 ): ScenegraphLayer<FlightState> {
   const {
     interpolatedMap,
@@ -355,6 +396,7 @@ function modelLayer(
         );
       },
       getColor: (d) => {
+        if (outline) return AIRCRAFT_OUTLINE_COLOR;
         const base = altColors ? altitudeToColor(d.baroAltitude) : defaultColor;
         const color = aircraftColor(base, d);
         return opaque ? [color[0], color[1], color[2], 255] : color;
@@ -368,7 +410,8 @@ function modelLayer(
         const pixels = size
           ? size.footprintPx / size.magnification
           : FALLBACK_FOOTPRINT_PX;
-        return [pixels, pixels, pixels];
+        const scale = outline ? pixels + 2 * OUTLINE_PX : pixels;
+        return [scale, scale, scale];
       },
       sizeScale: 1,
       sizeMinPixels: 1,
@@ -377,13 +420,21 @@ function modelLayer(
         getPosition: [frameCounter, altitudeDisplayMode],
         getOrientation: [frameCounter, onSphere],
         getScale: frameCounter,
-        getColor: [dataVersion, altColors, altitudeThemeKey()],
+        getColor: [dataVersion, altColors, altitudeThemeKey(), opaque, outline],
       },
-      _lighting: "pbr",
-      pickable: hasData,
-      onHover: handleHover,
-      onClick: handleClick,
-      autoHighlight: true,
-      highlightColor: [255, 255, 255, 80],
+      ...(outline
+        ? {
+            _lighting: "flat" as const,
+            pickable: false,
+            parameters: OUTLINE_PARAMETERS,
+          }
+        : {
+            _lighting: unshaded ? ("flat" as const) : ("pbr" as const),
+            pickable: hasData,
+            onHover: handleHover,
+            onClick: handleClick,
+            autoHighlight: true,
+            highlightColor: [255, 255, 255, 80] as [number, number, number, number],
+          }),
   });
 }

@@ -732,7 +732,7 @@ export const CHANGELOG: {
       {
         title: "Fixes",
         description:
-          "The airport board no longer lists aircraft passing high overhead as arrivals. Opening an aircraft moves the camera straight to it. The map's credits name the map and the flight feed in use, and the map meets the sidebar cleanly at its corners. Analytics loads after the map, so flights appear sooner. Aeris now runs on Next.js 16.4.3, deck.gl 9.4 and MapLibre 5.24.",
+          "The airport board no longer lists aircraft passing high overhead as arrivals. Opening an aircraft moves the camera straight to it. The map's credits name the map and the flight feed in use, and the map meets the sidebar cleanly at its corners. Analytics loads after the map, so flights appear sooner. On the Satellite map, aircraft are drawn solid with a dark outline, so they stand out from the ground. Aeris now runs on Next.js 16.4.6, deck.gl 9.4 and MapLibre 6.20, which closes a security hole in MapLibre's handling of map credits.",
       },
     ],
   },

@@ -34,6 +34,8 @@ import {
 import {
   aircraftColor,
   AIRCRAFT_ICON_MAPPING,
+  AIRCRAFT_OUTLINE_COLOR,
+  OUTLINE_ICON_SCALE,
   getHaloUrl,
   getRingUrl,
   getAircraftAtlasUrl,
@@ -165,6 +167,7 @@ export function FlightLayers({
   followIcao24 = null,
   followDrawnRef,
   isDark = true,
+  onImagery = false,
 }: FlightLayerProps) {
   const { map, isLoaded } = useMap();
   const overlayRef = useRef<MapLibreOverlay | null>(null);
@@ -266,6 +269,7 @@ export function FlightLayers({
   const trailMinutesRef = useRef(trailMinutes);
   const trailCeilingMetersRef = useRef(trailCeilingMeters);
   const showShadowsRef = useRef(showShadows);
+  const onImageryRef = useRef(onImagery);
   const showAltColorsRef = useRef(showAltitudeColors);
   const altitudeDisplayModeRef = useRef(altitudeDisplayMode);
   const globeModeRef = useRef(globeMode);
@@ -311,6 +315,7 @@ export function FlightLayers({
     followIcao24Ref.current = followIcao24;
     followDrawnRefRef.current = followDrawnRef;
     setAltitudeTheme(isDark ? "dark" : "light");
+    onImageryRef.current = onImagery;
     onClickRef.current = onClick;
     globeModeRef.current = globeMode;
     if (selectedIcao24 !== selectedIcao24Ref.current) {
@@ -339,6 +344,7 @@ export function FlightLayers({
     followIcao24,
     followDrawnRef,
     isDark,
+    onImagery,
   ]);
 
   // ── Snapshot interpolation on new data ─────────────────────────────
@@ -1423,6 +1429,7 @@ export function FlightLayers({
           bankByIcao,
           handleHover: stableHover,
           handleClick: stableClick,
+          onImagery: onImageryRef.current,
         };
 
         if (trafficDue) {
@@ -1489,6 +1496,43 @@ export function FlightLayers({
             }),
           );
         } else {
+          const onImageryNow = onImageryRef.current;
+          // Over aerial imagery, a dark outline of each aircraft goes first.
+          if (onImageryNow) {
+            layers.push(
+              new IconLayer<FlightState>({
+                id: "flight-aircraft-2d-outline",
+                pickable: false,
+                visible: true,
+                data: visibleFlights,
+                opacity: globeFade,
+                getPosition: (d) => [
+                  d.longitude!,
+                  d.latitude!,
+                  aircraftElevationMeters(d.baroAltitude, altitudeMode),
+                ],
+                getIcon: () => "aircraft-outline",
+                getSize: (d) => footprintOf(d) * OUTLINE_ICON_SCALE,
+                getColor: () => AIRCRAFT_OUTLINE_COLOR,
+                getAngle: (d) =>
+                  aircraftIconAngle(
+                    Number.isFinite(d.trueTrack) ? d.trueTrack! : 0,
+                    onSphere,
+                  ),
+                iconAtlas: atlasUrl,
+                iconMapping: AIRCRAFT_ICON_MAPPING,
+                billboard: false,
+                parameters: ICON_PARAMETERS,
+                sizeUnits: "pixels",
+                sizeScale: 1,
+                updateTriggers: {
+                  getPosition: [trafficFrame, altitudeMode],
+                  getAngle: [trafficFrame, onSphere],
+                  getSize: trafficFrame,
+                },
+              }),
+            );
+          }
           // 2D: single IconLayer using the sprite atlas (much cheaper GPU-wise)
           layers.push(
             new IconLayer<FlightState>({
@@ -1508,7 +1552,11 @@ export function FlightLayers({
                 const base = altColors
                   ? altitudeToColor(d.baroAltitude)
                   : DEFAULT_COLOR;
-                return aircraftColor(base, d);
+                const color = aircraftColor(base, d);
+                // Solid over imagery, which would show through.
+                return onImageryNow
+                  ? [color[0], color[1], color[2], 255]
+                  : color;
               },
               getAngle: (d) =>
                 aircraftIconAngle(
@@ -1529,7 +1577,12 @@ export function FlightLayers({
                 getPosition: [trafficFrame, altitudeMode],
                 getAngle: [trafficFrame, onSphere],
                 getSize: trafficFrame,
-                getColor: [dataVersionRef.current, altColors, altitudeThemeKey()],
+                getColor: [
+                  dataVersionRef.current,
+                  altColors,
+                  altitudeThemeKey(),
+                  onImageryNow,
+                ],
               },
             }),
           );

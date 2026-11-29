@@ -853,6 +853,7 @@ function FlightTrackerInner({
             followIcao24={followingIcao24}
             followDrawnRef={followDrawnRef}
             isDark={mapStyle.dark}
+            onImagery={mapStyle.imagery === true}
           />
         </MapView>
       </div>

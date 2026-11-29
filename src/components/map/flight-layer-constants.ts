@@ -108,6 +108,11 @@ export type FlightLayerProps = {
   followDrawnRef?: MutableRefObject<FpvDrawnPosition | null>;
   /** Whether the map is dark, for the colour of lines drawn on it. */
   isDark?: boolean;
+  /**
+   * Whether the map is aerial imagery, which swallows an aircraft's colour:
+   * there aircraft are drawn solid, with a dark outline.
+   */
+  onImagery?: boolean;
 };
 
 /**

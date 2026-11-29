@@ -74,6 +74,11 @@ export type MapStyle = {
    */
   previewUrl: string;
   dark: boolean;
+  /**
+   * Photographs of the ground, whose colours and detail swallow an
+   * aircraft's colour, so aircraft are drawn solid and outlined on it.
+   */
+  imagery?: boolean;
   terrainProfile?: TerrainProfile;
 };
 
@@ -163,6 +168,7 @@ export const MAP_STYLES: MapStyle[] = [
     preview: "linear-gradient(135deg, #0a1628 0%, #1a3050 50%, #0a1628 100%)",
     previewUrl: "/map-previews/satellite.webp",
     dark: true,
+    imagery: true,
   },
   {
     id: "topo",
