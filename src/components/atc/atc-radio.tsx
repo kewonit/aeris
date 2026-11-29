@@ -1,20 +1,28 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  ArrowUpRight,
   Check,
   ChevronDown,
   ChevronLeft,
   Play,
   RotateCcw,
   Square,
+  X,
 } from "lucide-react";
 import { useTheme } from "@wrksz/themes/client";
 import { LiveFlightMap } from "@/components/map/live-flight-map";
 import { CameraControls } from "@/components/ui/camera-controls";
+import { MapToggles } from "@/components/ui/map-toggles";
 import { useAtcStream } from "@/hooks/use-atc-stream";
 import { useDropdownDismiss } from "@/hooks/use-dropdown-dismiss";
 import { useIdle } from "@/hooks/use-idle";
@@ -27,6 +35,84 @@ import { VoiceWave } from "./voice-wave";
 
 const DEFAULT_TOWER = "KJFK";
 const OUTBOUND_URL = "https://outbound.edbn.me";
+/** Set once the visitor closes the Outbound link, which then stays away. */
+const OUTBOUND_HIDDEN_KEY = "aeris:outbound-hidden";
+const OUTBOUND_HIDDEN_EVENT = "aeris:outbound-hidden";
+/** Closed this visit, for browsers that won't keep it in storage. */
+let outboundHiddenThisVisit = false;
+
+function readOutboundHidden(): boolean {
+  if (outboundHiddenThisVisit) return true;
+  try {
+    return localStorage.getItem(OUTBOUND_HIDDEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function subscribeOutboundHidden(onChange: () => void): () => void {
+  window.addEventListener("storage", onChange);
+  window.addEventListener(OUTBOUND_HIDDEN_EVENT, onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(OUTBOUND_HIDDEN_EVENT, onChange);
+  };
+}
+
+function hideOutbound(): void {
+  outboundHiddenThisVisit = true;
+  try {
+    localStorage.setItem(OUTBOUND_HIDDEN_KEY, "1");
+  } catch {
+    // Kept for this visit only.
+  }
+  window.dispatchEvent(new Event(OUTBOUND_HIDDEN_EVENT));
+}
+
+/**
+ * A quiet link to Outbound, the sister project: small and muted, arriving
+ * a moment after the page, and gone for good once closed. Not drawn on the
+ * server, which can't know whether it was closed.
+ */
+function OutboundLink() {
+  const hidden = useSyncExternalStore(
+    subscribeOutboundHidden,
+    readOutboundHidden,
+    () => true,
+  );
+  return (
+    <AnimatePresence>
+      {!hidden && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1, transition: { delay: 1.2, duration: 0.4 } }}
+          exit={{ opacity: 0, transition: { duration: 0.15 } }}
+          className="pointer-events-auto flex h-7 items-center rounded-full border border-border bg-background text-label text-muted-foreground"
+        >
+          <a
+            href={OUTBOUND_URL}
+            target="_blank"
+            rel="noopener"
+            aria-label="Outbound, opens in a new tab"
+            className="flex h-full items-center gap-1.5 rounded-l-full pl-2 pr-1 transition-colors hover:text-foreground"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/brand/outbound.svg" alt="" width={14} height={14} className="size-3.5 opacity-80" />
+            Outbound
+          </a>
+          <button
+            type="button"
+            onClick={hideOutbound}
+            aria-label="Hide the Outbound link"
+            className="grid size-7 place-items-center rounded-full text-subtle transition-colors hover:text-foreground"
+          >
+            <X className="size-3" aria-hidden="true" />
+          </button>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
 const POP = { type: "spring", stiffness: 520, damping: 38 } as const;
 /** The map holds still around the tower, whatever the tracker is set to. */
 const MAP_SETTINGS: Partial<Settings> = { autoOrbit: false };
@@ -284,7 +370,19 @@ export function AtcRadio({
           city={city}
           overrides={MAP_SETTINGS}
           attributionClassName="absolute right-4 top-[calc(max(16px,env(safe-area-inset-top))+48px)] z-10"
-        />
+        >
+          {/* The trail and altitude toggles, opposite the camera buttons and
+              fading with them; inside the map, whose settings they change. */}
+          <div
+            className={`absolute left-4 top-1/2 z-10 -translate-y-1/2 transition-opacity duration-300 ${
+              controlsShown ? "opacity-100" : "pointer-events-none opacity-0"
+            }`}
+            onPointerEnter={() => setOverControls(true)}
+            onPointerLeave={() => setOverControls(false)}
+          >
+            <MapToggles />
+          </div>
+        </LiveFlightMap>
       </div>
 
       <nav className="pointer-events-none absolute inset-x-4 top-[max(16px,env(safe-area-inset-top))] z-10 flex items-center justify-between">
@@ -294,14 +392,7 @@ export function AtcRadio({
             Aeris
           </Pill>
         </Link>
-        <a href={OUTBOUND_URL} target="_blank" rel="noopener" className="group pointer-events-auto">
-          <Pill className="gap-2 pl-2 pr-3">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/brand/outbound.svg" alt="" width={20} height={20} className="size-5" />
-            Outbound
-            <ArrowUpRight className="size-3.5 text-subtle" aria-hidden="true" />
-          </Pill>
-        </a>
+        <OutboundLink />
       </nav>
 
       <motion.section
