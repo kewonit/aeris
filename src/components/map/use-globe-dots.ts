@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type MutableRefObject } from "react";
-import maplibregl from "maplibre-gl";
+import * as maplibregl from "maplibre-gl";
 import type { FlightState } from "@/lib/opensky";
 import { altitudeToColor } from "@/lib/flight-utils";
 import { type PickingInfo } from "@deck.gl/core";

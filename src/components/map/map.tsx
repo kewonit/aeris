@@ -1,6 +1,7 @@
 "use client";
 
-import maplibregl, { setMaxParallelImageRequests } from "maplibre-gl";
+import * as maplibregl from "maplibre-gl";
+import { setMaxParallelImageRequests, setWorkerUrl } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import {
   createContext,
@@ -30,6 +31,12 @@ import { addBuildings3DLayer } from "./buildings-3d-layer";
 // Increase parallel tile requests for faster DEM + base tile loading.
 // Default is 6; 16 allows terrain tiles to saturate HTTP/2 connections.
 setMaxParallelImageRequests(16);
+
+// MapLibre 6 runs its worker from a module file of its own. Next emits it as
+// a hashed asset on this origin, which the CSP's worker-src 'self' allows.
+setWorkerUrl(
+  new URL("maplibre-gl/dist/maplibre-gl-worker.mjs", import.meta.url).toString(),
+);
 
 const GLOBE_MAX_PITCH = 80;
 /** The globe's atmosphere, gone by zoom 5 where the map flattens out. */

@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useCallback } from "react";
-import maplibregl from "maplibre-gl";
+import * as maplibregl from "maplibre-gl";
 import { MapLibreOverlay } from "@deck.gl/maplibre";
 import { IconLayer } from "@deck.gl/layers";
 import { useMap } from "./map";
+import { cameraLngLatAltitude } from "./map-camera";
 import type { FlightState } from "@/lib/opensky";
 import type { TrailTrack } from "@/lib/trails/types";
 import {
@@ -930,9 +931,9 @@ export function FlightLayers({
         groundPixelsPerSecond:
           fpvId && map
             ? fpvGroundPixelsPerSecond({
-                cameraAltitude: map.transform.getCameraAltitude(),
+                cameraAltitude: cameraLngLatAltitude(map).altitude,
                 pitch: map.getPitch(),
-                fovDegrees: map.transform.fov,
+                fovDegrees: map.getVerticalFieldOfView(),
                 heightPx: map.getCanvas().clientHeight,
                 speedMps:
                   interpolatedMapRef.current.get(fpvId)?.velocity ??
@@ -1334,7 +1335,7 @@ export function FlightLayers({
           followed.longitude != null &&
           followed.latitude != null
         ) {
-          const camera = map.transform.getCameraLngLat();
+          const camera = cameraLngLatAltitude(map);
           aircraftSizes.set(followed.icao24, {
             footprintPx: fpvFollowedFootprintPx(
               Math.min(
@@ -1352,7 +1353,7 @@ export function FlightLayers({
               {
                 lng: camera.lng,
                 lat: camera.lat,
-                altitude: map.transform.getCameraAltitude(),
+                altitude: camera.altitude,
               },
             ),
             magnification: magnificationOf(followed),

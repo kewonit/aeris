@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type MutableRefObject } from "react";
-import maplibregl from "maplibre-gl";
+import * as maplibregl from "maplibre-gl";
 import { fpvFollowCamera, normalizeLng } from "./camera-controller-utils";
 import type { FpvDrawnPosition, MoveCamera } from "./flight-layer-constants";
 import { createFollowPause, FOLLOW_RETURN_MS } from "./fpv-follow";

@@ -1,7 +1,9 @@
 "use client";
 
+import type * as maplibregl from "maplibre-gl";
 import { useEffect, useRef, type MutableRefObject } from "react";
 import { useMap } from "./map";
+import { cameraLngLatAltitude } from "./map-camera";
 import {
   centerForDrawnPoint,
   centerLngLatForScreenOffset,
@@ -218,7 +220,7 @@ export function CameraController({
     const lastCockpitPosition = (): [number, number] => {
       const drawn = fpvDrawnRef.current;
       if (drawn) return [drawn.lng, drawn.lat];
-      const { lng, lat } = map.transform.getCameraLngLat();
+      const { lng, lat } = cameraLngLatAltitude(map);
       return [lng, lat];
     };
     const insetChanged =

@@ -1,4 +1,5 @@
-import maplibregl from "maplibre-gl";
+import type * as maplibregl from "maplibre-gl";
+import { mapViewport, paddedCenterPoint, screenPointAt } from "./map-camera";
 import { normalizeBearing } from "./flight-interpolation";
 import { cameraHeightMeters } from "./altitude-projection";
 
@@ -188,7 +189,7 @@ export function fpvFollowCamera(
 
   try {
     return map.calculateCameraOptionsFromCameraLngLatAltRotation(
-      new maplibregl.LngLat(normalizeLng(lng), latitude),
+      [normalizeLng(lng), latitude],
       elevation + up,
       bearing,
       FPV_FOLLOW_PITCH,
@@ -200,17 +201,11 @@ export function fpvFollowCamera(
 }
 
 /**
- * Project a geographic position at a given elevation to a screen‐space
- * pixel offset from the map's visual centre.
+ * How far from the map's visual centre (the middle of the padded view) a
+ * point `elevationMeters` above (lng, lat) is drawn, in pixels.
  *
- * Uses MapLibre's internal transform.locationToScreenPoint with a synthetic
- * terrain provider so the correct projection (Globe, Mercator, or the
- * automatic transition between them) handles elevation natively.
- *
- * There is no public MapLibre API for elevation-aware screen projection
- * (map.project() is 2D only). This internal access is tested against
- * MapLibre GL JS v5.18.x. A public-API fallback (without elevation) is
- * provided for resilience against future internal refactors.
+ * MapLibre's own projection is ground-level only, so this goes through the
+ * viewport deck.gl draws the aircraft with (see map-camera.ts).
  */
 export function projectLngLatElevationPixelDelta(
   map: maplibregl.Map,
@@ -218,104 +213,36 @@ export function projectLngLatElevationPixelDelta(
   lat: number,
   elevationMeters: number,
 ): { dx: number; dy: number } | null {
-  // MapLibre's transform has separate Globe and Mercator implementations of
-  // locationToScreenPoint(lnglat, terrain). Both support elevation when a
-  // terrain-like provider is supplied:
-  //   Mercator: coordinatePoint(coord, elevation, _pixelMatrix3D)
-  //   Globe:    scales surface point by (1 + elevation/earthRadius), then projects
-  // By providing a duck-typed provider that returns our altitude, we get
-  // elevation-aware projection in every mode without touching internals.
-  type TransformLike = {
-    locationToScreenPoint: (
-      lnglat: maplibregl.LngLat,
-      terrain: unknown,
-    ) => { x: number; y: number };
-    centerPoint?: { x: number; y: number };
-  };
-
-  const tr = (map as unknown as { transform?: TransformLike }).transform;
-
-  const canvas = map.getCanvas();
-  const centerPoint = tr?.centerPoint;
-  const centerX = centerPoint?.x;
-  const centerY = centerPoint?.y;
-  const cx =
-    typeof centerX === "number" && Number.isFinite(centerX)
-      ? centerX
-      : canvas.clientWidth / 2;
-  const cy =
-    typeof centerY === "number" && Number.isFinite(centerY)
-      ? centerY
-      : canvas.clientHeight / 2;
-
-  // Try elevation-aware internal API first
-  if (tr && typeof tr.locationToScreenPoint === "function") {
-    const fakeTerrain = {
-      getElevationForLngLat: () => elevationMeters,
-      getElevationForLngLatZoom: () => elevationMeters,
-    };
-
-    try {
-      const lnglat = new maplibregl.LngLat(lng, lat);
-      const screenPt = tr.locationToScreenPoint(lnglat, fakeTerrain);
-
-      if (Number.isFinite(screenPt.x) && Number.isFinite(screenPt.y)) {
-        return { dx: screenPt.x - cx, dy: screenPt.y - cy };
-      }
-    } catch {
-      // Point may be behind the globe horizon - fall through to public API
-    }
-  }
-
-  // Fallback: public map.project() without elevation awareness.
-  // This gives correct 2D placement but ignores altitude offset.
   try {
-    const projected = map.project(new maplibregl.LngLat(lng, lat));
-    if (Number.isFinite(projected.x) && Number.isFinite(projected.y)) {
-      return { dx: projected.x - cx, dy: projected.y - cy };
-    }
+    const viewport = mapViewport(map);
+    const point = screenPointAt(viewport, lng, lat, elevationMeters);
+    if (!point) return null;
+    const center = paddedCenterPoint(viewport, map.getPadding());
+    return { dx: point.x - center.x, dy: point.y - center.y };
   } catch {
-    // Point may be behind the globe horizon
+    return null;
   }
-
-  return null;
 }
 
+/**
+ * The map centre that draws the ground point (lng, lat) `offset` pixels from
+ * the middle of the padded view.
+ */
 export function centerLngLatForScreenOffset(
   map: maplibregl.Map,
   lng: number,
   lat: number,
   offset: [number, number],
 ): [number, number] | null {
-  type TransformLike = {
-    center: maplibregl.LngLat;
-    centerPoint: { x: number; y: number };
-    clone: () => TransformLike;
-    setLocationAtPoint: (
-      lnglat: maplibregl.LngLat,
-      point: maplibregl.Point,
-    ) => void;
-  };
-
-  const transform = (map as unknown as { transform?: TransformLike }).transform;
-  if (!transform || typeof transform.clone !== "function") return null;
-
   try {
-    const clone = transform.clone();
-    clone.setLocationAtPoint(
-      new maplibregl.LngLat(lng, lat),
-      new maplibregl.Point(
-        clone.centerPoint.x + offset[0],
-        clone.centerPoint.y + offset[1],
-      ),
+    const viewport = mapViewport(map);
+    const center = paddedCenterPoint(viewport, map.getPadding());
+    const moved = viewport.panByPosition(
+      [lng, lat],
+      [center.x + offset[0], center.y + offset[1]],
     );
-
-    const center = clone.center;
-    if (!Number.isFinite(center.lng) || !Number.isFinite(center.lat)) {
-      return null;
-    }
-
-    return [center.lng, center.lat];
+    const result: [number, number] = [moved.longitude!, moved.latitude!];
+    return result.every(Number.isFinite) ? result : null;
   } catch {
     return null;
   }
@@ -335,56 +262,26 @@ export function centerForDrawnPoint(
   elevationMeters: number,
   padding: maplibregl.PaddingOptions,
 ): [number, number] | null {
-  type TransformLike = {
-    center: maplibregl.LngLat;
-    centerPoint: { x: number; y: number };
-    clone: () => TransformLike;
-    setCenter: (center: maplibregl.LngLat) => void;
-    setPadding: (padding: maplibregl.PaddingOptions) => void;
-    setLocationAtPoint: (
-      lnglat: maplibregl.LngLat,
-      point: maplibregl.Point,
-    ) => void;
-    locationToScreenPoint: (
-      lnglat: maplibregl.LngLat,
-      terrain?: unknown,
-    ) => { x: number; y: number };
-  };
-
-  const transform = (map as unknown as { transform?: TransformLike }).transform;
-  if (!transform || typeof transform.clone !== "function") return null;
-
   try {
-    const camera = transform.clone();
-    camera.setPadding(padding);
-    const ground = new maplibregl.LngLat(lng, lat);
-    camera.setCenter(ground);
-    // A terrain-like provider that lifts every point to the drawn height, as
-    // projectLngLatElevationPixelDelta does.
-    const raised = {
-      getElevationForLngLat: () => elevationMeters,
-      getElevationForLngLatZoom: () => elevationMeters,
-    };
+    let center: [number, number] = [lng, lat];
     // Moving the camera changes the perspective a little, so settle it in
     // a few passes.
     for (let pass = 0; pass < 3; pass += 1) {
-      const drawn = camera.locationToScreenPoint(ground, raised);
-      const centre = camera.centerPoint;
-      const dx = drawn.x - centre.x;
-      const dy = drawn.y - centre.y;
-      if (!Number.isFinite(dx) || !Number.isFinite(dy)) return null;
+      const viewport = mapViewport(map, { center, padding });
+      const middle = paddedCenterPoint(viewport, padding);
+      const drawn = screenPointAt(viewport, lng, lat, elevationMeters);
+      const ground = screenPointAt(viewport, lng, lat, 0);
+      if (!drawn || !ground) return null;
+      const dx = drawn.x - middle.x;
+      const dy = drawn.y - middle.y;
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) break;
-      const onGround = camera.locationToScreenPoint(ground);
-      camera.setLocationAtPoint(
-        ground,
-        new maplibregl.Point(onGround.x - dx, onGround.y - dy),
+      const moved = viewport.panByPosition(
+        [lng, lat],
+        [ground.x - dx, ground.y - dy],
       );
+      center = [moved.longitude!, moved.latitude!];
     }
-    const center = camera.center;
-    if (!Number.isFinite(center.lng) || !Number.isFinite(center.lat)) {
-      return null;
-    }
-    return [center.lng, center.lat];
+    return center.every(Number.isFinite) ? center : null;
   } catch {
     return null;
   }

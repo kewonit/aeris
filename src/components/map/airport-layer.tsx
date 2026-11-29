@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import maplibregl from "maplibre-gl";
+import * as maplibregl from "maplibre-gl";
 import { useMap } from "./map";
 import { AIRPORTS, airportToCity } from "@/lib/airports";
 import { CITIES, type City } from "@/lib/cities";

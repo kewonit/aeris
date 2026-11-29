@@ -1,5 +1,6 @@
 "use client";
 
+import type * as maplibregl from "maplibre-gl";
 import { useEffect, useRef } from "react";
 import { useMap } from "./map";
 

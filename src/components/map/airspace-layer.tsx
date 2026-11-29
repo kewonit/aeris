@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useCallback } from "react";
-import maplibregl from "maplibre-gl";
+import * as maplibregl from "maplibre-gl";
 import { createRoot, type Root } from "react-dom/client";
 import { useMap } from "./map";
 import {
@@ -174,7 +174,9 @@ export function AirspaceLayer({
             map.setPaintProperty(
               layer.id,
               "fill-opacity",
-              scaleOpacity(base, nextOpacity),
+              // The layer's own value with the multiplier pushed into it,
+              // so it keeps that value's shape.
+              scaleOpacity(base, nextOpacity) as never,
             );
           } else if (layer.type === "line") {
             const base = (layer.paint as Record<string, unknown>)[
@@ -183,7 +185,9 @@ export function AirspaceLayer({
             map.setPaintProperty(
               layer.id,
               "line-opacity",
-              scaleOpacity(base, nextOpacity),
+              // The layer's own value with the multiplier pushed into it,
+              // so it keeps that value's shape.
+              scaleOpacity(base, nextOpacity) as never,
             );
           }
           // symbol layer (labels) ignores opacity multiplier - always full

@@ -1,5 +1,6 @@
 "use client";
 
+import type * as maplibregl from "maplibre-gl";
 import { useEffect, useRef, type MutableRefObject } from "react";
 import {
   centerLngLatForScreenOffset,

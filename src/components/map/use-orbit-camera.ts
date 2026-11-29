@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type MutableRefObject } from "react";
-import type maplibregl from "maplibre-gl";
+import type * as maplibregl from "maplibre-gl";
 import { smoothstep } from "./camera-controller-utils";
 import type { City } from "@/lib/cities";
 import type { FlightState } from "@/lib/opensky";
