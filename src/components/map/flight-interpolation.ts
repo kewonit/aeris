@@ -84,8 +84,9 @@ export function resolveDisplayTrack(input: {
   reportedTrack?: number | null;
   /**
    * The track the nose holds to when there is no move to follow, standing
-   * still or moving backwards: the eased one, so a noisy report doesn't
-   * swing it. Defaults to the reported track.
+   * still or moving backwards: the eased one while reports are noise, so
+   * one doesn't swing it (see isTrackNoisy). Defaults to the reported
+   * track.
    */
   steadyTrack?: number | null;
   previousPosition?: { lng: number; lat: number } | null;
@@ -218,6 +219,27 @@ export function nextMoveDuration(
  * new direction over about this long instead of snapping to it.
  */
 export const HEADING_TURN_MS = 1_500;
+/**
+ * Slower than this in the air (m/s, about 10 kt), a track worked out from
+ * the aircraft's speed over the ground is mostly noise.
+ */
+const NOISY_TRACK_MAX_SPEED_MPS = 5;
+
+/**
+ * Whether a flight's reported track is noise rather than its course: in
+ * the air and hardly moving, as a hovering helicopter is. On the ground the
+ * track is reported as such and holds when the aircraft stops.
+ */
+export function isTrackNoisy(
+  flight: Pick<FlightState, "onGround" | "velocity">,
+): boolean {
+  if (flight.onGround) return false;
+  return !(
+    flight.velocity != null &&
+    Number.isFinite(flight.velocity) &&
+    flight.velocity >= NOISY_TRACK_MAX_SPEED_MPS
+  );
+}
 
 function smoothStepUnit(t: number): number {
   const clamped = Math.min(1, Math.max(0, t));
@@ -239,9 +261,13 @@ export function displayHeading(
   // turn, far enough that a move along the turn looked like flying
   // backwards and the nose was held sideways to it.
   const known = curr.trackKnown !== false;
+  const reported = known ? (curr.reportedTrack ?? curr.track) : null;
+  // With no move to follow, the nose holds the eased track only while the
+  // reports are noise, as a hovering aircraft's are. Otherwise it takes
+  // the report: after a real turn the eased track trails it for a minute.
   const course = resolveDisplayTrack({
-    reportedTrack: known ? (curr.reportedTrack ?? curr.track) : null,
-    steadyTrack: known ? curr.track : null,
+    reportedTrack: reported,
+    steadyTrack: known ? (curr.trackNoisy ? curr.track : reported) : null,
     previousPosition: prev,
     currentPosition: curr,
   });

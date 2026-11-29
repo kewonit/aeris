@@ -56,6 +56,7 @@ import {
   getSafeInterpolationProgress,
   isBackwardMove,
   isDiscontinuity,
+  isTrackNoisy,
   lerpSnapshot,
   nextMoveDuration,
   normalizeBearing,
@@ -484,6 +485,7 @@ export function FlightLayers({
           alt: at.alt ?? 0,
           track: reportedTrack,
           trackKnown: known,
+          trackNoisy: isTrackNoisy(f),
         });
         continue;
       }
@@ -528,6 +530,7 @@ export function FlightLayers({
           : prev.track,
         reportedTrack: known ? reportedTrack : prev.reportedTrack,
         trackKnown: known || prevKnown,
+        trackNoisy: isTrackNoisy(f),
       });
     }
     currSnapshotsRef.current = next;

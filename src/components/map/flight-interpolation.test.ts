@@ -9,6 +9,7 @@ import {
   displayHeading,
   HEADING_TURN_MS,
   getSafeInterpolationProgress,
+  isTrackNoisy,
   MAX_REPORT_LEAD_MS,
   noteReceipt,
   reportLeadMs,
@@ -277,6 +278,45 @@ test("in a tight orbit the nose follows the turn, not the eased track", () => {
 test("a hovering aircraft holds its eased track, not each noisy report", () => {
   // Hardly moving, with a report 40° off the track it has held.
   const prev = { lng: 8, lat: 50, alt: 100, track: 90 };
-  const curr = { lng: 8, lat: 50, alt: 100, track: 97, reportedTrack: 130 };
+  const curr = { lng: 8, lat: 50, alt: 100, track: 97, reportedTrack: 130, trackNoisy: true };
   assert.ok(Math.abs(displayHeading(prev, curr, 0) - 97) < 0.5);
+  // Two noisy reports that happen to agree don't swing it either.
+  const last = { ...curr, reportedTrack: 60 };
+  const next = { ...curr, track: 92, reportedTrack: 65 };
+  assert.ok(Math.abs(displayHeading(last, next, 0) - 92) < 0.5);
+});
+
+test("an aircraft that stops after a turn points along its new track", () => {
+  // Taxiing east, it turns south and holds short. The eased track creeps
+  // round from 90°; every report from then on says 180°.
+  const DAMPING = 0.18;
+  let eased = 90;
+  let prev = { lng: 8, lat: 50, alt: 0, track: eased, reportedTrack: 90 };
+  const noses: number[] = [];
+  for (let poll = 1; poll <= 4; poll++) {
+    eased += (180 - eased) * DAMPING;
+    const curr = {
+      lng: 8, lat: 50, alt: 0, track: eased, reportedTrack: 180, trackNoisy: false,
+    };
+    noses.push(displayHeading(prev, curr, HEADING_TURN_MS));
+    prev = curr;
+  }
+  for (const nose of noses) assert.ok(Math.abs(nose - 180) < 0.5, `${noses}`);
+});
+
+test("a move held as backwards keeps the nose on the reported track", () => {
+  // Flying north, then a report corrected back south of the last one.
+  const prev = { lng: 8, lat: 50.01, alt: 3_000, track: 20, reportedTrack: 2 };
+  const curr = { lng: 8, lat: 50, alt: 3_000, track: 17, reportedTrack: 0, trackNoisy: false };
+  assert.ok(Math.abs(displayHeading(prev, curr, HEADING_TURN_MS) - 0) < 0.5);
+});
+
+test("only a slow aircraft in the air reports a noisy track", () => {
+  const at = (onGround: boolean, velocity: number | null) =>
+    isTrackNoisy({ onGround, velocity });
+  assert.equal(at(false, 2), true, "hovering");
+  assert.equal(at(false, null), true, "in the air, speed unknown");
+  assert.equal(at(false, 40), false, "flying");
+  assert.equal(at(true, 0), false, "stopped on the ground");
+  assert.equal(at(true, 8), false, "taxiing");
 });

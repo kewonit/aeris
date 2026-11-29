@@ -69,6 +69,12 @@ export type Snapshot = {
    * and the nose takes the direction of travel instead of pointing north.
    */
   trackKnown?: boolean;
+  /**
+   * True when the reported track is noise, as a hovering aircraft's is:
+   * with no move to follow, the nose then holds the eased track rather
+   * than each report (see isTrackNoisy).
+   */
+  trackNoisy?: boolean;
 };
 
 export type FlightLayerProps = {
