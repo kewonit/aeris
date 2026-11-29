@@ -23,6 +23,12 @@ const EARTH_RADIUS_NM = 3440.065;
 /** Vertical rate threshold (m/s) to consider "climbing" or "descending". */
 const VRATE_THRESHOLD = 0.5;
 
+/** A climb faster than 1,000 ft a minute (m/s), more than a cruise step climb. */
+const STRONG_CLIMB_MPS = (1_000 * 0.3048) / 60;
+
+/** Within this many nautical miles a hard climb may be a steep departure. */
+const STEEP_DEPARTURE_NM = 15;
+
 /** Altitude (meters) below which aircraft near airport are likely arriving/departing. */
 const LOW_ALTITUDE_M = 3048; // ~10,000 ft
 
@@ -149,9 +155,16 @@ export function classifyFlight(
     heightAboveFieldFt <= (dist / 1.5) * 1_000 + 2_000;
   // Likewise one higher than it could have climbed from the field, at a
   // steep 1,000 ft every nautical mile, is passing over, not departing.
+  // Near the field, one climbing hard may be a business jet, or a
+  // departure that turned back past it and has flown further than it is
+  // from it, so it is allowed half as much again, and more to start.
+  // Further out, that would let in cruisers climbing to a new level.
+  const climbingHard =
+    vRate !== null && vRate > STRONG_CLIMB_MPS && dist < STEEP_DEPARTURE_NM;
   const couldHaveDeparted =
     heightAboveFieldFt === null ||
-    heightAboveFieldFt <= dist * 1_000 + 2_000;
+    heightAboveFieldFt <=
+      (climbingHard ? dist * 1_500 + 3_000 : dist * 1_000 + 2_000);
 
   // If no heading data, use vertical rate only
   if (heading === null || !Number.isFinite(heading)) {

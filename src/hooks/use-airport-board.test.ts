@@ -78,3 +78,30 @@ test("a departure climbing steeply away from the field is still a departure", ()
   // An airliner 8 nm out at 6,000 ft.
   assert.equal(classifyFlight(inbound(8, 6_000, 10, 270), airport(8)).direction, "departure");
 });
+
+const FPM = FT / 60;
+
+test("a business jet climbing hard away from the field is a departure", () => {
+  // 12 nm out at 15,500 ft, climbing 4,500 ft a minute.
+  const result = classifyFlight(inbound(12, 15_500, 4_500 * FPM, 270), airport(0));
+  assert.equal(result.direction, "departure");
+});
+
+test("a departure that turned back past the field is a departure", () => {
+  // 3 nm out at 6,000 ft, climbing 2,500 ft a minute, either way.
+  const away = classifyFlight(inbound(3, 6_000, 2_500 * FPM, 270), airport(0));
+  const back = classifyFlight(inbound(3, 6_000, 2_500 * FPM, 90), airport(0));
+  assert.equal(away.direction, "departure");
+  assert.equal(back.direction, "departure");
+});
+
+test("a cruiser climbing hard to a new level is still passing over", () => {
+  // At 35,000 ft, climbing 1,500 ft a minute, anywhere on the board.
+  for (const nm of [10, 14, 16, 20, 30]) {
+    const result = classifyFlight(inbound(nm, 35_000, 1_500 * FPM, 270), airport(8));
+    assert.equal(result.direction, "overflight", `${nm} nm`);
+  }
+  // Lower, at 25,000 ft, 14 nm out.
+  const lower = classifyFlight(inbound(14, 25_000, 1_500 * FPM, 270), airport(8));
+  assert.equal(lower.direction, "overflight");
+});
