@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { motion } from "motion/react";
+import { chromeIn } from "@/lib/motion";
 import { useSettings } from "@/hooks/use-settings";
 import { legendTicksMeters } from "@/lib/altitude-legend-ticks";
 import { altitudeRamp, altitudeRampPosition } from "@/lib/flight-utils";
@@ -50,7 +51,7 @@ export function AltitudeLegend({ dark }: { dark: boolean }) {
     <motion.div
       initial={{ opacity: 0, x: 12 }}
       animate={{ opacity: 1, x: 0 }}
-      transition={{ type: "spring", stiffness: 300, damping: 24, delay: 0.6 }}
+      transition={chromeIn(0.2)}
       className="flex flex-col gap-2 rounded-lg border p-3 border-border bg-background"
       role="img"
       aria-label={`Altitude color scale from ${formatAltitude(ticks[ticks.length - 1], unitSystem)} (green) to ${formatAltitude(ticks[0], unitSystem)} (blue)`}

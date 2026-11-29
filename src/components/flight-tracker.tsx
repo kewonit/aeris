@@ -10,6 +10,7 @@ import {
   type CSSProperties,
 } from "react";
 import { AnimatePresence, motion, useDragControls } from "motion/react";
+import { SHEET_IN, SHEET_OUT } from "@/lib/motion";
 import dynamic from "next/dynamic";
 import { useTheme } from "@wrksz/themes/client";
 import { ErrorBoundary } from "@/components/error-boundary";
@@ -978,13 +979,8 @@ function FlightTrackerInner({
               className="pointer-events-auto fixed inset-x-0 bottom-0 z-50 px-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))]"
               initial={{ y: "100%", opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
-              exit={{ y: "100%", opacity: 0 }}
-              transition={{
-                type: "spring",
-                stiffness: 400,
-                damping: 35,
-                mass: 0.8,
-              }}
+              exit={{ y: "100%", opacity: 0, transition: SHEET_OUT }}
+              transition={SHEET_IN}
               drag="y"
               dragListener={false}
               dragControls={flightSheetDrag}

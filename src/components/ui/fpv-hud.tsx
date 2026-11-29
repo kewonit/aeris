@@ -3,6 +3,7 @@
 import { useRef, useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import { motion } from "motion/react";
+import { DIALOG_IN, DIALOG_OUT } from "@/lib/motion";
 import {
   X,
   ArrowUp,
@@ -306,11 +307,12 @@ function FpvInstruments({
     ) : null;
 
   return (
+    // At the bottom, or the top on a phone held sideways, so it grows in
+    // where it sits rather than from one side.
     <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: 12 }}
-      transition={{ type: "spring", stiffness: 400, damping: 30 }}
+      initial={{ opacity: 0, scale: 0.98 }}
+      animate={{ opacity: 1, scale: 1, transition: DIALOG_IN }}
+      exit={{ opacity: 0, scale: 0.98, transition: DIALOG_OUT }}
       className="pointer-events-auto fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 z-50 -translate-x-1/2 sm:bottom-[calc(1.5rem+env(safe-area-inset-bottom))] short:top-[calc(0.5rem+env(safe-area-inset-top))] short:bottom-auto"
     >
       <div

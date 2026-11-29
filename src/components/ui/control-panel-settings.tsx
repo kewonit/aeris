@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { motion } from "motion/react";
+import { SLIDE } from "@/lib/motion";
 import {
   ArrowUpToLine,
   RotateCw,
@@ -640,11 +641,7 @@ function SegmentRow<T extends string | number>({
                 <motion.div
                   layoutId={`seg-${title}`}
                   className="absolute inset-0 rounded-sm bg-accent"
-                  transition={{
-                    type: "spring",
-                    stiffness: 500,
-                    damping: 35,
-                  }}
+                  transition={SLIDE}
                 />
               )}
               <span className="relative">{opt.label}</span>
@@ -726,6 +723,11 @@ export const CHANGELOG: {
         title: "Instrument Sans everywhere",
         description:
           "Aeris now shows its own typeface, Instrument Sans, on every device, as ui.edbn.me does; it had been falling back to each system's own font. Labels are in sentence case rather than capitals: the altitude key, the first person instruments and the phone card say Altitude, Speed and Heading in full, and ATC feeds say Tower, Ground and Approach.",
+      },
+      {
+        title: "Quicker, calmer motion",
+        description:
+          "Menus, panels and sheets open quickly and settle without bouncing, and go a little faster than they came. Search and the shortcuts list open and close at once from the keyboard. The map's buttons give a small press instead of growing under the pointer, the controls are ready sooner after the page loads, and with reduced motion turned on in your system, panels fade in place instead of sliding or growing.",
       },
       {
         title: "Fixes",

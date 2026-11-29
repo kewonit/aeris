@@ -2,6 +2,7 @@
 
 import { Fragment, useState, useCallback, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "motion/react";
+import { POPOVER_IN, POPOVER_OUT } from "@/lib/motion";
 import { Info } from "lucide-react";
 import { getAttributions, type AttributionEntry } from "@/lib/map-styles";
 
@@ -80,10 +81,9 @@ export function MapAttribution({
 function CollapsedAttribution({ onExpand }: { onExpand: () => void }) {
   return (
     <motion.button
-      initial={{ opacity: 0, scale: 0.9 }}
-      animate={{ opacity: 1, scale: 1 }}
-      exit={{ opacity: 0, scale: 0.9 }}
-      transition={{ duration: 0.15 }}
+      initial={{ opacity: 0, scale: 0.95 }}
+      animate={{ opacity: 1, scale: 1, transition: POPOVER_IN }}
+      exit={{ opacity: 0, scale: 0.98, transition: POPOVER_OUT }}
       onClick={onExpand}
       className="flex h-5 w-5 items-center justify-center rounded-full transition-colors bg-background border border-border text-subtle"
       aria-label="Show map attribution"
@@ -103,11 +103,10 @@ function ExpandedAttribution({
 }) {
   return (
     <motion.div
-      initial={{ opacity: 0, scale: 0.95, y: 4 }}
-      animate={{ opacity: 1, scale: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.95, y: 4 }}
-      transition={{ type: "spring", stiffness: 400, damping: 30 }}
-      className="flex max-w-[min(24rem,calc(100vw-2rem))] items-center gap-1.5 rounded-md px-2 py-1 bg-background border border-border"
+      initial={{ opacity: 0, scale: 0.97, y: 4 }}
+      animate={{ opacity: 1, scale: 1, y: 0, transition: POPOVER_IN }}
+      exit={{ opacity: 0, scale: 0.98, transition: POPOVER_OUT }}
+      className="origin-bottom-right flex max-w-[min(24rem,calc(100vw-2rem))] items-center gap-1.5 rounded-md px-2 py-1 bg-background border border-border"
     >
       <button
         onClick={onCollapse}

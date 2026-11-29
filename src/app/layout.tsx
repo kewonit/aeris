@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Fragment_Mono, Instrument_Sans } from "next/font/google";
 import { DeferredAnalytics } from "@/components/deferred-analytics";
+import { MotionProvider } from "@/components/motion-provider";
 import { ThemeProvider } from "@wrksz/themes/next";
 import { Toaster } from "sonner";
 import {
@@ -147,7 +148,7 @@ export default function RootLayout({
           enableSystem={false}
           disableTransitionOnChange
         >
-          {children}
+          <MotionProvider>{children}</MotionProvider>
           <Toaster
             position="bottom-center"
             offset={16}

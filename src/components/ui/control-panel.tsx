@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { motion, AnimatePresence } from "motion/react";
+import { motion, AnimatePresence, type Variants } from "motion/react";
 import {
   Search,
   Map as MapIcon,
@@ -25,6 +25,13 @@ import type { FlightState } from "@/lib/opensky";
 import { SearchContent } from "@/components/ui/control-panel-search";
 import { StyleContent } from "@/components/ui/control-panel-styles";
 import {
+  DIALOG_IN,
+  DIALOG_OUT,
+  INSTANT,
+  POPOVER_IN,
+  SLIDE,
+} from "@/lib/motion";
+import {
   SettingsContent,
   ShortcutsContent,
   AboutContent,
@@ -33,7 +40,7 @@ import {
 
 /** The round buttons that sit on the map. */
 export const MAP_BUTTON_CLASS =
-  "grid size-9 place-items-center rounded-full border border-border bg-background text-muted-foreground transition-colors hover:text-foreground";
+  "aeris-press grid size-9 place-items-center rounded-full border border-border bg-background text-muted-foreground hover:text-foreground";
 
 export type ControlPanelTabId =
   | "search"
@@ -86,22 +93,30 @@ export function ControlPanel({
   onSelectFlight,
 }: ControlPanelProps) {
   const [openTab, setOpenTab] = useState<ControlPanelTabId | null>(null);
+  // Opened or closed from the keyboard, the panel appears and goes at once:
+  // a shortcut used many times a day shouldn't wait on an animation.
+  const [instant, setInstant] = useState(false);
   const portalMounted = useSyncExternalStore(
     subscribePortalMount,
     () => true,
     () => false,
   );
 
-  const open = useCallback((tab: ControlPanelTabId) => {
-    setOpenTab(tab);
-  }, []);
+  const open = useCallback(
+    (tab: ControlPanelTabId, fromKeyboard = false) => {
+      setInstant(fromKeyboard);
+      setOpenTab(tab);
+    },
+    [],
+  );
 
+  // These events come from the keyboard shortcuts (/, Cmd K and ?).
   useEffect(() => {
     function handleOpenSearch() {
-      open("search");
+      open("search", true);
     }
     function handleOpenShortcuts() {
-      open("shortcuts");
+      open("shortcuts", true);
     }
     window.addEventListener("aeris:open-search", handleOpenSearch);
     window.addEventListener("aeris:open-shortcuts", handleOpenShortcuts);
@@ -111,7 +126,10 @@ export function ControlPanel({
     };
   }, [open]);
 
-  const close = () => setOpenTab(null);
+  const close = (fromKeyboard = false) => {
+    setInstant(fromKeyboard);
+    setOpenTab(null);
+  };
 
   return (
     <>
@@ -138,12 +156,14 @@ export function ControlPanel({
 
       {portalMounted &&
         createPortal(
-          <AnimatePresence>
+          <AnimatePresence custom={instant}>
             {openTab && (
               <PanelDialog
+                instant={instant}
                 activeTab={openTab}
                 onTabChange={setOpenTab}
-                onClose={close}
+                onClose={() => close()}
+                onEscape={() => close(true)}
                 airspaceAvailable={airspaceAvailable}
                 activeCity={activeCity}
                 onSelectCity={(c) => {
@@ -165,10 +185,41 @@ export function ControlPanel({
   );
 }
 
+// The panel fades and grows in from just below full size, and goes
+// quicker than it came. From the keyboard it does neither (see instant).
+const SCRIM_VARIANTS: Variants = {
+  hidden: { opacity: 0 },
+  shown: (instant: boolean) => ({
+    opacity: 1,
+    transition: instant ? INSTANT : DIALOG_IN,
+  }),
+  gone: (instant: boolean) => ({
+    opacity: 0,
+    transition: instant ? INSTANT : DIALOG_OUT,
+  }),
+};
+
+const DIALOG_VARIANTS: Variants = {
+  hidden: { opacity: 0, scale: 0.96, y: 8 },
+  shown: (instant: boolean) => ({
+    opacity: 1,
+    scale: 1,
+    y: 0,
+    transition: instant ? INSTANT : DIALOG_IN,
+  }),
+  gone: (instant: boolean) => ({
+    opacity: 0,
+    scale: 0.98,
+    transition: instant ? INSTANT : DIALOG_OUT,
+  }),
+};
+
 function PanelDialog({
+  instant,
   activeTab,
   onTabChange,
   onClose,
+  onEscape,
   airspaceAvailable,
   activeCity,
   onSelectCity,
@@ -179,9 +230,11 @@ function PanelDialog({
   onLookupFlight,
   onSelectFlight,
 }: {
+  instant: boolean;
   activeTab: ControlPanelTabId;
   onTabChange: (tab: ControlPanelTabId) => void;
   onClose: () => void;
+  onEscape: () => void;
   airspaceAvailable: boolean;
   activeCity: City;
   onSelectCity: (city: City) => void;
@@ -196,11 +249,11 @@ function PanelDialog({
 
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") onEscape();
     }
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [onClose]);
+  }, [onEscape]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -242,25 +295,22 @@ function PanelDialog({
   return (
     <>
       <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: 0.2 }}
+        custom={instant}
+        variants={SCRIM_VARIANTS}
+        initial="hidden"
+        animate="shown"
+        exit="gone"
         className="fixed inset-0 z-80 bg-scrim"
         onClick={onClose}
       />
 
       <motion.div
         ref={dialogRef}
-        initial={{ opacity: 0, scale: 0.94, y: 16 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.94, y: 16 }}
-        transition={{
-          type: "spring",
-          stiffness: 400,
-          damping: 30,
-          mass: 0.8,
-        }}
+        custom={instant}
+        variants={DIALOG_VARIANTS}
+        initial="hidden"
+        animate="shown"
+        exit="gone"
         className="fixed inset-x-3 bottom-3 top-auto z-90 sm:inset-auto sm:left-1/2 sm:top-1/2 sm:w-full sm:max-w-180 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:px-4"
         role="dialog"
         aria-modal="true"
@@ -289,11 +339,7 @@ function PanelDialog({
                       <motion.div
                         layoutId="panel-tab-bg"
                         className="absolute inset-0 rounded-lg bg-accent"
-                        transition={{
-                          type: "spring",
-                          stiffness: 400,
-                          damping: 30,
-                        }}
+                        transition={SLIDE}
                       />
                     )}
                     <Icon className="relative h-4 w-4 shrink-0" />
@@ -324,19 +370,17 @@ function PanelDialog({
               >
                 {CONTROL_PANEL_TABS.find((t) => t.id === activeTab)?.label}
               </h2>
-              <motion.button
+              <button
                 onClick={onClose}
-                className="flex h-7 w-7 items-center justify-center rounded-full bg-card transition-colors hover:bg-accent"
-                whileHover={{ scale: 1.1 }}
-                whileTap={{ scale: 0.9 }}
+                className="aeris-press flex h-7 w-7 items-center justify-center rounded-full bg-card hover:bg-accent"
                 aria-label="Close"
               >
                 <X className="h-3.5 w-3.5 text-subtle" />
-              </motion.button>
+              </button>
             </div>
 
             <div className="relative flex-1 overflow-hidden">
-              <AnimatePresence mode="wait" initial={false}>
+              <AnimatePresence initial={false}>
                 {activeTab === "search" && (
                   <TabContent key="search">
                     <SearchContent
@@ -408,11 +452,7 @@ function PanelDialog({
                       <motion.div
                         layoutId="panel-tab-bg-mobile"
                         className="absolute inset-0 rounded-md bg-accent"
-                        transition={{
-                          type: "spring",
-                          stiffness: 400,
-                          damping: 30,
-                        }}
+                        transition={SLIDE}
                       />
                     )}
                     <Icon className="relative h-4 w-4 shrink-0" />
@@ -420,14 +460,13 @@ function PanelDialog({
                 );
               })}
             </nav>
-            <motion.button
+            <button
               onClick={onClose}
-              className="ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-card transition-colors active:bg-accent"
-              whileTap={{ scale: 0.9 }}
+              className="aeris-press ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-card active:bg-accent"
               aria-label="Close"
             >
               <X className="h-3.5 w-3.5 text-subtle" />
-            </motion.button>
+            </button>
           </div>
         </div>
       </motion.div>
@@ -435,13 +474,14 @@ function PanelDialog({
   );
 }
 
+// A new tab fades in over the old one, which goes at once: waiting for one
+// to fade out before the next fades in left the panel empty for a moment.
 function TabContent({ children }: { children: ReactNode }) {
   return (
     <motion.div
       initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.15 }}
+      animate={{ opacity: 1, transition: POPOVER_IN }}
+      exit={{ opacity: 0, transition: INSTANT }}
       className="absolute inset-0"
     >
       {children}

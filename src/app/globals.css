@@ -354,6 +354,19 @@
   letter-spacing: 0.025em;
 }
 
+/* A press on the map's small buttons, felt more than seen. In CSS, so it
+   stays smooth while the map keeps the main thread busy; hover changes
+   only the colour. */
+.aeris-press {
+  transition-property: color, background-color, opacity, scale;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+}
+
+.aeris-press:active:not(:disabled, [aria-disabled="true"]) {
+  scale: 0.97;
+}
+
 /* Tooltips ease in from the control they describe. */
 .aeris-tooltip {
   --tooltip-from: 0, 2px;
