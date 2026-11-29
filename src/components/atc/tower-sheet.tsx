@@ -11,6 +11,7 @@ import {
 } from "motion/react";
 import { AudioLines, ChevronLeft, ChevronRight, Globe2, Search, X } from "lucide-react";
 import { CountryFlag } from "@/components/ui/country-flag";
+import { ATC_FEATURED_TOWERS, atcTowerPath } from "@/lib/atc-seo";
 import type { AtcAirport, AtcCountry } from "./types";
 
 const TowerMap = dynamic(() => import("./tower-map"), {
@@ -19,9 +20,21 @@ const TowerMap = dynamic(() => import("./tower-map"), {
 });
 
 const SPRING = { type: "spring", stiffness: 420, damping: 42, mass: 0.9 } as const;
-/** Towers worth a first listen, shown before a country is picked. */
-const FEATURED = ["KJFK", "KLAX", "KSFO", "EGLL", "EHAM", "RJTT", "YSSY", "CYYZ", "EIDW"];
+
 const MAX_RESULTS = 60;
+/** Towers listed as nearby: the closest others to the one in use. */
+const NEARBY = 6;
+
+/** Distance between two towers on the ground, in kilometres. */
+function distanceKm(a: AtcAirport, b: AtcAirport): number {
+  const rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad;
+  const dLng = (b.lng - a.lng) * rad;
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+  return 12_742 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
 
 function Flag({ code, size = 16 }: { code: string; size?: number }) {
   return (
@@ -42,12 +55,27 @@ function AirportRow({
   live: boolean;
   onPick: (icao: string) => void;
 }) {
+  // A link to the tower's own page, so it can be opened in a new tab and
+  // followed by search engines; a plain click tunes in without leaving.
   return (
     <li>
-      <button
-        type="button"
-        onClick={() => onPick(airport.icao)}
-        aria-current={current || undefined}
+      <a
+        href={atcTowerPath(airport.iata)}
+        onClick={(event) => {
+          if (
+            event.defaultPrevented ||
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          ) {
+            return;
+          }
+          event.preventDefault();
+          onPick(airport.icao);
+        }}
+        aria-current={current ? "page" : undefined}
         className="flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left transition-colors hover:bg-card aria-[current]:bg-card"
       >
         <span className="w-12 shrink-0 text-value font-medium">{airport.iata}</span>
@@ -58,7 +86,7 @@ function AirportRow({
           </span>
         </span>
         {current && live && <AudioLines className="size-4 shrink-0 text-tint" aria-label="Playing" />}
-      </button>
+      </a>
     </li>
   );
 }
@@ -208,8 +236,19 @@ export function TowerSheet({
     [airports, country],
   );
 
+  const nearby = useMemo(() => {
+    const here = selected ? byIcao.get(selected) : undefined;
+    if (!here) return [];
+    return airports
+      .filter((a) => a.icao !== here.icao)
+      .map((a) => ({ a, km: distanceKm(here, a) }))
+      .sort((x, y) => x.km - y.km)
+      .slice(0, NEARBY)
+      .map(({ a }) => a);
+  }, [airports, byIcao, selected]);
+
   const featured = useMemo(
-    () => FEATURED.map((icao) => byIcao.get(icao)).filter((a): a is AtcAirport => !!a),
+    () => ATC_FEATURED_TOWERS.map((icao) => byIcao.get(icao)).filter((a): a is AtcAirport => !!a),
     [byIcao],
   );
 
@@ -394,7 +433,21 @@ export function TowerSheet({
               </>
             ) : (
               <>
-                <h2 className="px-3 pb-1 pt-1 text-label text-subtle">Popular</h2>
+                <p className="px-3 pb-3 pt-1 text-small text-muted-foreground">
+                  Live air traffic control from {airports.length} towers in{" "}
+                  {countries.length} countries, over the traffic around them.
+                </p>
+                {nearby.length > 0 && (
+                  <>
+                    <h2 className="px-3 pb-1 pt-1 text-label text-subtle">Nearby</h2>
+                    <ul>
+                      {nearby.map((a) => (
+                        <AirportRow key={a.icao} airport={a} current={false} live={live} onPick={pick} />
+                      ))}
+                    </ul>
+                  </>
+                )}
+                <h2 className={`px-3 pb-1 text-label text-subtle ${nearby.length > 0 ? "pt-4" : "pt-1"}`}>Popular</h2>
                 <ul>
                   {featured.map((a) => (
                     <AirportRow key={a.icao} airport={a} current={a.icao === selected} live={live} onPick={pick} />

@@ -29,6 +29,8 @@ import { useIdle } from "@/hooks/use-idle";
 import type { Settings } from "@/hooks/use-settings";
 import { airportToCity } from "@/lib/airport-city";
 import type { AtcFeed, AtcStreamStatus } from "@/lib/atc-types";
+import { atcTowerPath, atcTowerTitle } from "@/lib/atc-seo";
+import { SITE_NAME } from "@/lib/seo";
 import { TowerSheet } from "./tower-sheet";
 import type { AtcAirport, AtcCountry } from "./types";
 import { VoiceWave } from "./voice-wave";
@@ -299,16 +301,22 @@ function FeedPicker({
 export function AtcRadio({
   airports,
   countries,
+  initialIcao,
 }: {
   airports: AtcAirport[];
   countries: AtcCountry[];
+  /** The tower a /atc/<code> page is for; /atc starts at DEFAULT_TOWER. */
+  initialIcao?: string;
 }) {
   const atc = useAtcStream();
   const { resolvedTheme } = useTheme();
   const dark = resolvedTheme !== "light";
 
   const byIcao = useMemo(() => new Map(airports.map((a) => [a.icao, a])), [airports]);
-  const [icao, setIcao] = useState(() => (byIcao.has(DEFAULT_TOWER) ? DEFAULT_TOWER : airports[0].icao));
+  const [icao, setIcao] = useState(() => {
+    if (initialIcao && byIcao.has(initialIcao)) return initialIcao;
+    return byIcao.has(DEFAULT_TOWER) ? DEFAULT_TOWER : airports[0].icao;
+  });
   const [feedId, setFeedId] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [peek, setPeek] = useState(0);
@@ -332,6 +340,10 @@ export function AtcRadio({
       if (!target) return;
       setIcao(next);
       setFeedId(null);
+      // The address and title follow the tower, so it can be shared or
+      // reloaded, without a navigation that would stop the stream.
+      window.history.replaceState(null, "", atcTowerPath(target.iata));
+      document.title = `${atcTowerTitle(target)} | ${SITE_NAME}`;
       const [first] = feedsOf(target);
       if (first) atc.play(first);
     },
@@ -421,7 +433,10 @@ export function AtcRadio({
             className="min-w-0 sm:w-28 sm:shrink-0"
             title={[airport.name, countryName].filter(Boolean).join(", ")}
           >
-            <h1 className="text-title font-medium">{airport.iata}</h1>
+            <h1 className="text-title font-medium">
+              <span className="sr-only">Live ATC from </span>
+              {airport.iata}
+            </h1>
             <p
               role="status"
               aria-live="polite"
