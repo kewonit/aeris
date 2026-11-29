@@ -565,11 +565,24 @@ export function FlightLayers({
   const handleClick = useCallback(
     (info: PickingInfo<FlightState>, event?: { srcEvent?: unknown }) => {
       if (!info.object) return;
+      const src = event?.srcEvent as
+        | {
+            type?: string;
+            originalEvent?: { detail?: number };
+            preventDefault?: () => void;
+          }
+        | undefined;
+      // deck hands on a double-click as a click too. The first click of it
+      // has chosen already, so it is left to the map, which zooms in on it
+      // as anywhere else.
+      if (src?.type === "dblclick") return;
       // deck picks at mousedown; the map's own click listener picks again
       // at click time and deselects if it finds nothing there, as when the
       // aircraft moved on in between. Taking the map's click here stops it.
-      (event?.srcEvent as { preventDefault?: () => void } | undefined)
-        ?.preventDefault?.();
+      src?.preventDefault?.();
+      // The second click of a double-click would close the card the first
+      // opened, as a click on the open aircraft does.
+      if ((src?.originalEvent?.detail ?? 1) > 1) return;
       onClick(info);
     },
     [onClick],
@@ -600,6 +613,10 @@ export function FlightLayers({
 
     function onMapClick(e: maplibregl.MapMouseEvent) {
       if (e.defaultPrevented) return;
+      // The second click of a double-click is the map's, to zoom on. The
+      // first has chosen already, and by the second the camera may have
+      // moved the aircraft from under the pointer, so it must not deselect.
+      if ((e.originalEvent?.detail ?? 1) > 1) return;
 
       const overlay = overlayRef.current;
       if (!overlay) {

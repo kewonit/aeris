@@ -330,22 +330,51 @@ export function CameraController({
     };
 
     // Correct once the first ease has finished, which leaving the cockpit
-    // takes longer to do.
+    // takes longer to do. A zoom under way, as from a double-click on the
+    // aircraft or the wheel, finishes first: an ease now would stop it.
     const firstEaseMs = isExitingFpv
       ? FPV_EXIT_DURATION_MS
       : MAP_PANEL_TRANSITION_MS;
-    let refinementTimer: number | null = null;
-    const correctionTimer = window.setTimeout(() => {
-      if (!easeToDrawnAircraft(PANEL_VISUAL_EASE_MS)) return;
-      refinementTimer = window.setTimeout(
-        () => easeToDrawnAircraft(PANEL_VISUAL_REFINEMENT_MS),
-        reduceMotion ? 0 : PANEL_VISUAL_EASE_MS + 40,
-      );
-    }, reduceMotion ? 0 : firstEaseMs + 80);
+    const timers = new Set<number>();
+    const later = (run: () => void, ms: number) => {
+      const id = window.setTimeout(() => {
+        timers.delete(id);
+        run();
+      }, ms);
+      timers.add(id);
+    };
+    let onZoomEnd: (() => void) | null = null;
+    // Runs once no zoom is under way. Waiting, it starts after the zoom's
+    // events have all fired, not from inside them.
+    const unlessZooming = (run: () => void) => {
+      if (!map.isZooming()) {
+        run();
+        return;
+      }
+      onZoomEnd = () => {
+        onZoomEnd = null;
+        later(() => unlessZooming(run), 0);
+      };
+      map.once("zoomend", onZoomEnd);
+    };
+    later(
+      () =>
+        unlessZooming(() => {
+          if (!easeToDrawnAircraft(PANEL_VISUAL_EASE_MS)) return;
+          later(
+            () =>
+              unlessZooming(() =>
+                easeToDrawnAircraft(PANEL_VISUAL_REFINEMENT_MS),
+              ),
+            reduceMotion ? 0 : PANEL_VISUAL_EASE_MS + 40,
+          );
+        }),
+      reduceMotion ? 0 : firstEaseMs + 80,
+    );
 
     return () => {
-      window.clearTimeout(correctionTimer);
-      if (refinementTimer !== null) window.clearTimeout(refinementTimer);
+      for (const id of timers) window.clearTimeout(id);
+      if (onZoomEnd) map.off("zoomend", onZoomEnd);
     };
   }, [
     map,
