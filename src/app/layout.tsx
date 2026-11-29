@@ -132,8 +132,15 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body className={`${instrumentSans.variable} ${fragmentMono.variable}`}>
+    // The font variables sit on <html>, where the theme's --font-sans and
+    // --font-mono are worked out; set on <body>, they were undefined there,
+    // and every page fell back to the system font.
+    <html
+      lang="en"
+      className={`${instrumentSans.variable} ${fragmentMono.variable}`}
+      suppressHydrationWarning
+    >
+      <body>
         <ThemeProvider
           attribute="class"
           defaultTheme="dark"
