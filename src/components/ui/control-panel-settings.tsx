@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { motion } from "motion/react";
 import {
@@ -1093,6 +1094,14 @@ export function AboutContent() {
             to ride along with any plane, or just leave it on a screen and watch
             things move. Trails change color with altitude so you can tell
             who&apos;s cruising at 35,000ft and who&apos;s on approach.
+          </p>
+          <p>
+            To hear them, the{" "}
+            <Link href="/atc" className="text-muted-foreground underline decoration-foreground/20 underline-offset-2 hover:text-foreground transition-colors">
+              Live ATC radio
+            </Link>{" "}
+            plays air traffic control from towers around the world over the
+            traffic around them.
           </p>
         </div>
 

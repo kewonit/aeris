@@ -6,6 +6,7 @@ import { Cloud, Info, Plane } from "lucide-react";
 import type { AirportBoardData } from "@/hooks/use-airport-board";
 import type { Airport } from "@/lib/airports";
 import { findNearbyAtcFeeds, iataToIcao } from "@/lib/atc-lookup";
+import { atcTowerPath } from "@/lib/atc-seo";
 import { getRunways } from "@/lib/airport-runways";
 import type { UseAtcStreamReturn } from "@/hooks/use-atc-stream";
 import { useSettings } from "@/hooks/use-settings";
@@ -227,7 +228,11 @@ export function AirportInfoCard({
                 metric={settings.unitSystem === "metric"}
               />
               {airportFeeds && airportFeeds.feeds.length > 0 && (
-                <AtcFrequencies feeds={airportFeeds.feeds} atc={atc} />
+                <AtcFrequencies
+                  feeds={airportFeeds.feeds}
+                  atc={atc}
+                  towerHref={atcTowerPath(airport.iata)}
+                />
               )}
               <Coordinates lat={airport.lat} lng={airport.lng} />
             </TabsContent>
