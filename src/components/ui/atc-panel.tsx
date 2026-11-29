@@ -30,14 +30,15 @@ const AtcSpectrum = dynamic(
 
 // ── Feed helpers ───────────────────────────────────────────────────────
 
+// Words, not the radio abbreviations: the list reads in sentence case.
 const TYPE_LABELS: Record<AtcFeedType, string> = {
-  tower: "TWR",
-  ground: "GND",
-  approach: "APP",
-  departure: "DEP",
+  tower: "Tower",
+  ground: "Ground",
+  approach: "Approach",
+  departure: "Departure",
   atis: "ATIS",
-  center: "CTR",
-  combined: "CMB",
+  center: "Center",
+  combined: "Combined",
 };
 
 function sortFeeds(feeds: AtcFeed[]): AtcFeed[] {
@@ -201,7 +202,7 @@ export function AtcFeedDropdown({
                             </span>
                           </div>
 
-                          <span className="shrink-0 font-mono text-micro text-subtle">
+                          <span className="shrink-0 text-micro text-subtle">
                             {TYPE_LABELS[feed.type]}
                           </span>
                         </button>

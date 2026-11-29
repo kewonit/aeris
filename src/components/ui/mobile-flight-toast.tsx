@@ -19,6 +19,7 @@ import {
   Camera,
   ImageOff,
   Plane,
+  Radio,
 } from "lucide-react";
 import { useAircraftFreshness } from "@/hooks/use-aircraft-freshness";
 import { useAircraftPhotos } from "@/hooks/use-aircraft-photos";
@@ -458,17 +459,17 @@ export function MobileFlightToast({
         <div className="mx-4 mb-4 grid grid-cols-4 gap-1.5 rounded-lg border border-border bg-card p-1.5">
           <MiniMetric
             icon={<ArrowUp className="h-2.5 w-2.5" />}
-            label="ALT"
+            label="Altitude"
             value={formatAltitude(flight.baroAltitude, settings.unitSystem)}
           />
           <MiniMetric
             icon={<Gauge className="h-2.5 w-2.5" />}
-            label="SPD"
+            label="Speed"
             value={formatSpeed(flight.velocity, settings.unitSystem)}
           />
           <MiniMetric
             icon={<Compass className="h-2.5 w-2.5" />}
-            label="HDG"
+            label="Heading"
             value={
               heading !== null && Number.isFinite(heading)
                 ? `${Math.round(heading)}° ${cardinal}`
@@ -477,7 +478,7 @@ export function MobileFlightToast({
           />
           <MiniMetric
             icon={<ArrowDown className="h-2.5 w-2.5" />}
-            label="V/S"
+            label="Vertical"
             value={formatVerticalSpeedValue(
               aircraftVerticalRate(flight),
               settings.unitSystem,
@@ -524,28 +525,25 @@ export function MobileFlightToast({
             {flight.squawk && (
               <MobileGroupedRow
                 icon={
-                  <span
-                    className={`text-micro font-medium leading-none ${
-                      isEmergencySquawk(flight.squawk)
-                        ? "text-danger"
-                        : "text-subtle"
+                  <Radio
+                    className={`h-3.5 w-3.5 ${
+                      isEmergencySquawk(flight.squawk) ? "text-danger" : ""
                     }`}
-                  >
-                    SQ
-                  </span>
+                  />
                 }
                 divided={Boolean(country || cardinal || position)}
               >
                 <p
-                  className={`font-mono text-small ${
+                  className={`text-small ${
                     isEmergencySquawk(flight.squawk)
                       ? "text-danger"
                       : "text-muted-foreground"
                   }`}
                 >
-                  {flight.squawk}
+                  <span className="text-subtle">Squawk </span>
+                  <span className="font-mono">{flight.squawk}</span>
                   {isEmergencySquawk(flight.squawk) && (
-                    <span className="ml-2 font-sans text-label text-danger">
+                    <span className="ml-2 text-label text-danger">
                       {squawkLabel(flight.squawk)}
                     </span>
                   )}

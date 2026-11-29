@@ -51,6 +51,26 @@ type FpvHudProps = {
   onExit: () => void;
 };
 
+/**
+ * The autopilot's modes as the panel shows them: words in sentence case,
+ * and the names that are only ever written as initials (LNAV, VNAV, TCAS)
+ * as those.
+ */
+const NAV_MODE_LABELS: Record<string, string> = {
+  autopilot: "Autopilot",
+  althold: "Altitude hold",
+  approach: "Approach",
+  lnav: "LNAV",
+  vnav: "VNAV",
+  tcas: "TCAS",
+};
+
+function navModeLabel(mode: string): string {
+  return (
+    NAV_MODE_LABELS[mode] ?? mode.charAt(0).toUpperCase() + mode.slice(1)
+  );
+}
+
 const COMPASS_LABELS: Record<number, string> = {
   0: "N",
   45: "NE",
@@ -375,7 +395,7 @@ function FpvInstruments({
                 {isMilitary ? (
                   <span className="flex shrink-0 items-center gap-0.5 text-micro text-warning">
                     <Shield className="h-2 w-2" />
-                    MIL
+                    Military
                   </span>
                 ) : null}
                 {emergencyStatus ? (
@@ -397,7 +417,7 @@ function FpvInstruments({
             <div className="flex items-center gap-0.5 text-subtle">
               <ArrowUp className="h-2 w-2" />
               <span className="text-micro">
-                ALT
+                Altitude
               </span>
             </div>
             <p className="text-small font-medium text-foreground">
@@ -410,7 +430,7 @@ function FpvInstruments({
             <div className="flex items-center gap-0.5 text-subtle">
               <Gauge className="h-2 w-2" />
               <span className="text-micro">
-                SPD
+                Speed
               </span>
             </div>
             <p className="text-small font-medium text-foreground">
@@ -423,7 +443,7 @@ function FpvInstruments({
             <div className="flex items-center gap-0.5 text-subtle">
               {vsIcon ?? <Minus className="h-2 w-2" />}
               <span className="text-micro">
-                V/S
+                Vertical
               </span>
             </div>
             <p
@@ -438,7 +458,7 @@ function FpvInstruments({
             onClick={onExit}
             className="flex items-center gap-1 px-2.5 py-1.5 text-subtle transition-colors hover:bg-card hover:text-muted-foreground sm:px-2.5"
             aria-label="Exit first person view"
-            title="Exit FPV (Esc)"
+            title="Exit first person view (Esc)"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -453,7 +473,7 @@ function FpvInstruments({
             {iasDisplay !== null && (
               <span className="flex items-center gap-1 text-micro text-muted-foreground">
                 <span className="text-micro text-subtle">
-                  IAS
+                  Airspeed
                 </span>
                 <span className="font-medium text-muted-foreground">
                   {iasDisplay}
@@ -464,7 +484,7 @@ function FpvInstruments({
             {machNum !== null && (
               <span className="flex items-center gap-0.5 text-micro text-muted-foreground">
                 <span className="text-micro text-subtle">
-                  M
+                  Mach
                 </span>
                 <span className="font-medium text-muted-foreground">
                   {machNum.toFixed(2)}
@@ -496,7 +516,7 @@ function FpvInstruments({
             (trackRateVal !== null && Math.abs(trackRateVal) >= 0.1) ? (
               <span className="flex items-center gap-0.5 text-micro text-muted-foreground">
                 <span className="text-micro text-subtle">
-                  BANK
+                  Bank
                 </span>
                 <span className="font-medium text-muted-foreground">
                   {rollDeg !== null && Math.abs(rollDeg) > 1
@@ -532,22 +552,18 @@ function FpvInstruments({
               navModes.map((mode) => (
                 <span
                   key={mode}
-                  className={`font-mono text-micro ${
+                  className={`text-micro ${
                     mode === "tcas" ? "text-warning" : "text-tint"
                   }`}
                 >
-                  {mode === "autopilot"
-                    ? "AP"
-                    : mode === "althold"
-                      ? "ALT HLD"
-                      : mode}
+                  {navModeLabel(mode)}
                 </span>
               ))}
             {selAlt !== null && (
               <span className="flex items-center gap-0.5 text-micro text-muted-foreground">
                 <Target className="h-2.5 w-2.5 text-subtle" />
                 <span className="text-micro text-subtle">
-                  MCP
+                  Selected
                 </span>
                 <span className="text-tint">
                   {selAlt.toLocaleString()}
@@ -559,7 +575,7 @@ function FpvInstruments({
               <span className="flex items-center gap-0.5 text-micro text-muted-foreground">
                 <Target className="h-2.5 w-2.5 text-subtle" />
                 <span className="text-micro text-subtle">
-                  FMS
+                  Planned
                 </span>
                 <span className="text-tint">
                   {fmsAlt.toLocaleString()}
@@ -571,7 +587,7 @@ function FpvInstruments({
               <span className="flex items-center gap-0.5 text-micro text-muted-foreground">
                 <Navigation className="h-2.5 w-2.5 text-subtle" />
                 <span className="text-micro text-subtle">
-                  HDG
+                  Heading
                 </span>
                 <span className="text-tint">{selHdg}°</span>
               </span>

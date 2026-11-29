@@ -200,7 +200,7 @@ export function SettingsContent({
           checked={showAirspace}
           onChange={(v) => update("showAirspace", v)}
           disabled={!airspaceAvailable}
-          badge={airspaceAvailable ? undefined : "SETUP"}
+          badge={airspaceAvailable ? undefined : "Setup"}
         />
 
         {showAirspace && (
@@ -237,7 +237,7 @@ export function SettingsContent({
           description="Display earth as a 3D sphere when zoomed out"
           checked={settings.globeMode}
           onChange={(v) => update("globeMode", v)}
-          badge="BETA"
+          badge="Beta"
         />
 
         {/* ── Advanced ── */}
@@ -721,6 +721,11 @@ export const CHANGELOG: {
         title: "First person in detail",
         description:
           "In first person view the aircraft you fly is drawn in finer detail, and it holds still in front of the camera instead of flickering.",
+      },
+      {
+        title: "Instrument Sans everywhere",
+        description:
+          "Aeris now shows its own typeface, Instrument Sans, on every device, as ui.edbn.me does; it had been falling back to each system's own font. Labels are in sentence case rather than capitals: the altitude key, the first person instruments and the phone card say Altitude, Speed and Heading in full, and ATC feeds say Tower, Ground and Approach.",
       },
       {
         title: "Fixes",

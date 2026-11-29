@@ -55,7 +55,7 @@ export function AltitudeLegend({ dark }: { dark: boolean }) {
       role="img"
       aria-label={`Altitude color scale from ${formatAltitude(ticks[ticks.length - 1], unitSystem)} (green) to ${formatAltitude(ticks[0], unitSystem)} (blue)`}
     >
-      <p className="aeris-eyebrow text-subtle">Altitude</p>
+      <p className="text-label text-subtle">Altitude</p>
       <div className="flex items-center gap-2">
         <div
           className="h-32 w-1.5 rounded-full"
