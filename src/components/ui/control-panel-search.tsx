@@ -27,6 +27,7 @@ import { CountryFlag } from "@/components/ui/country-flag";
 import { positionSourceLabel } from "@/lib/aircraft-sidebar";
 import { AirlineLogo } from "@/components/ui/airline-logo";
 import { searchFlightsGlobal } from "@/lib/search-flight-client";
+import { liveFlightResults } from "@/lib/flight-search-results";
 import {
   searchLocalLocations,
   searchGeocode,
@@ -257,13 +258,18 @@ export function SearchContent({
       .slice(0, 10);
   }, [flights, compactQuery, mode, query]);
 
+  const liveFlights = useMemo(
+    () => liveFlightResults(globalFlights, localFlightMatches, flightPending),
+    [flightPending, globalFlights, localFlightMatches],
+  );
+
   // Total result count for screen reader
   const totalResults =
     mode === "locations"
       ? localLocations.cities.length +
         localLocations.airports.length +
         geoResults.length
-      : globalFlights.length + localFlightMatches.length;
+      : liveFlights.length + localFlightMatches.length;
 
   // ── Actions ────────────────────────────────────────────────────────
 
@@ -275,7 +281,7 @@ export function SearchContent({
       // Prefer using an already-found ICAO24 so we avoid re-querying with a
       // raw string that might be misclassified (e.g. "IX2680" looks like hex).
       const target =
-        globalFlights[0]?.icao24 ?? localFlightMatches[0]?.icao24 ?? query;
+        localFlightMatches[0]?.icao24 ?? liveFlights[0]?.icao24 ?? query;
       const found = await onLookupFlight(target);
       if (!found) {
         if (isPureHexQuery) {
@@ -301,7 +307,7 @@ export function SearchContent({
     onLookupFlight,
     isPureHexQuery,
     looksLikeFlightNumber,
-    globalFlights,
+    liveFlights,
     localFlightMatches,
   ]);
 
@@ -309,11 +315,11 @@ export function SearchContent({
     async (icao24: string) => {
       if (lookupBusy) return;
 
-      // If we already have the flight data from global or local search,
+      // If we already have the flight data from local or global search,
       // select it directly without re-querying the API.
       const known =
-        globalFlights.find((f) => f.icao24 === icao24) ??
-        localFlightMatches.find((f) => f.icao24 === icao24);
+        localFlightMatches.find((f) => f.icao24 === icao24) ??
+        liveFlights.find((f) => f.icao24 === icao24);
       if (known && onSelectFlight) {
         onSelectFlight(known);
         return;
@@ -328,8 +334,23 @@ export function SearchContent({
         setLookupBusy(false);
       }
     },
-    [lookupBusy, onLookupFlight, onSelectFlight, globalFlights, localFlightMatches],
+    [lookupBusy, onLookupFlight, onSelectFlight, liveFlights, localFlightMatches],
   );
+
+  // Every change to the text goes through here, typed or cleared with ×.
+  const changeQuery = useCallback((value: string) => {
+    setQuery(value);
+    setLookupError(null);
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.length < 2) {
+      setGeoResults([]);
+      setGlobalFlights([]);
+      // Typed again, the same query searches again, so it is no longer
+      // settled.
+      setGeoSettled("");
+      setFlightSettled("");
+    }
+  }, []);
 
   const handleModeChange = useCallback((newMode: SearchMode) => {
     setMode(newMode);
@@ -475,20 +496,7 @@ export function SearchContent({
           <Command.Input
             ref={inputRef}
             value={query}
-            onValueChange={(v) => {
-              setQuery(v);
-              setLookupError(null);
-              const trimmed = v.trim();
-              if (!trimmed || trimmed.length < 2) {
-                setGeoResults([]);
-                setGlobalFlights([]);
-                // Typed again, the same query searches again, so it is no
-                // longer settled.
-                setGeoSettled("");
-                setFlightSettled("");
-              }
-            }}
-
+            onValueChange={changeQuery}
             placeholder={
               mode === "locations"
                 ? "Search airports, cities, places…"
@@ -503,7 +511,10 @@ export function SearchContent({
           />
           {query && (
             <button
-              onClick={() => setQuery("")}
+              onClick={() => {
+                changeQuery("");
+                inputRef.current?.focus();
+              }}
               className="grid size-6 shrink-0 place-items-center rounded-full bg-card text-subtle transition-colors hover:text-foreground"
               aria-label="Clear search"
             >
@@ -701,7 +712,7 @@ export function SearchContent({
             {/* Offered while the worldwide search runs too, so Enter
                 looks a callsign up at once. */}
             {compactQuery &&
-              (flightPending || globalFlights.length === 0) &&
+              liveFlights.length === 0 &&
               localFlightMatches.length === 0 && (
                 <Command.Group heading="Actions">
                   <Command.Item
@@ -732,6 +743,16 @@ export function SearchContent({
                 </Command.Group>
               )}
 
+            {/* ── Nearby local flights ────────────────────────── */}
+            {/* Local, so shown at once and kept: the worldwide results
+                arrive below them, rather than in their place under the
+                cursor. */}
+            {localFlightMatches.length > 0 && (
+              <Command.Group heading="Nearby">
+                {localFlightMatches.map((flight) => flightItem(flight, false))}
+              </Command.Group>
+            )}
+
             {/* ── Global flight results ───────────────────────── */}
             {flightPending && (
               <Command.Group heading="Live Flights" forceMount>
@@ -751,22 +772,11 @@ export function SearchContent({
               </Command.Group>
             )}
 
-            {!flightPending && globalFlights.length > 0 && (
+            {liveFlights.length > 0 && (
               <Command.Group heading="Live Flights">
-                {globalFlights.map((flight) => flightItem(flight, true))}
+                {liveFlights.map((flight) => flightItem(flight, true))}
               </Command.Group>
             )}
-
-            {/* ── Nearby local flights ────────────────────────── */}
-            {/* Local, so shown while the worldwide search runs. */}
-            {(flightPending || globalFlights.length === 0) &&
-              localFlightMatches.length > 0 && (
-                <Command.Group heading="Nearby">
-                  {localFlightMatches.map((flight) =>
-                    flightItem(flight, false),
-                  )}
-                </Command.Group>
-              )}
           </>
         )}
 
