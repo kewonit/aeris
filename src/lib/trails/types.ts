@@ -23,6 +23,12 @@ export type TrailSample = {
   /** Barometric altitude in meters, or null when unknown. */
   alt: number | null;
   onGround: boolean;
+  /** Ground speed in metres per second, when reported. */
+  speed?: number | null;
+  /** Track over the ground in degrees, when reported. */
+  track?: number | null;
+  /** Climb rate in metres per second, when reported. */
+  climb?: number | null;
   /**
    * True when the aircraft turned during a stretch nobody watched, such as
    * a hidden tab, so no straight line may be drawn up to this sample.

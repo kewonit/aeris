@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Fragment_Mono, Instrument_Sans } from "next/font/google";
-import { GoogleAnalytics } from "@next/third-parties/google";
+import { DeferredAnalytics } from "@/components/deferred-analytics";
+import { MotionProvider } from "@/components/motion-provider";
 import { ThemeProvider } from "@wrksz/themes/next";
 import { Toaster } from "sonner";
 import {
@@ -132,15 +133,22 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body className={`${instrumentSans.variable} ${fragmentMono.variable}`}>
+    // The font variables sit on <html>, where the theme's --font-sans and
+    // --font-mono are worked out; set on <body>, they were undefined there,
+    // and every page fell back to the system font.
+    <html
+      lang="en"
+      className={`${instrumentSans.variable} ${fragmentMono.variable}`}
+      suppressHydrationWarning
+    >
+      <body>
         <ThemeProvider
           attribute="class"
           defaultTheme="dark"
           enableSystem={false}
           disableTransitionOnChange
         >
-          {children}
+          <MotionProvider>{children}</MotionProvider>
           <Toaster
             position="bottom-center"
             offset={16}
@@ -156,8 +164,9 @@ export default function RootLayout({
         {/* Uses @next/third-parties, which patches router events to fire a
             gtag('config', id, { page_path }) on every App Router navigation.
             Without this, client-side URL changes (e.g. /city/bom → /city/lhr)
-            would not register page_views in GA4. */}
-        {GA_ID_VALID && <GoogleAnalytics gaId={GA_ID_VALID} />}
+            would not register page_views in GA4. Mounted after the map has
+            started, so it doesn't slow it. */}
+        {GA_ID_VALID && <DeferredAnalytics gaId={GA_ID_VALID} />}
       </body>
     </html>
   );

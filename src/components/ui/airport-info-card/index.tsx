@@ -2,10 +2,12 @@
 
 import { useMemo, useState } from "react";
 import { motion, useDragControls, useReducedMotion } from "motion/react";
+import { SHEET_IN, SHEET_OUT } from "@/lib/motion";
 import { Cloud, Info, Plane } from "lucide-react";
 import type { AirportBoardData } from "@/hooks/use-airport-board";
 import type { Airport } from "@/lib/airports";
 import { findNearbyAtcFeeds, iataToIcao } from "@/lib/atc-lookup";
+import { atcTowerPath } from "@/lib/atc-seo";
 import { getRunways } from "@/lib/airport-runways";
 import type { UseAtcStreamReturn } from "@/hooks/use-atc-stream";
 import { useSettings } from "@/hooks/use-settings";
@@ -227,7 +229,11 @@ export function AirportInfoCard({
                 metric={settings.unitSystem === "metric"}
               />
               {airportFeeds && airportFeeds.feeds.length > 0 && (
-                <AtcFrequencies feeds={airportFeeds.feeds} atc={atc} />
+                <AtcFrequencies
+                  feeds={airportFeeds.feeds}
+                  atc={atc}
+                  towerHref={atcTowerPath(airport.iata)}
+                />
               )}
               <Coordinates lat={airport.lat} lng={airport.lng} />
             </TabsContent>
@@ -244,12 +250,8 @@ export function AirportInfoCard({
       aria-label="Airport details"
       initial={slide ? { y: "100%" } : false}
       animate={slide ? { y: 0 } : undefined}
-      exit={slide ? { y: "100%" } : { opacity: 0 }}
-      transition={
-        slide
-          ? { type: "spring", stiffness: 400, damping: 28, mass: 0.8 }
-          : { duration: 0 }
-      }
+      exit={slide ? { y: "100%", transition: SHEET_OUT } : { opacity: 0 }}
+      transition={slide ? SHEET_IN : { duration: 0 }}
       drag="y"
       dragListener={false}
       dragControls={dragControls}

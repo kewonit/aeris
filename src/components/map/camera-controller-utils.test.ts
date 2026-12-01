@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  centerForDrawnPoint,
   DEFAULT_PITCH,
   DEFAULT_ZOOM,
   fpvExitCamera,
@@ -10,9 +11,11 @@ import {
   fpvFollowedFootprintPx,
   fpvGroundPixelsPerSecond,
   FPV_FOLLOW_PITCH,
+  centerLngLatForScreenOffset,
   isWellBelowCamera,
   projectLngLatElevationPixelDelta,
 } from "./camera-controller-utils";
+import { mapViewport, paddedCenterPoint, screenPointAt } from "./map-camera";
 
 test("the camera follows closer near the ground and further back at cruise", () => {
   assert.equal(fpvFollowDistanceMeters(0), 300);
@@ -34,19 +37,19 @@ test("the follow camera sits behind the aircraft along its track, above it, look
     | undefined;
   const map = {
     calculateCameraOptionsFromCameraLngLatAltRotation: (
-      position: { lng: number; lat: number },
+      position: [number, number],
       altitude: number,
       bearing: number,
       pitch: number,
     ) => {
       received = {
-        lng: position.lng,
-        lat: position.lat,
+        lng: position[0],
+        lat: position[1],
         altitude,
         bearing,
         pitch,
       };
-      return { center: [position.lng, position.lat], zoom: 12, bearing, pitch };
+      return { center: position, zoom: 12, bearing, pitch };
     },
   };
 
@@ -95,45 +98,6 @@ test("the follow camera falls back to the last bearing and rejects unusable posi
     null,
   );
   assert.equal(calculationCount, 1);
-});
-
-test("elevation projection measures from MapLibre's padded visual center", () => {
-  const map = {
-    transform: {
-      centerPoint: { x: 978, y: 400 },
-      locationToScreenPoint: () => ({ x: 1_000, y: 370 }),
-    },
-    getCanvas: () => ({ clientWidth: 1_512, clientHeight: 800 }),
-    project: () => ({ x: 1_000, y: 370 }),
-  };
-
-  const delta = projectLngLatElevationPixelDelta(
-    map as never,
-    -122.4,
-    37.8,
-    9_000,
-  );
-
-  assert.deepEqual(delta, { dx: 22, dy: -30 });
-});
-
-test("elevation projection falls back to the canvas center without padding", () => {
-  const map = {
-    transform: {
-      locationToScreenPoint: () => ({ x: 800, y: 450 }),
-    },
-    getCanvas: () => ({ clientWidth: 1_512, clientHeight: 800 }),
-    project: () => ({ x: 800, y: 450 }),
-  };
-
-  const delta = projectLngLatElevationPixelDelta(
-    map as never,
-    -122.4,
-    37.8,
-    0,
-  );
-
-  assert.deepEqual(delta, { dx: 44, dy: 50 });
 });
 
 test("an aircraft drawn up at the camera's height is not framed", () => {
@@ -208,4 +172,65 @@ test("the ground streams past on final and crawls at cruise", () => {
     }),
     0,
   );
+});
+
+/** A map with only the public getters the camera helpers read. */
+function stubMap(view: {
+  center: [number, number];
+  zoom: number;
+  pitch: number;
+  bearing?: number;
+  padding?: { top?: number; right?: number; bottom?: number; left?: number };
+}) {
+  const padding = { top: 0, right: 0, bottom: 0, left: 0, ...view.padding };
+  return {
+    getCanvas: () => ({ clientWidth: 1_400, clientHeight: 800 }),
+    getCenter: () => ({ lng: view.center[0], lat: view.center[1] }),
+    getZoom: () => view.zoom,
+    getPitch: () => view.pitch,
+    getBearing: () => view.bearing ?? 0,
+    getPadding: () => padding,
+    getVerticalFieldOfView: () => 36.86989764584402,
+    getCenterElevation: () => 0,
+  };
+}
+
+test("the map's centre is drawn in the middle of the padded view", () => {
+  const map = stubMap({ center: [-122.4, 37.8], zoom: 10, pitch: 50, padding: { left: 300 } });
+  const ground = projectLngLatElevationPixelDelta(map as never, -122.4, 37.8, 0);
+  assert.ok(ground && Math.abs(ground.dx) < 0.01 && Math.abs(ground.dy) < 0.01, JSON.stringify(ground));
+  // Raised above the centre with the camera tilted, it is drawn higher up.
+  const raised = projectLngLatElevationPixelDelta(map as never, -122.4, 37.8, 3_000);
+  assert.ok(raised && Math.abs(raised.dx) < 0.01 && raised.dy < -10, JSON.stringify(raised));
+  // Straight down, a raised point stays over its ground point.
+  const flat = stubMap({ center: [-122.4, 37.8], zoom: 10, pitch: 0, padding: { left: 300 } });
+  const above = projectLngLatElevationPixelDelta(flat as never, -122.4, 37.8, 3_000);
+  assert.ok(above && Math.abs(above.dx) < 0.01 && Math.abs(above.dy) < 0.01, JSON.stringify(above));
+});
+
+test("a centre can be found that draws a ground point where it is asked to", () => {
+  const map = stubMap({ center: [-122.5, 37.5], zoom: 9, pitch: 45, bearing: 30, padding: { left: 440 } });
+  const center = centerLngLatForScreenOffset(map as never, -122.3, 37.7, [40, -25]);
+  assert.ok(center);
+  const viewport = mapViewport(map as never, { center });
+  const drawn = screenPointAt(viewport, -122.3, 37.7, 0)!;
+  const middle = paddedCenterPoint(viewport, map.getPadding());
+  assert.ok(Math.abs(drawn.x - (middle.x + 40)) < 0.5, `${drawn.x}`);
+  assert.ok(Math.abs(drawn.y - (middle.y - 25)) < 0.5, `${drawn.y}`);
+});
+
+test("the camera goes straight to an aircraft as drawn, with the panel's padding", () => {
+  const map = stubMap({ center: [-122.5, 37.5], zoom: 9, pitch: 50 });
+  const padding = { top: 0, right: 0, bottom: 0, left: 448 };
+  const center = centerForDrawnPoint(map as never, -122.4, 37.6, 3_000, padding);
+  assert.ok(center);
+  // There, the raised aircraft is in the middle of the padded view.
+  const viewport = mapViewport(map as never, { center, padding });
+  const drawn = screenPointAt(viewport, -122.4, 37.6, 3_000)!;
+  const middle = paddedCenterPoint(viewport, padding);
+  assert.ok(Math.abs(drawn.x - middle.x) < 0.5 && Math.abs(drawn.y - middle.y) < 0.5, JSON.stringify({ drawn, middle }));
+  // Drawn above its ground point, so the centre sits north of it.
+  assert.ok(center[1] > 37.6);
+  // Worked out on a copy: the map's own camera is untouched.
+  assert.deepEqual(map.getCenter(), { lng: -122.5, lat: 37.5 });
 });
