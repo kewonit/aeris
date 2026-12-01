@@ -13,6 +13,7 @@ import {
   Plane,
 } from "lucide-react";
 import { motion } from "motion/react";
+import { SLIDE } from "@/lib/motion";
 import type { City } from "@/lib/cities";
 import type { FlightState } from "@/lib/opensky";
 import {
@@ -27,6 +28,7 @@ import { CountryFlag } from "@/components/ui/country-flag";
 import { positionSourceLabel } from "@/lib/aircraft-sidebar";
 import { AirlineLogo } from "@/components/ui/airline-logo";
 import { searchFlightsGlobal } from "@/lib/search-flight-client";
+import { liveFlightResults } from "@/lib/flight-search-results";
 import {
   searchLocalLocations,
   searchGeocode,
@@ -103,7 +105,7 @@ function SegmentedControl({
               <motion.div
                 layoutId="search-segment-bg"
                 className="absolute inset-0 rounded-md bg-popover shadow-lift border border-border"
-                transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                transition={SLIDE}
               />
             )}
             <span className="relative flex items-center gap-1.5">
@@ -147,12 +149,14 @@ export function SearchContent({
 
   // Async location state
   const [geoResults, setGeoResults] = useState<SearchLocation[]>([]);
-  const [geoLoading, setGeoLoading] = useState(false);
+  // The query the last place search answered for, so a newer one shows as
+  // searching from the moment it is typed rather than once its debounce ends.
+  const [geoSettled, setGeoSettled] = useState("");
   const geoAbortRef = useRef<AbortController | null>(null);
 
   // Async flight state
   const [globalFlights, setGlobalFlights] = useState<FlightState[]>([]);
-  const [globalLoading, setGlobalLoading] = useState(false);
+  const [flightSettled, setFlightSettled] = useState("");
   const flightAbortRef = useRef<AbortController | null>(null);
 
   // Auto-focus with a frame delay for dialog mounting, re-focus on mode switch
@@ -174,14 +178,13 @@ export function SearchContent({
     geoAbortRef.current = controller;
 
     const timer = setTimeout(async () => {
-      setGeoLoading(true);
       try {
         const results = await searchGeocode(q, controller.signal);
         if (!controller.signal.aborted) setGeoResults(results);
       } catch {
         if (!controller.signal.aborted) setGeoResults([]);
       } finally {
-        if (!controller.signal.aborted) setGeoLoading(false);
+        if (!controller.signal.aborted) setGeoSettled(q);
       }
     }, 350);
 
@@ -204,14 +207,13 @@ export function SearchContent({
     flightAbortRef.current = controller;
 
     const timer = setTimeout(async () => {
-      setGlobalLoading(true);
       try {
         const results = await searchFlightsGlobal(q, controller.signal);
         if (!controller.signal.aborted) setGlobalFlights(results);
       } catch {
         if (!controller.signal.aborted) setGlobalFlights([]);
       } finally {
-        if (!controller.signal.aborted) setGlobalLoading(false);
+        if (!controller.signal.aborted) setFlightSettled(q);
       }
     }, 400);
 
@@ -220,6 +222,17 @@ export function SearchContent({
       controller.abort();
     };
   }, [query, mode]);
+
+  // A search runs from the moment its query changes until it answers.
+  const trimmedQuery = query.trim();
+  const geoPending =
+    mode === "locations" &&
+    trimmedQuery.length >= 2 &&
+    geoSettled !== trimmedQuery;
+  const flightPending =
+    mode === "flights" &&
+    trimmedQuery.length >= 2 &&
+    flightSettled !== trimmedQuery;
 
   // ── Local results ──────────────────────────────────────────────────
 
@@ -246,13 +259,18 @@ export function SearchContent({
       .slice(0, 10);
   }, [flights, compactQuery, mode, query]);
 
+  const liveFlights = useMemo(
+    () => liveFlightResults(globalFlights, localFlightMatches, flightPending),
+    [flightPending, globalFlights, localFlightMatches],
+  );
+
   // Total result count for screen reader
   const totalResults =
     mode === "locations"
       ? localLocations.cities.length +
         localLocations.airports.length +
         geoResults.length
-      : globalFlights.length + localFlightMatches.length;
+      : liveFlights.length + localFlightMatches.length;
 
   // ── Actions ────────────────────────────────────────────────────────
 
@@ -264,7 +282,7 @@ export function SearchContent({
       // Prefer using an already-found ICAO24 so we avoid re-querying with a
       // raw string that might be misclassified (e.g. "IX2680" looks like hex).
       const target =
-        globalFlights[0]?.icao24 ?? localFlightMatches[0]?.icao24 ?? query;
+        localFlightMatches[0]?.icao24 ?? liveFlights[0]?.icao24 ?? query;
       const found = await onLookupFlight(target);
       if (!found) {
         if (isPureHexQuery) {
@@ -290,7 +308,7 @@ export function SearchContent({
     onLookupFlight,
     isPureHexQuery,
     looksLikeFlightNumber,
-    globalFlights,
+    liveFlights,
     localFlightMatches,
   ]);
 
@@ -298,11 +316,11 @@ export function SearchContent({
     async (icao24: string) => {
       if (lookupBusy) return;
 
-      // If we already have the flight data from global or local search,
+      // If we already have the flight data from local or global search,
       // select it directly without re-querying the API.
       const known =
-        globalFlights.find((f) => f.icao24 === icao24) ??
-        localFlightMatches.find((f) => f.icao24 === icao24);
+        localFlightMatches.find((f) => f.icao24 === icao24) ??
+        liveFlights.find((f) => f.icao24 === icao24);
       if (known && onSelectFlight) {
         onSelectFlight(known);
         return;
@@ -317,18 +335,34 @@ export function SearchContent({
         setLookupBusy(false);
       }
     },
-    [lookupBusy, onLookupFlight, onSelectFlight, globalFlights, localFlightMatches],
+    [lookupBusy, onLookupFlight, onSelectFlight, liveFlights, localFlightMatches],
   );
+
+  // Every change to the text goes through here, typed or cleared with ×.
+  const changeQuery = useCallback((value: string) => {
+    setQuery(value);
+    setLookupError(null);
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.length < 2) {
+      setGeoResults([]);
+      setGlobalFlights([]);
+      // Typed again, the same query searches again, so it is no longer
+      // settled.
+      setGeoSettled("");
+      setFlightSettled("");
+    }
+  }, []);
 
   const handleModeChange = useCallback((newMode: SearchMode) => {
     setMode(newMode);
     setLookupError(null);
+    // The new mode searches again for the same query.
+    setGeoSettled("");
+    setFlightSettled("");
     if (newMode === "locations") {
       setGlobalFlights([]);
-      setGlobalLoading(false);
     } else {
       setGeoResults([]);
-      setGeoLoading(false);
     }
   }, []);
 
@@ -463,18 +497,7 @@ export function SearchContent({
           <Command.Input
             ref={inputRef}
             value={query}
-            onValueChange={(v) => {
-              setQuery(v);
-              setLookupError(null);
-              const trimmed = v.trim();
-              if (!trimmed || trimmed.length < 2) {
-                setGeoResults([]);
-                setGlobalFlights([]);
-                setGeoLoading(false);
-                setGlobalLoading(false);
-              }
-            }}
-
+            onValueChange={changeQuery}
             placeholder={
               mode === "locations"
                 ? "Search airports, cities, places…"
@@ -489,7 +512,10 @@ export function SearchContent({
           />
           {query && (
             <button
-              onClick={() => setQuery("")}
+              onClick={() => {
+                changeQuery("");
+                inputRef.current?.focus();
+              }}
               className="grid size-6 shrink-0 place-items-center rounded-full bg-card text-subtle transition-colors hover:text-foreground"
               aria-label="Clear search"
             >
@@ -508,30 +534,35 @@ export function SearchContent({
 
       {/* ── Result list ───────────────────────────────────────────── */}
       <Command.List className="flex-1 overflow-y-auto overflow-x-hidden scrollbar-none px-3 pb-4">
-        <Command.Empty className="flex flex-col items-center justify-center py-16 gap-5">
-          <div className="flex h-14 w-14 items-center justify-center rounded-lg bg-card">
-            <Globe2 className="h-6 w-6 text-subtle" />
-          </div>
-          <div className="text-center space-y-2">
-            <p className="text-body font-medium text-muted-foreground">
-              No results found
-            </p>
-            <p className="text-small text-subtle max-w-[220px] leading-relaxed">
-              {mode === "locations"
-                ? "Try an airport code, city name, or landmark"
-                : "Try a callsign like UAL123 or hex like a1b2c3"}
-            </p>
-          </div>
-        </Command.Empty>
+        {/* Not while a search runs: cmdk would show it until results come. */}
+        {!geoPending && !flightPending && (
+          <Command.Empty className="flex flex-col items-center justify-center py-16 gap-5">
+            <div className="flex h-14 w-14 items-center justify-center rounded-lg bg-card">
+              <Globe2 className="h-6 w-6 text-subtle" />
+            </div>
+            <div className="text-center space-y-2">
+              <p className="text-body font-medium text-muted-foreground">
+                No results found
+              </p>
+              <p className="text-small text-subtle max-w-[220px] leading-relaxed">
+                {mode === "locations"
+                  ? "Try an airport code, city name, or landmark"
+                  : "Try a callsign like UAL123 or hex like a1b2c3"}
+              </p>
+            </div>
+          </Command.Empty>
+        )}
 
         {mode === "locations" ? (
           <>
             {/* ── Loading: Places ─────────────────────────────── */}
-            {geoLoading && (
-              <Command.Group heading="Places">
+            {/* forceMount: the filter would otherwise hide it. */}
+            {geoPending && (
+              <Command.Group heading="Places" forceMount>
                 <Command.Item
                   value="__geo-loading__"
                   disabled
+                  forceMount
                   className="search-item opacity-50"
                 >
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center">
@@ -679,9 +710,10 @@ export function SearchContent({
         ) : (
           <>
             {/* ── Actions ─────────────────────────────────────── */}
+            {/* Offered while the worldwide search runs too, so Enter
+                looks a callsign up at once. */}
             {compactQuery &&
-              !globalLoading &&
-              globalFlights.length === 0 &&
+              liveFlights.length === 0 &&
               localFlightMatches.length === 0 && (
                 <Command.Group heading="Actions">
                   <Command.Item
@@ -712,12 +744,23 @@ export function SearchContent({
                 </Command.Group>
               )}
 
+            {/* ── Nearby local flights ────────────────────────── */}
+            {/* Local, so shown at once and kept: the worldwide results
+                arrive below them, rather than in their place under the
+                cursor. */}
+            {localFlightMatches.length > 0 && (
+              <Command.Group heading="Nearby">
+                {localFlightMatches.map((flight) => flightItem(flight, false))}
+              </Command.Group>
+            )}
+
             {/* ── Global flight results ───────────────────────── */}
-            {globalLoading && (
-              <Command.Group heading="Live Flights">
+            {flightPending && (
+              <Command.Group heading="Live Flights" forceMount>
                 <Command.Item
                   value="__flight-loading__"
                   disabled
+                  forceMount
                   className="search-item opacity-50"
                 >
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center">
@@ -730,22 +773,11 @@ export function SearchContent({
               </Command.Group>
             )}
 
-            {!globalLoading && globalFlights.length > 0 && (
+            {liveFlights.length > 0 && (
               <Command.Group heading="Live Flights">
-                {globalFlights.map((flight) => flightItem(flight, true))}
+                {liveFlights.map((flight) => flightItem(flight, true))}
               </Command.Group>
             )}
-
-            {/* ── Nearby local flights ────────────────────────── */}
-            {!globalLoading &&
-              globalFlights.length === 0 &&
-              localFlightMatches.length > 0 && (
-                <Command.Group heading="Nearby">
-                  {localFlightMatches.map((flight) =>
-                    flightItem(flight, false),
-                  )}
-                </Command.Group>
-              )}
           </>
         )}
 

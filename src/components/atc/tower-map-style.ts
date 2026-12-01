@@ -1,4 +1,4 @@
-import type maplibregl from "maplibre-gl";
+import type * as maplibregl from "maplibre-gl";
 
 // CARTO's basemaps, retinted to sit quietly behind the towers: softer land,
 // bluer water, quieter roads and labels. MapLibre paint can't read CSS variables, so the

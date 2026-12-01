@@ -16,12 +16,13 @@ import type { City } from "@/lib/cities";
 import { DEFAULT_STYLE } from "@/lib/map-styles";
 import type { FlightState } from "@/lib/opensky";
 import { CameraController } from "./camera-controller";
-import type { FpvDrawnPosition } from "./flight-layer-constants";
+import type { FpvDrawnPosition, MoveCamera } from "./flight-layer-constants";
 import { FlightLayers } from "./flight-layers";
 import { Map as MapView } from "./map";
 import { CLOSED_MAP_PANEL_CAMERA_STATE } from "./panel-camera";
 
 const subscribeNoop = () => () => {};
+const noop = () => {};
 
 function LiveFlightMapInner({
   city,
@@ -31,9 +32,11 @@ function LiveFlightMapInner({
 }: LiveFlightMapProps) {
   const { settings } = useSettings();
   const style = useSyncExternalStore(subscribeNoop, loadMapStyle, () => DEFAULT_STYLE);
-  const { flights } = useFlights(city);
+  const { flights, shownSource } = useFlights(city);
   const { trails } = useTrailSystem({ flights, selectedIcao24: null, historyEnabled: false });
   const drawnRef = useRef<FpvDrawnPosition | null>(null);
+  const followDrawnRef = useRef<FpvDrawnPosition | null>(null);
+  const cameraRef = useRef<MoveCamera | null>(null);
 
   return (
     <>
@@ -45,7 +48,10 @@ function LiveFlightMapInner({
       >
         <CameraController
           city={city}
+          followDrawnRef={followDrawnRef}
+          onFollowEnd={noop}
           fpvDrawnRef={drawnRef}
+          fpvCameraRef={cameraRef}
           panelCamera={CLOSED_MAP_PANEL_CAMERA_STATE}
         />
         <FlightLayers
@@ -57,11 +63,13 @@ function LiveFlightMapInner({
           selectedIcao24={null}
           {...flightLayerSettings(settings)}
           fpvDrawnRef={drawnRef}
+          isDark={style.dark}
+          onImagery={style.imagery === true}
           backdrop
         />
       </MapView>
       <div className={attributionClassName}>
-        <MapAttribution styleId={style.id} startCollapsed />
+        <MapAttribution styleId={style.id} flightSource={shownSource} startCollapsed />
       </div>
       {children}
     </>

@@ -50,7 +50,7 @@ test("every tower's description names its feeds and fits a search result", () =>
 
 test("a tower's structured data describes its airport and the way back", () => {
   const jfk = findAtcTower("jfk")!;
-  const [page, crumbs] = atcTowerJsonLd(jfk)["@graph"] as [
+  const [page, crumbs] = atcTowerJsonLd(jfk)["@graph"] as unknown as [
     { about: { iataCode: string; icaoCode: string }; url: string },
     { itemListElement: { name: string; item: string }[] },
   ];
@@ -65,7 +65,7 @@ test("a tower's structured data describes its airport and the way back", () => {
 
 test("the index lists the popular towers and counts the rest", () => {
   const featured = ATC_FEATURED_TOWERS.map((icao) => airports.find((a) => a.icao === icao)!);
-  const [page] = atcIndexJsonLd(featured, airports.length)["@graph"] as [
+  const [page] = atcIndexJsonLd(featured, airports.length)["@graph"] as unknown as [
     { mainEntity: { numberOfItems: number; itemListElement: { url: string }[] } },
   ];
   assert.equal(page.mainEntity.numberOfItems, airports.length);

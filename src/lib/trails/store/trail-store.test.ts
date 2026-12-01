@@ -53,8 +53,31 @@ test("the first poll records only the observed position, with no invented histor
   store.ingestLiveFlights([flight(T0)], { now: T0 });
 
   assert.deepEqual(store.getSnapshot().trails[0].parts, [
-    [{ t: T0, lng: -122, lat: 37.5, alt: 3_000, onGround: false }],
+    [
+      {
+        t: T0,
+        lng: -122,
+        lat: 37.5,
+        alt: 3_000,
+        onGround: false,
+        speed: 220,
+        track: 90,
+        climb: 0,
+      },
+    ],
   ]);
+});
+
+test("a report within 3 s of the last one kept is skipped", () => {
+  const store = createTrailStore();
+  store.ingestLiveFlights([flight(T0)], { now: T0 });
+  store.ingestLiveFlights([flight(T0 + 500)], { now: T0 + 5_000 });
+  store.ingestLiveFlights([flight(T0 + 5_500)], { now: T0 + 10_000 });
+
+  assert.deepEqual(
+    samples(store).map((sample) => sample.t),
+    [T0, T0 + 5_500],
+  );
 });
 
 test("samples carry the provider's observation time and repeats are not appended", () => {
@@ -103,18 +126,27 @@ test("an aircraft missing for over a minute loses its trail unless it is selecte
   );
 });
 
-test("MLAT positions are eased like the map eases them", () => {
+test("MLAT positions are eased towards where the last one, flown on, puts them", () => {
   const store = createTrailStore();
   store.ingestLiveFlights(
     [flight(T0, { positionSource: "mlat", longitude: -122 })],
     { now: T0 },
   );
+  // 220 m/s east for 5 s puts it 1,100 m on; MLAT says 200 m further.
+  const metersPerLng = 111_320 * Math.cos((37.5 * Math.PI) / 180);
+  const expected = -122 + 1_100 / metersPerLng;
   store.ingestLiveFlights(
-    [flight(T0 + 5_000, { positionSource: "mlat", longitude: -121.99 })],
+    [
+      flight(T0 + 5_000, {
+        positionSource: "mlat",
+        longitude: expected + 200 / metersPerLng,
+      }),
+    ],
     { now: T0 + 5_000 },
   );
 
-  assert.ok(Math.abs(samples(store)[1].lng - (-122 + 0.01 * 0.65)) < 1e-9);
+  const eased = (samples(store)[1].lng - expected) * metersPerLng;
+  assert.ok(Math.abs(eased - 200 * 0.65) < 0.5, `${eased} m`);
 });
 
 test("history joins the live trail by time and is cleared when the selection moves", () => {

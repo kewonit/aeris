@@ -1,6 +1,7 @@
 import type { FlightTrack, TrackWaypoint } from "@/lib/opensky-types";
 
 const FT_TO_M = 0.3048;
+const KT_TO_MS = 0.514444;
 const TARGET_WAYPOINTS = 240;
 const MAX_AGE_SECONDS = 120 * 60;
 const MIN_GROUND_FOR_SPLIT = 2;
@@ -422,12 +423,21 @@ export function parseReadsbTraces(
         ? entry[5]
         : null;
 
+    const velocity =
+      entry.length > 4 &&
+      typeof entry[4] === "number" &&
+      Number.isFinite(entry[4]) &&
+      entry[4] >= 0
+        ? entry[4] * KT_TO_MS
+        : null;
+
     waypoints.push({
       time,
       latitude,
       longitude,
       baroAltitude,
       trueTrack,
+      velocity,
       onGround,
     });
   }

@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { motion } from "motion/react";
+import { chromeIn } from "@/lib/motion";
 import {
   Plus,
   Minus,
@@ -78,11 +79,9 @@ function ControlButton({
 
   return (
     <Tooltip label={label} hint={hint} side="left">
-      <motion.button
+      <button
         type="button"
-        className="flex h-8 w-8 items-center justify-center select-none text-subtle"
-        whileHover={{ scale: 1.12 }}
-        whileTap={{ scale: 0.88 }}
+        className="aeris-press flex h-8 w-8 items-center justify-center select-none text-subtle hover:text-foreground"
         aria-label={label}
         onPointerDown={handlers.onPointerDown}
         onPointerUp={handlers.onPointerUp}
@@ -90,7 +89,7 @@ function ControlButton({
         onContextMenu={(e) => e.preventDefault()}
       >
         {children}
-      </motion.button>
+      </button>
     </Tooltip>
   );
 }
@@ -150,17 +149,15 @@ function ActionButton({
 }) {
   return (
     <Tooltip label={label} hint={hint} side="left">
-      <motion.button
+      <button
         type="button"
-        className="flex h-8 w-8 items-center justify-center select-none text-subtle"
-        whileHover={{ scale: 1.12 }}
-        whileTap={{ scale: 0.88 }}
+        className="aeris-press flex h-8 w-8 items-center justify-center select-none text-subtle hover:text-foreground"
         aria-label={label}
         onClick={onClick}
         onContextMenu={(e) => e.preventDefault()}
       >
         {children}
-      </motion.button>
+      </button>
     </Tooltip>
   );
 }
@@ -226,6 +223,9 @@ function useFullscreen() {
 export type CameraControlGroup = "zoom" | "pitch" | "bearing" | "place";
 
 const ALL_GROUPS: readonly CameraControlGroup[] = ["zoom", "pitch", "bearing", "place"];
+
+/** Groups hidden on a screen too short for the whole column. */
+const TWO_FINGER_GROUPS: ReadonlySet<CameraControlGroup> = new Set(["pitch", "bearing"]);
 
 function GroupDivider() {
   return <div className="mx-auto my-0.5 h-px w-6 bg-border" />;
@@ -308,27 +308,35 @@ export function CameraControls({
     ),
   };
 
+  const shown = ALL_GROUPS.filter((group) => groups.includes(group));
+  // Tilt and turn are left to two fingers on a phone held sideways, where
+  // the full column would run off the top of the screen; kept when they are
+  // all there is.
+  const hideWhenShort = shown.some((group) => !TWO_FINGER_GROUPS.has(group));
+
   return (
     <motion.div
       initial={{ opacity: 0, x: 12 }}
       animate={{ opacity: 1, x: 0 }}
-      transition={{
-        type: "spring",
-        stiffness: 300,
-        damping: 24,
-        delay: 0.55,
-      }}
+      transition={chromeIn(0.16)}
       className="flex flex-col items-center rounded-lg border border-border bg-background"
       role="toolbar"
       aria-label="Camera controls"
     >
       <TooltipProvider>
-        {ALL_GROUPS.filter((group) => groups.includes(group)).map((group, i) => (
-          <Fragment key={group}>
-            {i > 0 && <GroupDivider />}
-            {sections[group]}
-          </Fragment>
-        ))}
+        {shown.map((group, i) =>
+          hideWhenShort && TWO_FINGER_GROUPS.has(group) ? (
+            <div key={group} className="contents short:hidden">
+              {i > 0 && <GroupDivider />}
+              {sections[group]}
+            </div>
+          ) : (
+            <Fragment key={group}>
+              {i > 0 && <GroupDivider />}
+              {sections[group]}
+            </Fragment>
+          ),
+        )}
       </TooltipProvider>
     </motion.div>
   );
