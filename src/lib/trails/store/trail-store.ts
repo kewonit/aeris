@@ -13,6 +13,7 @@ import {
   splitIntoParts,
   trackToSamples,
 } from "../geometry/trail-parts";
+import { flyStraight } from "../geometry/flight-path";
 import type {
   TrailHistoryState,
   TrailOutcome,
@@ -27,6 +28,13 @@ const LIVE_WINDOW_MS = 30 * 60_000;
 const STALE_AIRCRAFT_MS = 60_000;
 /** Live samples further apart than this were not watched in between. */
 const LIVE_GAP_MS = 90_000;
+/**
+ * A sample this soon after the last one kept is skipped. Report times are
+ * rounded to a tenth of a second or so and positions scatter by tens of
+ * metres, which across a fraction of a second reads as a sudden change of
+ * speed; the next report is only a poll away.
+ */
+const MIN_SAMPLE_SPACING_MS = 3_000;
 /** A line across a gap is drawn only if it runs within this of the track. */
 const STRAIGHT_ACROSS_GAP_RAD = (30 * Math.PI) / 180;
 /** A step this soon after the last can be judged against the track... */
@@ -37,6 +45,11 @@ const BACKWARD_CHECK_MIN_SPEED_MPS = 30;
 const BACKWARD_RAD = (120 * Math.PI) / 180;
 
 type Listener = () => void;
+
+/** The signed change in longitude from `from` to `to`, the short way. */
+function lngOffset(from: number, to: number): number {
+  return ((((to - from) % 360) + 540) % 360) - 180;
+}
 
 type Entry = {
   live: TrailSample[];
@@ -199,7 +212,7 @@ export function createTrailStore() {
       const last = entry.live[entry.live.length - 1];
       if (
         last &&
-        (sample.t <= last.t ||
+        (sample.t - last.t < MIN_SAMPLE_SPACING_MS ||
           (sample.lng === last.lng && sample.lat === last.lat) ||
           isBackwardStep(last, sample, flight))
       ) {
@@ -213,15 +226,22 @@ export function createTrailStore() {
         sample.afterGap = true;
       }
 
-      // The map eases MLAT positions to hide their noise, so the trail
-      // eases them the same way to stay attached to the aircraft.
+      // MLAT positions scatter by 100 m or more. Each is blended with
+      // where the last one, flown on at its speed and track, puts the
+      // aircraft now, which steadies it without dragging it behind.
       if (
         last &&
         flight.positionSource === "mlat" &&
         isContinuous(last, sample)
       ) {
-        sample.lng = last.lng + (sample.lng - last.lng) * MLAT_POSITION_ALPHA;
-        sample.lat = last.lat + (sample.lat - last.lat) * MLAT_POSITION_ALPHA;
+        const expected = flyStraight(last, sample.t - last.t);
+        sample.lng = lngOffset(
+          0,
+          expected.lng +
+            lngOffset(expected.lng, sample.lng) * MLAT_POSITION_ALPHA,
+        );
+        sample.lat =
+          expected.lat + (sample.lat - expected.lat) * MLAT_POSITION_ALPHA;
       }
 
       entry.live.push(sample);

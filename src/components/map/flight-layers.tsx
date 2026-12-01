@@ -14,16 +14,11 @@ import {
   WebMercatorViewport,
 } from "@deck.gl/core";
 
-import type { DeckGLOverlay, Snapshot } from "./flight-layer-constants";
+import type { DeckGLOverlay } from "./flight-layer-constants";
 import {
-  DEFAULT_ANIM_DURATION_MS,
-  MIN_ANIM_DURATION_MS,
-  MAX_ANIM_DURATION_MS,
-  TRACK_DAMPING,
   AIRCRAFT_PICK_RADIUS_PX,
   SELECTION_FADE_MS,
   APPEAR_MS,
-  FPV_EXIT_MS,
   GLOBE_FADE_ZOOM_FLOOR,
   GLOBE_FADE_ZOOM_CEIL,
   LOD_3D_ZOOM_IN,
@@ -41,37 +36,31 @@ import {
   getAircraftAtlasUrl,
 } from "./aircraft-appearance";
 
-import { angleDelta, lerpAngle, smoothStep } from "./flight-math";
+import { smoothStep } from "./flight-math";
 
 import {
-  attitudeFor,
+  attitudeForMotion,
   type AttitudeFollower,
   createAttitudeFollower,
   createAttitudeState,
+  type DrawnMotion,
   stepAttitude,
   updateAttitudes,
 } from "./aircraft-attitude";
 import {
-  carryForward,
-  computeInterpolatedFlights,
-  displayHeading,
+  createDrawnFlights,
+  createTrafficMotion,
   FLIGHT_RENDER_STALE_MS,
-  getSafeInterpolationProgress,
-  isBackwardMove,
-  isDiscontinuity,
-  isTrackNoisy,
-  lerpSnapshot,
-  nextMoveDuration,
-  normalizeBearing,
-  noteReceipt,
-  reportLeadMs,
-  updateInterpolatedInPlace,
-  type ReceiptDelays,
+  placeTraffic,
 } from "./flight-interpolation";
+import {
+  createPlaybackClock,
+  observePoll,
+  playbackTime,
+} from "./playback-clock";
 
 import { buildSelectionPulseLayers } from "./selection-pulse-layers";
 import { buildTrailLayers, createTrailRenderCache } from "./trail-layers";
-import { createFpvMotion, type FpvMotion } from "./fpv-motion";
 import {
   buildAircraftModelLayers,
   buildFollowedAircraftLayer,
@@ -93,7 +82,6 @@ import { aircraftElevationMeters } from "./altitude-projection";
 import {
   altitudeThemeKey,
   altitudeToColor,
-  MLAT_POSITION_ALPHA,
   setAltitudeTheme,
 } from "@/lib/flight-utils";
 import type { AltitudeDisplayMode } from "@/lib/altitude-display-mode";
@@ -175,28 +163,20 @@ export function FlightLayers({
   const haloUrl = getHaloUrl();
   const ringUrl = getRingUrl();
 
-  const prevSnapshotsRef = useRef<Map<string, Snapshot>>(new Map());
-  const currSnapshotsRef = useRef<Map<string, Snapshot>>(new Map());
   const dataTimestampRef = useRef(0);
   /** When traffic was first drawn after a blank map, to fade it in. */
   const appearStartRef = useRef(0);
-  const animDurationRef = useRef(DEFAULT_ANIM_DURATION_MS);
+  /** Whether the last poll had any traffic, so a blank map fades it in. */
+  const hadTrafficRef = useRef(false);
   const animFrameRef = useRef(0);
-  // Recent poll intervals for median smoothing - prevents event loop
-  // stalls from inflating animDuration beyond the true poll cadence.
-  const recentIntervalsRef = useRef<number[]>([]);
-  // Early polls not yet taken as the feed speeding up (nextMoveDuration).
-  const shortRunRef = useRef<number[]>([]);
-  // How quickly each provider's answers reach us, to time its reports.
-  const receiptDelaysRef = useRef<ReceiptDelays>(new Map());
+  // The moment traffic is drawn at: a little behind its newest reports, so
+  // every aircraft flies the path between two it has (see playback-clock).
+  const playbackClockRef = useRef(createPlaybackClock());
+  // Where each aircraft is drawn on the path through its reports, which its
+  // trail is drawn along too (see flight-interpolation).
+  const trafficMotionRef = useRef(createTrafficMotion());
   /** The fastest reported ground speed, which paces the overview's redraws. */
   const maxVelocityRef = useRef(0);
-  // The first person aircraft's own smoothed path, which it is drawn on so
-  // that it flies on steadily through late and missing reports, started
-  // afresh for each aircraft followed.
-  const fpvMotionRef = useRef<{ icao24: string; motion: FpvMotion } | null>(
-    null,
-  );
 
   // Persistent caches reused across animation frames to reduce GC pressure
   const trailRenderCacheRef = useRef(createTrailRenderCache());
@@ -243,18 +223,8 @@ export function FlightLayers({
   const interpArrayRef = useRef<FlightState[]>([]);
   const lastFlightsForInterpRef = useRef<FlightState[] | null>(null);
 
-  // Set on tab resume, cleared when fresh flight data arrives.
-  // While true, the RAF loop holds traffic at its current snapshot, so
-  // aircraft freeze at last-known positions on stale data instead of
-  // gliding on along minutes-old moves.
   /** Set on return to a tab left long enough that traffic fades back in. */
   const staleResumeRef = useRef(false);
-  /** First person just ended: its aircraft eases back onto the map's path. */
-  const fpvExitRef = useRef<{
-    icao24: string;
-    motion: FpvMotion;
-    since: number;
-  } | null>(null);
   const pageActiveRef = useRef(true);
   const requestRenderRef = useRef<() => void>(() => {});
 
@@ -347,208 +317,34 @@ export function FlightLayers({
     onImagery,
   ]);
 
-  // ── Snapshot interpolation on new data ─────────────────────────────
+  // ── New reports ────────────────────────────────────────────────────
 
   useEffect(() => {
     const now = performance.now();
     const elapsed = now - dataTimestampRef.current;
-    // Every report is placed where its aircraft is as the poll arrives.
-    const receivedAt = Date.now();
     let fastest = 0;
     for (const f of flights) {
       if (f.velocity != null && f.velocity > fastest) fastest = f.velocity;
     }
     maxVelocityRef.current = fastest;
-    noteReceipt(receiptDelaysRef.current, flights, receivedAt);
+    // How late the feed runs sets how far behind its reports traffic is
+    // drawn. The reports themselves reach the aircraft through their
+    // trails, which hold the path each one flies.
+    observePoll(playbackClockRef.current, flights, Date.now());
 
-    // Each report of the first person aircraft feeds its own path. A stale
-    // report is placed when it was true, so it never pulls the view back.
-    const fpvId = fpvIcao24Ref.current?.toLowerCase() ?? null;
-    const fpvReport = fpvId
-      ? flights.find((f) => f.icao24.toLowerCase() === fpvId)
-      : undefined;
-    if (fpvId && fpvReport) {
-      if (fpvMotionRef.current?.icao24 !== fpvId) {
-        const motion = createFpvMotion();
-        // First person picks the aircraft up where the map draws it.
-        const shown = interpolatedMapRef.current.get(fpvId);
-        if (shown?.longitude != null && shown.latitude != null) {
-          motion.seed({
-            lng: shown.longitude,
-            lat: shown.latitude,
-            alt: Number.isFinite(shown.baroAltitude) ? shown.baroAltitude : null,
-            track: Number.isFinite(shown.trueTrack) ? shown.trueTrack : null,
-          });
-        }
-        fpvMotionRef.current = { icao24: fpvId, motion };
-        if (fpvExitRef.current?.icao24 === fpvId) fpvExitRef.current = null;
-      }
-      fpvMotionRef.current.motion.observe(
-        fpvReport,
-        receivedAt,
-        reportLeadMs(fpvReport, receivedAt, receiptDelaysRef.current, Infinity),
-      );
-    }
-
-    // After a long gap (a tab hidden for 15s or more) or with nothing drawn
-    // yet, every aircraft starts afresh where its report puts it.
-    const fresh =
-      dataTimestampRef.current === 0 ||
-      elapsed > FLIGHT_RENDER_STALE_MS ||
-      currSnapshotsRef.current.size === 0;
     // Traffic fades in on a blank map, or back in on return to a tab left
-    // long enough for it to have moved on; after a slow poll it flies on.
+    // long enough for it to have moved on.
+    const stale = dataTimestampRef.current === 0 || elapsed > FLIGHT_RENDER_STALE_MS;
     if (
       flights.length > 0 &&
-      (currSnapshotsRef.current.size === 0 || (fresh && staleResumeRef.current))
+      (!hadTrafficRef.current || (stale && staleResumeRef.current))
     ) {
       appearStartRef.current = now;
     }
+    hadTrafficRef.current = flights.length > 0;
     staleResumeRef.current = false;
+    trafficMotionRef.current.retain(new Set(flights.map((f) => f.icao24)));
 
-    // How long the coming move lasts: the usual interval between polls.
-    const timing = fresh
-      ? null
-      : nextMoveDuration(
-          recentIntervalsRef.current,
-          elapsed,
-          { minMs: MIN_ANIM_DURATION_MS, maxMs: MAX_ANIM_DURATION_MS },
-          shortRunRef.current,
-        );
-    const moveMs = timing?.durationMs ?? animDurationRef.current;
-
-    // Where each aircraft is drawn now, which may be a little past its last
-    // report if this one came late; its next move starts from there.
-    const oldLinearT = getSafeInterpolationProgress({
-      elapsedMs: elapsed,
-      animDurationMs: animDurationRef.current,
-      // Where traffic would be drawn now, whether or not the page is shown.
-      pageActive: true,
-    }).tPos;
-    const oldAngleT = smoothStep(Math.min(oldLinearT, 1));
-
-    const lastPrev = prevSnapshotsRef.current;
-    const lastCurr = currSnapshotsRef.current;
-    const newPrev = new Map<string, Snapshot>();
-    if (!fresh) {
-      for (const f of flights) {
-        if (f.longitude == null || f.latitude == null) continue;
-        const id = f.icao24;
-        const oldPrev = prevSnapshotsRef.current.get(id);
-        const oldCurr = currSnapshotsRef.current.get(id);
-        if (oldPrev && oldCurr) {
-          newPrev.set(id, {
-            ...lerpSnapshot(oldPrev, oldCurr, oldLinearT),
-            track: normalizeBearing(
-              lerpAngle(oldPrev.track, oldCurr.track, oldAngleT),
-            ),
-            // Kept, so a report with no track still checks the next move
-            // against the last one reported (see displayHeading).
-            reportedTrack: oldCurr.reportedTrack,
-            trackKnown: oldCurr.trackKnown,
-            // Where the nose pointed as this report arrived, to turn on from.
-            heading: displayHeading(
-              oldPrev,
-              oldCurr,
-              oldLinearT * animDurationRef.current,
-            ),
-          });
-        } else if (oldCurr) {
-          newPrev.set(id, oldCurr);
-        }
-      }
-    }
-    prevSnapshotsRef.current = newPrev;
-
-    const next = new Map<string, Snapshot>();
-    for (const f of flights) {
-      const lead = reportLeadMs(f, receivedAt, receiptDelaysRef.current);
-      const at = carryForward(f, lead);
-      if (!at) continue;
-      const id = f.icao24;
-      let prev = newPrev.get(id);
-      const known = Number.isFinite(f.trueTrack);
-      const reportedTrack = known ? normalizeBearing(f.trueTrack!) : 0;
-
-      // Drawn a poll behind its reports like the rest, a new aircraft, or
-      // one the feed has lost and found again far off, starts a move back
-      // along its track and flies on at its true speed from the first frame.
-      if (
-        !prev ||
-        isDiscontinuity(prev, at, Math.max(moveMs, elapsed), f.velocity)
-      ) {
-        const back = carryForward(f, lead - moveMs) ?? at;
-        prev = {
-          lng: back.lng,
-          lat: back.lat,
-          alt: back.alt ?? at.alt ?? 0,
-          track: reportedTrack,
-          trackKnown: known,
-        };
-        newPrev.set(id, prev);
-        next.set(id, {
-          lng: at.lng,
-          lat: at.lat,
-          alt: at.alt ?? 0,
-          track: reportedTrack,
-          trackKnown: known,
-          trackNoisy: isTrackNoisy(f),
-        });
-        continue;
-      }
-
-      // MLAT positions (~100m accuracy) jitter visibly compared to
-      // ADS-B (~10m). Each is blended with where the last one, flown on,
-      // puts the aircraft now, which steadies it without slowing it down.
-      let lng = at.lng;
-      let lat = at.lat;
-      const lastFrom = lastPrev.get(id);
-      const lastTo = lastCurr.get(id);
-      if (f.positionSource === "mlat" && lastFrom && lastTo) {
-        const expected = lerpSnapshot(
-          lastFrom,
-          lastTo,
-          1 + elapsed / Math.max(animDurationRef.current, 1),
-        );
-        lng = expected.lng + angleDelta(expected.lng, lng) * MLAT_POSITION_ALPHA;
-        lat = expected.lat + (lat - expected.lat) * MLAT_POSITION_ALPHA;
-      }
-
-      // A report carried a little too far, then corrected, would draw
-      // the aircraft flying backwards; it holds where it is instead.
-      if (isBackwardMove(prev, { lng, lat }, f)) {
-        lng = prev.lng;
-        lat = prev.lat;
-      }
-
-      // A report without a track keeps the last one known; until there is
-      // one, the nose follows the way the aircraft moves.
-      const prevKnown = prev.trackKnown !== false;
-      next.set(id, {
-        lng,
-        lat,
-        alt: at.alt ?? 0,
-        track: known
-          ? normalizeBearing(
-              prevKnown
-                ? lerpAngle(prev.track, reportedTrack, TRACK_DAMPING)
-                : reportedTrack,
-            )
-          : prev.track,
-        reportedTrack: known ? reportedTrack : prev.reportedTrack,
-        trackKnown: known || prevKnown,
-        trackNoisy: isTrackNoisy(f),
-      });
-    }
-    currSnapshotsRef.current = next;
-    if (timing) {
-      recentIntervalsRef.current = timing.intervals;
-      shortRunRef.current = timing.shortRun;
-    } else {
-      // A fresh start: a run of early polls from before the gap is stale.
-      shortRunRef.current = [];
-    }
-    animDurationRef.current = moveMs;
     dataTimestampRef.current = now;
     // Increment data version so model layers know color/scale need recomputation
     dataVersionRef.current++;
@@ -994,49 +790,15 @@ export function FlightLayers({
 
       try {
         const elapsed = now - dataTimestampRef.current;
-        const progress = getSafeInterpolationProgress({
-          elapsedMs: elapsed,
-          animDurationMs: animDurationRef.current,
-          pageActive: pageActiveRef.current,
-        });
-        const tPos = progress.tPos;
+        // The moment every aircraft, and the head of its trail, is drawn
+        // at, in the providers' clock.
+        const renderTime = playbackTime(
+          playbackClockRef.current,
+          performance.timeOrigin + now,
+        );
 
         const currentFlights = flightsRef.current;
         const currentTrails = trailsRef.current;
-
-        // On new poll data: full interpolation (creates new FlightState objects).
-        // Between polls: mutate positions in-place (zero object allocations).
-        let interpolated: FlightState[];
-        if (currentFlights !== lastFlightsForInterpRef.current) {
-          interpolated = computeInterpolatedFlights(
-            currentFlights,
-            prevSnapshotsRef.current,
-            currSnapshotsRef.current,
-            tPos,
-            animDurationRef.current,
-          );
-          interpArrayRef.current = interpolated;
-          lastFlightsForInterpRef.current = currentFlights;
-
-          // Rebuild Map only on new poll - updateInterpolatedInPlace mutates
-          // the same FlightState objects in-place, so existing Map entries
-          // remain valid between polls.
-          const interpolatedMap = interpolatedMapRef.current;
-          interpolatedMap.clear();
-          for (const f of interpolated) {
-            interpolatedMap.set(f.icao24, f);
-          }
-        } else {
-          interpolated = interpArrayRef.current;
-          updateInterpolatedInPlace(
-            interpolated,
-            currentFlights,
-            prevSnapshotsRef.current,
-            currSnapshotsRef.current,
-            tPos,
-            animDurationRef.current,
-          );
-        }
 
         // Rebuild trail-by-icao24 Map only when trails reference changes
         if (currentTrails !== lastTrailsForMapRef.current) {
@@ -1046,6 +808,34 @@ export function FlightLayers({
           }
           lastTrailsForMapRef.current = currentTrails;
         }
+
+        // On new poll data: new objects to draw with. Between polls they
+        // are moved in place, with no allocations.
+        let interpolated: FlightState[];
+        if (currentFlights !== lastFlightsForInterpRef.current) {
+          interpolated = createDrawnFlights(currentFlights);
+          interpArrayRef.current = interpolated;
+          lastFlightsForInterpRef.current = currentFlights;
+
+          // Rebuild Map only on new poll - placeTraffic moves the same
+          // FlightState objects in place, so existing Map entries remain
+          // valid between polls.
+          const interpolatedMap = interpolatedMapRef.current;
+          interpolatedMap.clear();
+          for (const f of interpolated) {
+            interpolatedMap.set(f.icao24, f);
+          }
+        } else {
+          interpolated = interpArrayRef.current;
+        }
+        // Every aircraft on the path through its reports, at renderTime.
+        placeTraffic(
+          interpolated,
+          currentFlights,
+          trailMapRef.current,
+          renderTime,
+          trafficMotionRef.current,
+        );
 
         // ── Globe dots ────────────────────────────────────────────────
         // Not in first person, which draws the traffic itself even
@@ -1075,50 +865,9 @@ export function FlightLayers({
           ? "realistic"
           : altitudeDisplayModeRef.current;
 
-        // The first person aircraft is drawn on its own smoothed path, and
+        // The first person aircraft flies the same path as on the map, and
         // the camera follows it exactly where it is drawn.
-        const fpvMotion =
-          fpvId && fpvMotionRef.current?.icao24 === fpvId
-            ? fpvMotionRef.current.motion
-            : null;
         const drawn = fpvId ? interpolatedMapRef.current.get(fpvId) : null;
-        const flown = fpvMotion?.stateAt(Date.now()) ?? null;
-        if (drawn && flown) {
-          drawn.longitude = flown.lng;
-          drawn.latitude = flown.lat;
-          if (flown.alt !== null) drawn.baroAltitude = flown.alt;
-          if (flown.track !== null) drawn.trueTrack = flown.track;
-        }
-
-        // Leaving first person, the aircraft eases back from where it flew
-        // onto the map's path, a poll behind, instead of jumping back there.
-        if (fpvMotionRef.current && fpvMotionRef.current.icao24 !== fpvId) {
-          fpvExitRef.current = { ...fpvMotionRef.current, since: now };
-          fpvMotionRef.current = null;
-        }
-        const exit = fpvExitRef.current;
-        if (exit) {
-          const share = (now - exit.since) / FPV_EXIT_MS;
-          const leaving = interpolatedMapRef.current.get(exit.icao24);
-          const was = share < 1 ? exit.motion.stateAt(Date.now()) : null;
-          if (!was || !leaving || leaving.longitude == null || leaving.latitude == null) {
-            fpvExitRef.current = null;
-          } else {
-            const toMap = smoothStep(Math.max(0, share));
-            leaving.longitude =
-              was.lng + angleDelta(was.lng, leaving.longitude) * toMap;
-            leaving.latitude = was.lat + (leaving.latitude - was.lat) * toMap;
-            if (was.alt !== null && Number.isFinite(leaving.baroAltitude)) {
-              leaving.baroAltitude =
-                was.alt + (leaving.baroAltitude! - was.alt) * toMap;
-            }
-            if (was.track !== null && Number.isFinite(leaving.trueTrack)) {
-              leaving.trueTrack = normalizeBearing(
-                lerpAngle(was.track, leaving.trueTrack!, toMap),
-              );
-            }
-          }
-        }
         const drawnOut = fpvDrawnRefRef.current;
         if (drawnOut) {
           drawnOut.current =
@@ -1228,21 +977,28 @@ export function FlightLayers({
             overviewFrameIntervalMs(maxPixelsPerSecond),
           );
 
-        // Pitch and bank follow each aircraft's reported motion and change
-        // slowly, so they are eased at ~10fps whatever the frame rate.
+        // Pitch and bank follow the turns and climbs each aircraft is drawn
+        // making and change slowly, so they are stepped at ~10fps whatever
+        // the frame rate.
         const PITCH_BANK_INTERVAL_MS = 100;
         if (now - lastPitchBankTimeRef.current >= PITCH_BANK_INTERVAL_MS) {
           lastPitchBankTimeRef.current = now;
-          updateAttitudes(currentFlights, attitudeRef.current, now);
+          const motion = trafficMotionRef.current;
+          const motions: Array<[string, DrawnMotion]> = [];
+          for (const flight of currentFlights) {
+            const state = motion.stateOf(flight.icao24);
+            if (state) motions.push([flight.icao24, state]);
+          }
+          updateAttitudes(motions, attitudeRef.current, now);
         }
         const pitchByIcao = attitudeRef.current.pitch;
         const bankByIcao = attitudeRef.current.bank;
 
-        // The first person aircraft banks in the turns it is drawn making
-        // and pitches with its drawn climb, rather than with each report's
-        // track; it rolls and pitches smoothly, at an airliner's rates. It
-        // picks up from the attitude the map showed it at.
-        const fpvRates = fpvId && drawn ? fpvMotion?.motionAt(Date.now()) : null;
+        // The first person aircraft's attitude is stepped every frame, so
+        // the view rolls and pitches smoothly; it picks up from the
+        // attitude the map showed it at.
+        const fpvRates =
+          fpvId && drawn ? trafficMotionRef.current.stateOf(fpvId) : null;
         if (fpvId && drawn && fpvRates) {
           let held = fpvAttitudeRef.current;
           if (!held || held.icao24 !== fpvId) {
@@ -1258,16 +1014,7 @@ export function FlightLayers({
           }
           stepAttitude(
             held.follower,
-            attitudeFor(
-              {
-                onGround: drawn.onGround,
-                velocity: fpvRates.speed,
-                verticalRate: fpvRates.climb,
-                geomRate: null,
-                roll: drawn.roll,
-              },
-              fpvRates.turnRate,
-            ),
+            attitudeForMotion(fpvRates),
             now - held.at,
           );
           held.at = now;
@@ -1414,6 +1161,7 @@ export function FlightLayers({
           defaultColor: DEFAULT_COLOR,
           opacity: globeFade,
           now,
+          renderTime,
         };
         const modelParams = {
           interpolatedMap: interpolatedMapRef.current,
@@ -1646,9 +1394,8 @@ export function FlightLayers({
           now - selectionChangeTimeRef.current < SELECTION_FADE_MS;
         continueAnimating =
           layersVisible &&
-          ((currentFlights.length > 0 && progress.moving) ||
+          (currentFlights.length > 0 ||
             fpvId != null ||
-            fpvExitRef.current != null ||
             selectionAnimating ||
             appearing);
         if (continueAnimating) scheduleFrame();

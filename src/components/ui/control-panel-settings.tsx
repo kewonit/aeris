@@ -680,9 +680,9 @@ export const CHANGELOG: {
     date: "Nov 16, 2026",
     entries: [
       {
-        title: "Smooth motion",
+        title: "Realistic motion",
         description:
-          "Aircraft glide from one reported position to the next over the time between reports, so they no longer race, spin or jump when the map loads, the feed changes or you come back to the tab. New aircraft move from the moment they appear, an aircraft never flies or points backwards, and when a report is late it flies on at the same speed instead of stopping.",
+          "Aircraft are drawn a few seconds behind the feed, on the path through their reports: they fly at their reported speed, turn as gently as real aircraft do, and climb and level off without steps. A late report no longer parks traffic in mid-air or sends it racing to catch up: it flies on, turning no faster than it could, and eases onto the new report. New aircraft move from the moment they appear, and an aircraft never flies or points backwards.",
       },
       {
         title: "A real globe",
@@ -692,7 +692,7 @@ export const CHANGELOG: {
       {
         title: "Steady trails",
         description:
-          "Trails and aircraft have smooth edges, and each trail flows into its aircraft's tail in one unbroken curve. The join slides along with the aircraft instead of jumping when a new position arrives, and trails no longer flicker where they meet.",
+          "Each trail is the path its aircraft flies, so the aircraft is always on it and turns are drawn as the arcs they were. A new position only adds to the trail and never reshapes it, and the trail stops at the aircraft and flows into its tail in one unbroken curve. Trails and aircraft have smooth edges, and trails no longer flicker where they meet.",
       },
       {
         title: "Altitude colours for light maps",

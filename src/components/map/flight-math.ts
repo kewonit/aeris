@@ -1,5 +1,3 @@
-import type { Snapshot } from "./flight-layer-constants";
-
 // ── Interpolation Math ─────────────────────────────────────────────────
 
 /**
@@ -8,10 +6,6 @@ import type { Snapshot } from "./flight-layer-constants";
  */
 export function angleDelta(a: number, b: number): number {
   return ((((b - a) % 360) + 540) % 360) - 180;
-}
-
-export function lerpAngle(a: number, b: number, t: number): number {
-  return a + angleDelta(a, b) * t;
 }
 
 export function smoothStep(t: number): number {
@@ -32,8 +26,4 @@ export function horizontalDistanceFromLngLat(
   const dx = (((((bLng - aLng) % 360) + 540) % 360) - 180) * metersPerDegLon;
   const dy = (bLat - aLat) * 111_320;
   return Math.hypot(dx, dy);
-}
-
-export function horizontalDistanceMeters(a: Snapshot, b: Snapshot): number {
-  return horizontalDistanceFromLngLat(a.lng, a.lat, b.lng, b.lat);
 }

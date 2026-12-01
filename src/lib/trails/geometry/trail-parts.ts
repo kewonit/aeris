@@ -134,6 +134,51 @@ function dropPositionSpikes(samples: TrailSample[]): TrailSample[] {
   return kept;
 }
 
+/** A lone altitude this far from both neighbours, which agree, is a glitch. */
+const ALTITUDE_GLITCH_METERS = 300;
+
+/**
+ * A part with unknown heights filled from its neighbours and lone altitude
+ * glitches removed, copying only the samples that change. The aircraft and
+ * its trail both fly these heights, so they stay together.
+ */
+function cleanAltitudes(part: TrailSample[]): TrailSample[] {
+  const altitudes = part.map((sample) => sample.alt);
+  let known: number | null = null;
+  for (let index = 0; index < altitudes.length; index += 1) {
+    if (altitudes[index] == null) altitudes[index] = known;
+    else known = altitudes[index];
+  }
+  const first = altitudes.find((altitude) => altitude != null) ?? null;
+  for (
+    let index = 0;
+    index < altitudes.length && altitudes[index] == null;
+    index += 1
+  ) {
+    altitudes[index] = first;
+  }
+  for (let index = 1; index < altitudes.length - 1; index += 1) {
+    const before = altitudes[index - 1];
+    const value = altitudes[index];
+    const after = altitudes[index + 1];
+    if (before == null || value == null || after == null) continue;
+    if (
+      Math.abs(before - after) < ALTITUDE_GLITCH_METERS &&
+      Math.abs(value - before) > ALTITUDE_GLITCH_METERS &&
+      Math.abs(value - after) > ALTITUDE_GLITCH_METERS
+    ) {
+      altitudes[index] = (before + after) / 2;
+    }
+  }
+  let changed = false;
+  const cleaned = part.map((sample, index) => {
+    if (sample.alt === altitudes[index]) return sample;
+    changed = true;
+    return { ...sample, alt: altitudes[index] };
+  });
+  return changed ? cleaned : part;
+}
+
 /** Splits time-ordered samples into the runs a line may be drawn through. */
 export function splitIntoParts(samples: TrailSample[]): TrailSample[][] {
   const parts: TrailSample[][] = [];
@@ -142,14 +187,14 @@ export function splitIntoParts(samples: TrailSample[]): TrailSample[][] {
   for (const sample of dropPositionSpikes(samples)) {
     const last = part[part.length - 1];
     if (last && (sample.afterGap || !isContinuous(last, sample))) {
-      parts.push(part);
+      parts.push(cleanAltitudes(part));
       part = [];
     }
     part.push(sample);
   }
 
   if (part.length > 0) {
-    parts.push(part);
+    parts.push(cleanAltitudes(part));
   }
   return parts;
 }
@@ -330,6 +375,9 @@ export function trackToSamples(track: FlightTrack): TrailSample[] {
           ? waypoint.baroAltitude
           : null,
       onGround: waypoint.onGround,
+      speed: finiteOrNull(waypoint.velocity),
+      track: finiteOrNull(waypoint.trueTrack),
+      climb: null,
     });
   }
 
@@ -380,5 +428,14 @@ export function sampleFromFlight(flight: FlightState): TrailSample | null {
         ? flight.baroAltitude
         : null,
     onGround: flight.onGround,
+    speed: finiteOrNull(flight.velocity),
+    track: finiteOrNull(flight.trueTrack),
+    climb: flight.onGround
+      ? 0
+      : finiteOrNull(flight.verticalRate) ?? finiteOrNull(flight.geomRate),
   };
+}
+
+function finiteOrNull(value: number | null | undefined): number | null {
+  return value != null && Number.isFinite(value) ? value : null;
 }

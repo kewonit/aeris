@@ -61,6 +61,7 @@ const LEAD: TrailLead = {
     [200, 120, 80, 170],
     [200, 120, 80, 180],
   ],
+  times: [0, 5_000, 10_000],
   tangents: [
     [1, 0],
     [1, 0],
@@ -235,6 +236,7 @@ const LONG_LEAD: TrailLead = {
     2_960,
   ]),
   colors: Array.from({ length: 31 }, () => [200, 120, 80, 180]),
+  times: Array.from({ length: 31 }, (_, index) => index * 400),
   tangents: Array.from({ length: 31 }, () => [1, 0]),
   headAlpha: 210,
 };
@@ -483,7 +485,7 @@ test("a new sample does not move the join behind the aircraft", () => {
 function trackFor(icao24: string, revision: number): TrailTrack {
   return {
     icao24,
-    parts: [Array.from({ length: 10 }, (_, index) => eastbound(index))],
+    parts: [Array.from({ length: 20 }, (_, index) => eastbound(index))],
     revision,
     hasHistory: false,
   };
@@ -492,7 +494,7 @@ function trackFor(icao24: string, revision: number): TrailTrack {
 function layerParams(overrides: Partial<TrailLayerParams> = {}): TrailLayerParams {
   return {
     ...HEAD_OPTIONS,
-    flights: [flight({ longitude: eastbound(9).lng })],
+    flights: [flight({ longitude: eastbound(19).lng })],
     aircraftSizes: new Map([["abc123", SIZE]]),
     pitchByIcao: new Map(),
     trailMap: new Map([
@@ -688,10 +690,10 @@ test("an aircraft far along a straight gap is still joined to its trail", () => 
 });
 
 test("the height limit hides high traffic but never the selected aircraft", () => {
-  const high = flight({ longitude: eastbound(9).lng, baroAltitude: 9_000 });
+  const high = flight({ longitude: eastbound(19).lng, baroAltitude: 9_000 });
   const low = flight({
     icao24: "def456",
-    longitude: eastbound(9).lng,
+    longitude: eastbound(19).lng,
     baroAltitude: 2_000,
   });
   const params = layerParams({
@@ -720,7 +722,7 @@ test("a trail hidden by the height limit returns only once clearly below it", ()
     layerData(
       buildTrailLayers(
         layerParams({
-          flights: [flight({ longitude: eastbound(9).lng, baroAltitude })],
+          flights: [flight({ longitude: eastbound(19).lng, baroAltitude })],
           ceilingMeters: 6_000,
           cache,
         }),
@@ -829,8 +831,8 @@ test("a level aircraft's trail still meets its tail level", () => {
 
 test("with traffic trails off, only the open or followed aircraft draws one", () => {
   const two = [
-    flight({ longitude: eastbound(9).lng }),
-    flight({ icao24: "def456", longitude: eastbound(9).lng }),
+    flight({ longitude: eastbound(19).lng }),
+    flight({ icao24: "def456", longitude: eastbound(19).lng }),
   ];
   const off = (overrides: Partial<TrailLayerParams>) =>
     layerData(
@@ -849,7 +851,7 @@ test("with traffic trails off, only the open or followed aircraft draws one", ()
 });
 
 test("a followed aircraft above the height limit keeps its trail", () => {
-  const high = [flight({ longitude: eastbound(9).lng, baroAltitude: 11_000 })];
+  const high = [flight({ longitude: eastbound(19).lng, baroAltitude: 11_000 })];
   const drawn = (overrides: Partial<TrailLayerParams>) =>
     layerData(
       buildTrailLayers(layerParams({ flights: high, ceilingMeters: 6_000, ...overrides })),
@@ -862,7 +864,7 @@ test("a followed aircraft above the height limit keeps its trail", () => {
 test("a trail drawn from an origin is placed in degrees from it", () => {
   const params = layerParams();
   const plain = buildTrailLayers(params);
-  const origin: [number, number] = [eastbound(9).lng, 37.5];
+  const origin: [number, number] = [eastbound(19).lng, 37.5];
   const placed = buildTrailLayers(layerParams({ origin }));
 
   for (const layer of placed) {
@@ -907,7 +909,7 @@ test("offsets from an origin go the short way across the date line", () => {
 test("a trail that loses its origin is rebuilt in plain degrees", () => {
   // deck compares only the triggers a layer is given, so the plain layers
   // must carry one too, or offsets from the old origin would be kept.
-  const origin: [number, number] = [eastbound(9).lng, 37.5];
+  const origin: [number, number] = [eastbound(19).lng, 37.5];
   const placed = buildTrailLayers(layerParams({ origin }));
   const plain = buildTrailLayers(layerParams({ origin: null }));
   for (const layer of plain) {
@@ -917,4 +919,57 @@ test("a trail that loses its origin is rebuilt in plain degrees", () => {
     assert.notEqual(trigger, undefined, id);
     assert.notDeepEqual(trigger, before.props.updateTriggers?.getPath, id);
   }
+});
+
+test("the head stops at the aircraft, never running on ahead of it", () => {
+  const samples = Array.from({ length: 20 }, (_, index) => eastbound(index));
+  const geometry = getTrailGeometry(
+    new Map(),
+    { icao24: "abc123", parts: [samples], revision: 1, hasHistory: false },
+    {
+      windowMs: null,
+      altitudeDisplayMode: "realistic",
+      altColors: true,
+      defaultColor: HEAD_OPTIONS.defaultColor,
+      appearance: flight(),
+    },
+  );
+  // Drawn halfway between samples 14 and 15, as the playback has it.
+  const renderTime = (samples[14].t + samples[15].t) / 2;
+  const aircraft = flight({
+    longitude: (samples[14].lng + samples[15].lng) / 2,
+  });
+  const head = buildTrailHead(geometry.lead!, aircraft, SIZE, {
+    ...HEAD_OPTIONS,
+    renderTime,
+  });
+  assert.ok(head);
+  for (const [lng] of head.path) {
+    assert.ok(lng <= aircraft.longitude! + 1e-9, "the head ran ahead");
+  }
+  // It still meets the tail, half a length behind the aircraft.
+  const end = head.path.at(-1)!;
+  assert.ok(Math.abs(gapToAircraft(end, aircraft) - HALF_LENGTH) < 0.5);
+});
+
+test("an aircraft not yet at its trail draws no head", () => {
+  const samples = Array.from({ length: 5 }, (_, index) => eastbound(index));
+  const geometry = getTrailGeometry(
+    new Map(),
+    { icao24: "abc123", parts: [samples], revision: 1, hasHistory: false },
+    {
+      windowMs: null,
+      altitudeDisplayMode: "realistic",
+      altColors: true,
+      defaultColor: HEAD_OPTIONS.defaultColor,
+      appearance: flight(),
+    },
+  );
+  const head = buildTrailHead(
+    geometry.lead!,
+    flight({ longitude: samples[0].lng - 0.01 }),
+    SIZE,
+    { ...HEAD_OPTIONS, renderTime: samples[0].t - 2_000 },
+  );
+  assert.equal(head, null);
 });

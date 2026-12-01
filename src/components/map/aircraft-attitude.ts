@@ -19,11 +19,6 @@ const MAX_NOSE_UP_DEG = 18;
 const MIN_PATH_SPEED_MPS = 20;
 /** Airliners turn at no more than about this bank. */
 const MAX_BANK_DEG = 25;
-/** A turn implied by two tracks faster than this is noise, not a turn. */
-const MAX_TURN_RATE_DEG_S = 6;
-/** Pitch and bank ease towards each report over about this long. */
-const PITCH_EASE_MS = 1_500;
-const BANK_EASE_MS = 1_000;
 
 /**
  * Pitch and bank in deck's sense: negative pitch raises the nose, positive
@@ -31,32 +26,10 @@ const BANK_EASE_MS = 1_000;
  */
 export type Attitude = { pitch: number; bank: number };
 
-type TrackReport = { track: number; at: number; rate: number };
-
-/** Each aircraft's shown attitude, carried from frame to frame. */
-export type AttitudeState = {
-  pitch: Map<string, number>;
-  bank: Map<string, number>;
-  tracks: Map<string, TrackReport>;
-  lastAt: number;
-};
-
-export function createAttitudeState(): AttitudeState {
-  return { pitch: new Map(), bank: new Map(), tracks: new Map(), lastAt: 0 };
-}
-
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-/**
- * The attitude a real aircraft would hold for its reported motion: its
- * nose follows its true flight path, not the stretched height a map may
- * draw it at, and it banks as a coordinated turn at its speed would.
- *
- * @param turnRate Degrees per second, positive turning right, when the
- *   aircraft reports no roll of its own.
- */
 /** The wing's angle to the air at a ground speed, in degrees. */
 export function angleOfAttack(speed: number): number {
   const share = clamp(
@@ -70,6 +43,14 @@ export function angleOfAttack(speed: number): number {
   );
 }
 
+/**
+ * The attitude a real aircraft would hold for its motion: its nose follows
+ * its true flight path, not the stretched height a map may draw it at, and
+ * it banks as a coordinated turn at its speed would.
+ *
+ * @param turnRate Degrees per second, positive turning right, when the
+ *   aircraft reports no roll of its own.
+ */
 export function attitudeFor(
   flight: Pick<
     FlightState,
@@ -104,71 +85,79 @@ export function attitudeFor(
   };
 }
 
-/** How fast the aircraft is turning, from its reported rate or its tracks. */
-function turnRateFor(
-  flight: FlightState,
-  tracks: Map<string, TrackReport>,
-  now: number,
-): number | null {
-  if (flight.trackRate != null && Number.isFinite(flight.trackRate)) {
-    return clamp(flight.trackRate, -MAX_TURN_RATE_DEG_S, MAX_TURN_RATE_DEG_S);
-  }
-  const track = flight.trueTrack;
-  if (track == null || !Number.isFinite(track)) return null;
+/** How an aircraft is drawn moving, which its attitude follows. */
+export type DrawnMotion = {
+  onGround: boolean;
+  /** Ground speed in metres per second. */
+  speed: number;
+  /** Climb rate in metres per second. */
+  climb: number;
+  /** Degrees per second, positive turning right. */
+  turnRate: number;
+};
 
-  const at = flight.provenance?.observationTime ?? now;
-  const last = tracks.get(flight.icao24);
-  if (!last) {
-    tracks.set(flight.icao24, { track, at, rate: 0 });
-    return 0;
-  }
-  if (last.track === track && last.at === at) return last.rate;
-
-  const seconds = (at - last.at) / 1_000;
-  const turned = ((track - last.track + 540) % 360) - 180;
-  const rate =
-    seconds >= 1 && seconds <= 30
-      ? clamp(turned / seconds, -MAX_TURN_RATE_DEG_S, MAX_TURN_RATE_DEG_S)
-      : 0;
-  tracks.set(flight.icao24, { track, at, rate });
-  return rate;
+/** The attitude an aircraft drawn moving like this would hold. */
+export function attitudeForMotion(motion: DrawnMotion): Attitude {
+  return attitudeFor(
+    {
+      onGround: motion.onGround,
+      velocity: motion.speed,
+      verticalRate: motion.climb,
+      geomRate: null,
+      roll: null,
+    },
+    motion.turnRate,
+  );
 }
 
-function ease(current: number, target: number, dtMs: number, overMs: number) {
-  return current + (target - current) * (1 - Math.exp(-dtMs / overMs));
+/** Each aircraft's shown attitude, carried from frame to frame. */
+export type AttitudeState = {
+  followers: Map<string, AttitudeFollower>;
+  pitch: Map<string, number>;
+  bank: Map<string, number>;
+  lastAt: number;
+};
+
+export function createAttitudeState(): AttitudeState {
+  return {
+    followers: new Map(),
+    pitch: new Map(),
+    bank: new Map(),
+    lastAt: 0,
+  };
 }
 
 /**
  * Moves every aircraft's shown pitch and bank towards the attitude its
- * latest report implies. They ease rather than jump, so a new report never
- * snaps an aircraft, and a turn holds its bank instead of rocking with
- * each report. Aircraft no longer reported are forgotten.
+ * drawn motion implies, at an airliner's roll and pitch rates: it banks in
+ * the turns it is seen to make and pitches with the climbs it is seen to
+ * fly, rather than with each report, which describes it some seconds
+ * later. Aircraft no longer drawn are forgotten.
  */
 export function updateAttitudes(
-  flights: FlightState[],
+  motions: Iterable<[string, DrawnMotion]>,
   state: AttitudeState,
   now: number,
 ): void {
-  const dtMs = state.lastAt > 0 ? Math.min(now - state.lastAt, 1_000) : 0;
+  const dtMs = state.lastAt > 0 ? now - state.lastAt : 0;
   state.lastAt = now;
   const seen = new Set<string>();
 
-  for (const flight of flights) {
-    seen.add(flight.icao24);
-    const target = attitudeFor(flight, turnRateFor(flight, state.tracks, now));
-    const pitch = state.pitch.get(flight.icao24);
-    const bank = state.bank.get(flight.icao24);
-    state.pitch.set(
-      flight.icao24,
-      pitch === undefined ? target.pitch : ease(pitch, target.pitch, dtMs, PITCH_EASE_MS),
-    );
-    state.bank.set(
-      flight.icao24,
-      bank === undefined ? target.bank : ease(bank, target.bank, dtMs, BANK_EASE_MS),
-    );
+  for (const [icao24, motion] of motions) {
+    seen.add(icao24);
+    const target = attitudeForMotion(motion);
+    let follower = state.followers.get(icao24);
+    if (!follower) {
+      follower = createAttitudeFollower(target);
+      state.followers.set(icao24, follower);
+    } else {
+      stepAttitude(follower, target, dtMs);
+    }
+    state.pitch.set(icao24, follower.pitch);
+    state.bank.set(icao24, follower.bank);
   }
 
-  for (const map of [state.pitch, state.bank, state.tracks]) {
+  for (const map of [state.followers, state.pitch, state.bank]) {
     for (const icao24 of map.keys()) {
       if (!seen.has(icao24)) map.delete(icao24);
     }
@@ -176,14 +165,14 @@ export function updateAttitudes(
 }
 
 /** An airliner rolls into and out of a turn at about this rate... */
-const MAX_ROLL_RATE_DEG_S = 5;
+const MAX_ROLL_RATE_DEG_S = 4;
 /** ...and pitches more gently still. */
 const MAX_PITCH_RATE_DEG_S = 2;
 /**
  * How quickly the attitude closes on its target, critically damped: it
  * starts and stops moving smoothly, and settles without overshooting.
  */
-const FOLLOW_RATE_PER_S = 2.5;
+const FOLLOW_RATE_PER_S = 1.5;
 /** The follower moves in steps no longer than this, at any frame rate. */
 const FOLLOW_STEP_S = 1 / 120;
 /** After a long pause, as with a hidden tab, it picks up from here. */
@@ -215,7 +204,7 @@ function follow(
 
 /**
  * Moves a follower `dtMs` towards a target attitude: it rolls no faster
- * than 5°/s and pitches no faster than 2°/s, gathering and losing speed
+ * than 4°/s and pitches no faster than 2°/s, gathering and losing speed
  * smoothly, so a new target never kicks the aircraft and it holds its
  * bank through a turn.
  */

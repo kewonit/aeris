@@ -139,6 +139,13 @@ type HeadOptions = {
   altitudeDisplayMode: AltitudeDisplayMode;
   defaultColor: Rgba;
   zoom: number;
+  /**
+   * The moment the aircraft are drawn at, in the samples' clock (see
+   * playback-clock). The head stops where each aircraft then is, so a
+   * trail never runs on ahead of its aircraft; unset, it may run to the
+   * newest sample.
+   */
+  renderTime?: number | null;
 };
 
 function lerpVertex(a: TrailVertex, b: TrailVertex, u: number): TrailVertex {
@@ -182,6 +189,8 @@ type LeadCurve = {
   points: Vec3[];
   /** Horizontal distance from the lead's start to each vertex. */
   along: number[];
+  /** When the aircraft passes each vertex. */
+  times: number[];
   colors: Rgba[];
   /** The lead's first vertex, and metres per degree of longitude there. */
   originLng: number;
@@ -213,6 +222,7 @@ function leadCurve(lead: TrailLead): LeadCurve {
   const curve = {
     points,
     along,
+    times: lead.times,
     colors: lead.colors,
     originLng,
     originLat,
@@ -286,20 +296,47 @@ function perHorizontalMetre([east, north, up]: Vec3): Vec3 {
   return run > 0 ? [east / run, north / run, up / run] : [0, 0, 0];
 }
 
-/** How far along the lead the point nearest `target` lies, horizontally. */
-function nearestAlong(curve: LeadCurve, [east, north]: Vec3): number {
+/**
+ * How far along the lead the aircraft is at `time`: the whole lead once it
+ * is past the newest sample, and null before the lead begins.
+ */
+function alongAt(curve: LeadCurve, time: number): number | null {
+  const { along, times } = curve;
+  const last = along[along.length - 1];
+  if (times.length !== along.length) return last;
+  if (time < times[0]) return null;
+  if (time >= times[times.length - 1]) return last;
+  let index = 0;
+  while (index < times.length - 2 && times[index + 1] <= time) index += 1;
+  const span = times[index + 1] - times[index];
+  const u = span > 0 ? (time - times[index]) / span : 0;
+  return along[index] + (along[index + 1] - along[index]) * u;
+}
+
+/**
+ * How far along the lead the point nearest `target` lies, horizontally,
+ * looking no further along than `limit`.
+ */
+function nearestAlong(
+  curve: LeadCurve,
+  [east, north]: Vec3,
+  limit = Infinity,
+): number {
   const { points, along } = curve;
   let best = Infinity;
-  let bestAlong = along[along.length - 1];
+  let bestAlong = Math.min(limit, along[along.length - 1]);
   for (let index = points.length - 2; index >= 0; index -= 1) {
+    if (along[index] > limit) continue;
     const [a, b] = [points[index], points[index + 1]];
     const runEast = b[0] - a[0];
     const runNorth = b[1] - a[1];
     const run = runEast * runEast + runNorth * runNorth;
+    const span = along[index + 1] - along[index];
+    const reach = span > 0 ? Math.min(1, (limit - along[index]) / span) : 1;
     const t =
       run > 0
         ? Math.min(
-            1,
+            reach,
             Math.max(
               0,
               ((east - a[0]) * runEast + (north - a[1]) * runNorth) / run,
@@ -341,6 +378,13 @@ export function buildTrailHead(
 
   const lat = flight.latitude;
   const curve = leadCurve(lead);
+  // The aircraft has not reached the lead yet, as one just found by the
+  // feed: it has flown no trail to join.
+  const reached =
+    options.renderTime == null
+      ? Infinity
+      : alongAt(curve, options.renderTime);
+  if (reached === null) return null;
   const { originLng, originLat, metersPerLng } = curve;
   const toVertex = ([east, north, z]: Vec3): TrailVertex => [
     originLng + east / metersPerLng,
@@ -398,7 +442,7 @@ export function buildTrailHead(
   // Where the trail passes nearest the tail, and how far the tail sits from
   // there. The lead runs on to the newest sample, so this is usually right
   // beside the aircraft.
-  const nearest = nearestAlong(curve, tail);
+  const nearest = nearestAlong(curve, tail, reached);
   const [onTrail, trailward] = curveAt(curve, nearest);
   const offset = tail.map((v, i) => v - onTrail[i]) as Vec3;
   // How far off the trail's own line the tail sits, sideways or in height;

@@ -9,6 +9,7 @@ import {
   attitudeFor,
   createAttitudeFollower,
   createAttitudeState,
+  type DrawnMotion,
   stepAttitude,
   updateAttitudes,
 } from "./aircraft-attitude";
@@ -94,53 +95,60 @@ test("a reported roll sets the bank, else the turn rate does", () => {
   assert.equal(attitudeFor(flight(), null).bank, 0);
 });
 
-test("pitch and bank ease towards each report instead of jumping", () => {
-  const state = createAttitudeState();
-  updateAttitudes([flight({ verticalRate: 0 })], state, 1_000);
-  const level = noseUp({ verticalRate: 0 });
-  assert.equal(state.pitch.get("abc123"), -level);
+/** How an aircraft is drawn moving, at 250 kt and level by default. */
+function drawn(overrides: Partial<DrawnMotion> = {}): DrawnMotion {
+  return { onGround: false, speed: 250 * KNOT, climb: 0, turnRate: 0, ...overrides };
+}
 
-  // The next report starts a descent; a tenth of a second later the nose
-  // has only begun to drop.
-  updateAttitudes([flight({ verticalRate: -1_500 * FPM })], state, 1_100);
+test("pitch and bank follow the drawn motion, easing rather than jumping", () => {
+  const state = createAttitudeState();
+  updateAttitudes([["abc123", drawn()]], state, 1_000);
+  const level = noseUp({ verticalRate: 0 });
+  assert.ok(Math.abs(-state.pitch.get("abc123")! - level) < 1e-9);
+
+  // The aircraft is drawn starting a descent; a tenth of a second later
+  // the nose has only begun to drop.
+  const descending = drawn({ climb: -1_500 * FPM });
+  updateAttitudes([["abc123", descending]], state, 1_100);
   const early = -state.pitch.get("abc123")!;
-  assert.ok(early < level && early > level - 0.5, `got ${early}`);
+  assert.ok(early < level + 1e-9 && early > level - 0.5, `got ${early}`);
 
   let now = 1_100;
-  while (now < 8_000) {
+  while (now < 10_000) {
     now += 100;
-    updateAttitudes([flight({ verticalRate: -1_500 * FPM })], state, now);
+    updateAttitudes([["abc123", descending]], state, now);
   }
   const settled = -state.pitch.get("abc123")!;
   assert.ok(Math.abs(settled - noseUp({ verticalRate: -1_500 * FPM })) < 0.05);
 });
 
-test("a turn seen only in tracks holds its bank between reports", () => {
+test("an aircraft drawn turning banks into it and holds the bank", () => {
   const state = createAttitudeState();
-  const report = (track: number, at: number) =>
-    flight({
-      trueTrack: track,
-      provenance: { ...flight().provenance, observationTime: at },
-    });
-  updateAttitudes([report(90, 0)], state, 0);
-  // 7.5° in 5 s is 1.5°/s to the right.
+  // 1.5°/s at 250 kt is about 19° of bank to the right.
+  const turning = drawn({ turnRate: 1.5 });
   let now = 0;
-  for (; now < 5_000; now += 100) updateAttitudes([report(90, 0)], state, now);
-  for (; now < 10_000; now += 100) updateAttitudes([report(97.5, 5_000)], state, now);
-  const midTurn = state.bank.get("abc123")!;
-  assert.ok(midTurn > 15, `got ${midTurn}`);
-
-  // Repeats of the same report keep the bank, rather than rocking it level.
-  for (; now < 12_000; now += 100) updateAttitudes([report(97.5, 5_000)], state, now);
-  assert.ok(state.bank.get("abc123")! >= midTurn - 0.5);
+  for (; now <= 10_000; now += 100) updateAttitudes([["abc123", turning]], state, now);
+  const held = state.bank.get("abc123")!;
+  assert.ok(held > 17 && held < 21, `got ${held}`);
+  for (; now <= 15_000; now += 100) updateAttitudes([["abc123", turning]], state, now);
+  assert.ok(Math.abs(state.bank.get("abc123")! - held) < 0.5);
 });
 
-test("aircraft no longer reported are forgotten", () => {
+test("reported roll is not used: the drawn turn sets the bank", () => {
   const state = createAttitudeState();
-  updateAttitudes([flight()], state, 0);
+  updateAttitudes([["abc123", drawn()]], state, 0);
+  assert.equal(state.bank.get("abc123"), 0);
+});
+
+test("aircraft no longer drawn are forgotten", () => {
+  const state = createAttitudeState();
+  updateAttitudes([["abc123", drawn()]], state, 0);
   updateAttitudes([], state, 100);
 
-  assert.equal(state.pitch.size + state.bank.size + state.tracks.size, 0);
+  assert.equal(
+    state.pitch.size + state.bank.size + state.followers.size,
+    0,
+  );
 });
 
 /** Steps a follower towards a target at a frame rate, for some seconds. */
@@ -154,14 +162,14 @@ function fly(target: Attitude, seconds: number, fps: number, start?: Attitude) {
   return { follower, frames };
 }
 
-test("rolling into a turn takes seconds, never faster than 5°/s", () => {
+test("rolling into a turn takes seconds, never faster than 4°/s", () => {
   const { frames } = fly({ pitch: 0, bank: 25 }, 10, 60);
   let fastest = 0;
   frames.slice(1).forEach((frame, index) => {
     fastest = Math.max(fastest, Math.abs(frame.bank - frames[index].bank) * 60);
   });
-  assert.ok(fastest <= 5 + 1e-9, `rolled at ${fastest}°/s`);
-  // Rolls in steadily, takes about six seconds, and never overshoots.
+  assert.ok(fastest <= 4 + 1e-9, `rolled at ${fastest}°/s`);
+  // Rolls in steadily, takes about seven seconds, and never overshoots.
   assert.ok(frames[60].bank > 2 && frames[60].bank < 6, `${frames[60].bank}`);
   assert.ok(Math.abs(frames.at(-1)!.bank - 25) < 0.5);
   assert.ok(Math.max(...frames.map((frame) => frame.bank)) <= 25 + 0.05);

@@ -17,16 +17,10 @@ export type DeckGLOverlay = MapLibreOverlay & {
 
 // ── Animation & rendering constants ────────────────────────────────────
 
-export const DEFAULT_ANIM_DURATION_MS = 4_500;
-export const MIN_ANIM_DURATION_MS = 1_000;
-export const MAX_ANIM_DURATION_MS = 30_000;
-export const TRACK_DAMPING = 0.18;
 export const AIRCRAFT_PICK_RADIUS_PX = 14;
 export const SELECTION_FADE_MS = 600;
 /** Traffic fades in over this long when it first appears. */
 export const APPEAR_MS = 500;
-/** Leaving first person, its aircraft eases back onto the map over this long. */
-export const FPV_EXIT_MS = 12_000;
 
 // On the globe, the whole earth in view is drawn as light dots by the map
 // itself; from about zoom 3.5, with a region in view, deck draws aircraft
@@ -47,35 +41,6 @@ export const GEOJSON_THROTTLE_MS = 1500;
 export const GEOJSON_DEBOUNCE_MS = 0;
 
 // ── Shared types ───────────────────────────────────────────────────────
-
-export type Snapshot = {
-  lng: number;
-  lat: number;
-  alt: number;
-  /** The track, eased a little towards each report so it doesn't twitch. */
-  track: number;
-  /**
-   * The track as last reported, not eased. In a fast turn the eased track
-   * lags far behind, so this is what a move is checked against.
-   */
-  reportedTrack?: number;
-  /**
-   * Which way the aircraft pointed when this snapshot began a move, so its
-   * nose turns on from there; unset for a fresh or teleported aircraft.
-   */
-  heading?: number;
-  /**
-   * False when no track has been reported yet, so `track` is a placeholder
-   * and the nose takes the direction of travel instead of pointing north.
-   */
-  trackKnown?: boolean;
-  /**
-   * True when the reported track is noise, as a hovering aircraft's is:
-   * with no move to follow, the nose then holds the eased track rather
-   * than each report (see isTrackNoisy).
-   */
-  trackNoisy?: boolean;
-};
 
 export type FlightLayerProps = {
   flights: FlightState[];
