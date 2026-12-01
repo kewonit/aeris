@@ -12,6 +12,8 @@ type MapAttributionProps = {
   showWeatherRadar?: boolean;
   /** The provider the live map's aircraft currently come from. */
   flightSource?: string | null;
+  /** Stay folded to the info button until it's tapped, at every width. */
+  startCollapsed?: boolean;
 };
 
 const SM_BREAKPOINT = 640;
@@ -21,6 +23,7 @@ export function MapAttribution({
   showAirspace,
   showWeatherRadar,
   flightSource,
+  startCollapsed = false,
 }: MapAttributionProps) {
   const [expanded, setExpanded] = useState(false);
   const attributions = getAttributions(styleId, {
@@ -34,6 +37,7 @@ export function MapAttribution({
 
   // Expand by default on larger screens (after mount to avoid hydration mismatch)
   useEffect(() => {
+    if (startCollapsed) return;
     const mq = window.matchMedia(`(min-width: ${SM_BREAKPOINT}px)`);
     const sync = () => setExpanded(mq.matches);
     const raf = window.requestAnimationFrame(sync);
@@ -43,14 +47,14 @@ export function MapAttribution({
       window.cancelAnimationFrame(raf);
       mq.removeEventListener("change", sync);
     };
-  }, []);
+  }, [startCollapsed]);
 
-  // Close on outside click for small screens
+  // Close on outside click for small screens, or anywhere when it starts collapsed
   useEffect(() => {
     if (!expanded) return;
     function handlePointerDown(e: PointerEvent) {
       if (
-        window.innerWidth >= SM_BREAKPOINT ||
+        (!startCollapsed && window.innerWidth >= SM_BREAKPOINT) ||
         !containerRef.current ||
         containerRef.current.contains(e.target as Node)
       )
@@ -59,7 +63,7 @@ export function MapAttribution({
     }
     document.addEventListener("pointerdown", handlePointerDown);
     return () => document.removeEventListener("pointerdown", handlePointerDown);
-  }, [expanded]);
+  }, [expanded, startCollapsed]);
 
   return (
     <div ref={containerRef} className="flex items-end justify-end">

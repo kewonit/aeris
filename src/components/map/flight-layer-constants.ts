@@ -78,6 +78,8 @@ export type FlightLayerProps = {
    * there aircraft are drawn solid, with a dark outline.
    */
   onImagery?: boolean;
+  /** The map is a backdrop behind a page with its own job; see BACKDROP_FRAME_RATE. */
+  backdrop?: boolean;
 };
 
 /**

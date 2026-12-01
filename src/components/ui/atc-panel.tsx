@@ -18,6 +18,9 @@ import {
 import type { AtcFeed, AtcFeedType } from "@/lib/atc-types";
 import { FEED_TYPE_PRIORITY } from "@/lib/atc-types";
 import { lookupAtcFeeds, findNearbyAtcFeeds } from "@/lib/atc-lookup";
+import { findAirportByIcao } from "@/lib/airports";
+import { ATC_PATH, atcTowerPath } from "@/lib/atc-seo";
+import Link from "next/link";
 import { AtcWaveform } from "@/components/ui/atc-waveform";
 import type { UseAtcStreamReturn } from "@/hooks/use-atc-stream";
 import { useDropdownDismiss } from "@/hooks/use-dropdown-dismiss";
@@ -80,6 +83,11 @@ export function AtcFeedDropdown({
 }: AtcFeedDropdownProps) {
   const dropdownRef = useRef<HTMLDivElement>(null);
   useDropdownDismiss(dropdownRef, open, onClose);
+  // The radio page for the tower these feeds are from, or every tower.
+  const radioHref = useMemo(() => {
+    const iata = feeds[0] ? findAirportByIcao(feeds[0].icao)?.iata : undefined;
+    return iata ? atcTowerPath(iata) : ATC_PATH;
+  }, [feeds]);
 
   const handleSelectFeed = useCallback(
     (feed: AtcFeed) => {
@@ -130,6 +138,12 @@ export function AtcFeedDropdown({
               <Radio className="size-3" aria-hidden="true" />
               Frequencies
             </div>
+            <Link
+              href={radioHref}
+              className="ml-auto px-2 text-label text-muted-foreground transition-colors hover:text-foreground"
+            >
+              All towers
+            </Link>
             <button
               type="button"
               onClick={onClose}
