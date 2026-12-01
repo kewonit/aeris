@@ -1,347 +1,372 @@
 import type { FlightState } from "@/lib/opensky";
-import type { Snapshot } from "./flight-layer-constants";
-import { TELEPORT_THRESHOLD } from "./flight-layer-constants";
-import { lerpAngle, horizontalDistanceFromLngLat } from "./flight-math";
+import {
+  createPathState,
+  pathStateAt,
+  type PathState,
+} from "@/lib/trails/geometry/flight-path";
+import { sampleFromFlight } from "@/lib/trails/geometry/trail-parts";
+import type { TrailSample, TrailTrack } from "@/lib/trails/types";
 
-const MIN_DISPLAY_TRACK_DISTANCE_METERS = 15;
-export const FLIGHT_RENDER_STALE_MS = 15_000;
-export const MAX_FLIGHT_EXTRAPOLATION_MS = 2_000;
+import { angleDelta } from "./flight-math";
 
 /**
- * How far along its move from the previous snapshot to the current one
- * traffic is drawn, and whether it is still moving.
- *
- * A poll that arrives late leaves aircraft gliding on along their last move
- * for up to `maxExtrapolationMs`, rather than parked at its end until the
- * report lands. Reports are timed to when they arrive (see carryForward),
- * so the drawn traffic trails them by a poll and the next move carries on
- * from there at the same speed. While the page is inactive, traffic holds
- * at the current snapshot.
+ * Where traffic is drawn: each aircraft on the path through its reports
+ * (see flight-path), at the moment the playback clock gives, so it moves
+ * exactly as its reports say it flew, and its trail is the same path.
  */
-export function getSafeInterpolationProgress(input: {
-  elapsedMs: number;
-  animDurationMs: number;
-  pageActive: boolean;
-  maxExtrapolationMs?: number;
-}): { tPos: number; moving: boolean } {
-  const elapsedMs = Number.isFinite(input.elapsedMs)
-    ? Math.max(0, input.elapsedMs)
-    : 0;
-  const animDurationMs =
-    Number.isFinite(input.animDurationMs) && input.animDurationMs > 0
-      ? input.animDurationMs
-      : 1;
-  const maxExtrapolationMs = Math.max(
-    0,
-    input.maxExtrapolationMs ?? MAX_FLIGHT_EXTRAPOLATION_MS,
-  );
 
-  if (!input.pageActive) {
-    return { tPos: 1, moving: false };
-  }
+/**
+ * A tab left hidden this long has traffic fade back in on its return,
+ * rather than glide in from where it was left.
+ */
+export const FLIGHT_RENDER_STALE_MS = 15_000;
 
-  const end = 1 + maxExtrapolationMs / animDurationMs;
-  const tPos = Math.min(elapsedMs / animDurationMs, end);
-  return { tPos, moving: tPos < end };
-}
+const METERS_PER_DEGREE = 111_320;
+/**
+ * When a new report changes the path under an aircraft, as when it was
+ * flown on past a late report, the difference fades out. It fades slowly
+ * enough that the aircraft goes no more than this share faster or slower,
+ * or off its path...
+ */
+const CORRECTION_SPEED_SHARE = 0.15;
+/** ...over at least this long, and at most this long... */
+const CORRECTION_MIN_MS = 2_000;
+const CORRECTION_MAX_MS = 20_000;
+/**
+ * ...stretching to this share for a large difference. One that would need
+ * more is too far to fly: the aircraft is placed afresh.
+ */
+const CORRECTION_MAX_SPEED_SHARE = 0.3;
+/** Speeds below this are rounded up when timing a correction. */
+const CORRECTION_FLOOR_SPEED_MPS = 30;
+/** A difference this small is not worth a correction. */
+const IGNORE_METERS = 0.5;
+/** Further than this, the aircraft is placed afresh rather than flown there. */
+const TELEPORT_ALTITUDE_METERS = 1_500;
 
 export function normalizeBearing(bearing: number): number {
   return ((bearing % 360) + 360) % 360;
 }
 
-function bearingFromLngLat(
-  previousPosition: { lng: number; lat: number },
-  currentPosition: { lng: number; lat: number },
-): number | null {
-  // A degree of longitude shrinks with latitude, so scale it before taking
-  // the angle. Without this a 125° track reads as 119° at 37° N.
-  const midLatitude =
-    ((previousPosition.lat + currentPosition.lat) / 2) * (Math.PI / 180);
-  const dx =
-    (((currentPosition.lng - previousPosition.lng + 540) % 360) - 180) *
-    Math.cos(midLatitude);
-  const dy = currentPosition.lat - previousPosition.lat;
-  const distanceMeters = horizontalDistanceFromLngLat(
-    previousPosition.lng,
-    previousPosition.lat,
-    currentPosition.lng,
-    currentPosition.lat,
-  );
-
-  if (distanceMeters < MIN_DISPLAY_TRACK_DISTANCE_METERS) {
-    return null;
-  }
-
-  return normalizeBearing((Math.atan2(dx, dy) * 180) / Math.PI);
-}
-
-export function resolveDisplayTrack(input: {
-  reportedTrack?: number | null;
-  previousPosition?: { lng: number; lat: number } | null;
-  currentPosition?: { lng: number; lat: number } | null;
-}): number {
-  const reportedTrack = Number.isFinite(input.reportedTrack)
-    ? normalizeBearing(input.reportedTrack!)
-    : null;
-
-  const motionTrack =
-    input.previousPosition && input.currentPosition
-      ? bearingFromLngLat(input.previousPosition, input.currentPosition)
-      : null;
-
-  if (motionTrack == null) {
-    return reportedTrack ?? 0;
-  }
-
-  if (reportedTrack == null) {
-    return motionTrack;
-  }
-
-  return motionTrack;
-}
-
-// ── Heading ────────────────────────────────────────────────────────────
+/**
+ * The gap between where an aircraft is drawn and its path, which closes
+ * smoothly: it starts with the aircraft's own position and velocity, so
+ * the aircraft neither jumps nor lurches when its path changes under it,
+ * and ends on the path, moving with it.
+ */
+type Correction = {
+  /** Metres east, north and up from the path to the drawn aircraft... */
+  east: number;
+  north: number;
+  alt: number;
+  /** ...and how much faster it moves each way, in metres per second. */
+  vEast: number;
+  vNorth: number;
+  vAlt: number;
+  /** Degrees from the path's heading to the drawn one. */
+  heading: number;
+  /** The playback time it began, and how long it takes to close. */
+  at: number;
+  durationMs: number;
+};
 
 /**
- * When a report sets an aircraft on a new course, its nose turns onto the
- * new direction over about this long instead of snapping to it.
+ * A correction's share of its starting gap and of its starting velocity
+ * gap still showing, and its pace, `time` into the playback: a cubic that
+ * starts at the gap with the aircraft's velocity and ends at nothing,
+ * standing still.
  */
-export const HEADING_TURN_MS = 1_500;
+type CorrectionNow = {
+  east: number;
+  north: number;
+  alt: number;
+  vEast: number;
+  vNorth: number;
+  vAlt: number;
+  heading: number;
+};
 
-function smoothStepUnit(t: number): number {
-  const clamped = Math.min(1, Math.max(0, t));
-  return clamped * clamped * (3 - 2 * clamped);
+function correctionAt(
+  correction: Correction | null,
+  time: number,
+  out: CorrectionNow,
+): boolean {
+  if (!correction) return false;
+  const seconds = correction.durationMs / 1_000;
+  const s = (time - correction.at) / correction.durationMs;
+  if (!(s < 1)) return false;
+  const u = Math.max(0, s);
+  const u2 = u * u;
+  const u3 = u2 * u;
+  // Hermite basis: position gap fades by h00, velocity gap by h10.
+  const h00 = 2 * u3 - 3 * u2 + 1;
+  const h10 = (u3 - 2 * u2 + u) * seconds;
+  const d00 = (6 * u2 - 6 * u) / seconds;
+  const d10 = 3 * u2 - 4 * u + 1;
+  out.east = h00 * correction.east + h10 * correction.vEast;
+  out.north = h00 * correction.north + h10 * correction.vNorth;
+  out.alt = h00 * correction.alt + h10 * correction.vAlt;
+  out.vEast = d00 * correction.east + d10 * correction.vEast;
+  out.vNorth = d00 * correction.north + d10 * correction.vNorth;
+  out.vAlt = d00 * correction.alt + d10 * correction.vAlt;
+  out.heading = h00 * correction.heading;
+  return true;
 }
 
-/**
- * Which way an aircraft points `elapsedMs` into its move from one snapshot
- * to the next. It points along the way it moves, so the nose never crabs
- * across the drawn path; at each new report it turns there from wherever
- * it was pointing, smoothly, rather than jumping.
- */
-export function displayHeading(
-  prev: Snapshot,
-  curr: Snapshot,
-  elapsedMs: number,
-): number {
-  const course = resolveDisplayTrack({
-    reportedTrack: curr.track,
-    previousPosition: prev,
-    currentPosition: curr,
-  });
-  if (prev.heading === undefined) return course;
-  return normalizeBearing(
-    lerpAngle(prev.heading, course, smoothStepUnit(elapsedMs / HEADING_TURN_MS)),
-  );
+function createCorrectionNow(): CorrectionNow {
+  return { east: 0, north: 0, alt: 0, vEast: 0, vNorth: 0, vAlt: 0, heading: 0 };
 }
 
-// ── Report timing ──────────────────────────────────────────────────────
+/** A path state's velocity east, north and up, in metres per second. */
+function velocityOf(state: PathState): [number, number, number] {
+  if (state.heading === null) return [0, 0, state.climb];
+  const radians = (state.heading * Math.PI) / 180;
+  return [
+    state.speed * Math.sin(radians),
+    state.speed * Math.cos(radians),
+    state.climb,
+  ];
+}
 
-/** A report is carried forward at most this far. */
-export const MAX_REPORT_LEAD_MS = 10_000;
-/** Recent polls kept per provider to find its quickest answer. */
-const RECEIPT_HISTORY = 12;
-const METERS_PER_DEGREE = 111_320;
+type AircraftMotion = {
+  /** The samples the aircraft was last placed on. */
+  part: readonly TrailSample[];
+  correction: Correction | null;
+  /** The last direction it moved in, held while it stands still. */
+  heading: number | null;
+  /** Where it is drawn, and how it moves there. */
+  state: PathState;
+};
+
+function metersPerLng(lat: number): number {
+  return METERS_PER_DEGREE * Math.max(Math.cos((lat * Math.PI) / 180), 1e-6);
+}
+
+const NO_SAMPLES: readonly TrailSample[] = [];
+/** Each report's own one-sample path, kept while the report is current. */
+const reportedParts = new WeakMap<FlightState, readonly TrailSample[]>();
 
 /**
- * How long each provider's recent answers took to reach us, in ms, as our
- * clock less theirs. That holds both the network delay and any offset
- * between the clocks; only how far one answer lags the quickest counts, so
- * the offset cancels out.
+ * The path a report alone gives: back along its track before it and on
+ * after it. The trail store takes in a report a moment after the map
+ * does, so a new aircraft is drawn here until its trail has it, exactly
+ * where the trail will put it.
  */
-export type ReceiptDelays = Map<string, number[]>;
-
-/** Notes when a poll's answer arrived, once for each provider in it. */
-export function noteReceipt(
-  delays: ReceiptDelays,
-  flights: FlightState[],
-  receivedAt: number,
-): void {
-  const seen = new Set<string>();
-  for (const flight of flights) {
-    const provenance = flight.provenance;
-    if (!provenance || seen.has(provenance.positionProvider)) continue;
-    seen.add(provenance.positionProvider);
-    const recent = delays.get(provenance.positionProvider) ?? [];
-    recent.push(receivedAt - provenance.responseTime);
-    if (recent.length > RECEIPT_HISTORY) recent.shift();
-    delays.set(provenance.positionProvider, recent);
+function reportedPart(flight: FlightState): readonly TrailSample[] {
+  let part = reportedParts.get(flight);
+  if (!part) {
+    const sample = sampleFromFlight(flight);
+    part = sample ? [sample] : NO_SAMPLES;
+    reportedParts.set(flight, part);
   }
+  return part;
 }
 
-/**
- * How long before `receivedAt` a flight's reported position was true: its
- * age when the provider answered, plus however long that answer sat in a
- * cache before it reached us.
- *
- * @param maxLeadMs The most a report is carried forward. First person view
- *   passes no limit, so a stale report is placed when it was true, behind
- *   newer ones, rather than pulling the view back.
- */
-export function reportLeadMs(
-  flight: FlightState,
-  receivedAt: number,
-  delays: ReceiptDelays,
-  maxLeadMs: number = MAX_REPORT_LEAD_MS,
-): number {
-  const provenance = flight.provenance;
-  if (!provenance) return 0;
-  const age =
-    provenance.positionAgeSeconds !== null &&
-    Number.isFinite(provenance.positionAgeSeconds)
-      ? provenance.positionAgeSeconds * 1_000
-      : 0;
-  const recent = delays.get(provenance.positionProvider);
-  const waited = recent?.length
-    ? receivedAt - provenance.responseTime - Math.min(...recent)
-    : 0;
-  const lead = age + Math.max(0, waited);
-  return Number.isFinite(lead) ? Math.min(maxLeadMs, Math.max(0, lead)) : 0;
+/** The newest continuous part of a trail, which the aircraft is flying. */
+export function newestPart(
+  track: TrailTrack | undefined,
+): readonly TrailSample[] | null {
+  const parts = track?.parts;
+  const part = parts?.[parts.length - 1];
+  return part && part.length > 0 ? part : null;
 }
 
-/**
- * Where an aircraft is `leadMs` after its reported position, flying on
- * straight at its reported speed and climb.
- *
- * Providers answer from caches and report positions of differing ages, so
- * two reports a poll apart can be 4 or 6 seconds of flight apart. Carried
- * forward to the moment each arrived, they are a poll's worth apart, and the
- * aircraft glides between them at its true speed instead of surging and
- * slowing with each report.
- */
-export function carryForward(
-  flight: FlightState,
-  leadMs: number,
-): { lng: number; lat: number; alt: number | null } | null {
-  if (flight.longitude == null || flight.latitude == null) return null;
-  const alt = Number.isFinite(flight.baroAltitude) ? flight.baroAltitude! : null;
-  const seconds = leadMs / 1_000;
-  const speed = flight.velocity;
-  const track = flight.trueTrack;
-  if (
-    flight.onGround ||
-    !(seconds > 0) ||
-    speed == null ||
-    !Number.isFinite(speed) ||
-    speed <= 0 ||
-    track == null ||
-    !Number.isFinite(track)
-  ) {
-    return { lng: flight.longitude, lat: flight.latitude, alt };
-  }
+/** Where each aircraft is drawn, carried from frame to frame. */
+export function createTrafficMotion() {
+  const aircraft = new Map<string, AircraftMotion>();
+  const before = createPathState();
+  const after = createPathState();
 
-  const radians = (track * Math.PI) / 180;
-  const distance = speed * seconds;
-  const cosLat = Math.max(Math.cos((flight.latitude * Math.PI) / 180), 1e-6);
-  const climb = flight.verticalRate ?? flight.geomRate;
-  return {
-    lng: flight.longitude + (distance * Math.sin(radians)) / (METERS_PER_DEGREE * cosLat),
-    lat: flight.latitude + (distance * Math.cos(radians)) / METERS_PER_DEGREE,
-    alt:
-      alt !== null && climb != null && Number.isFinite(climb)
-        ? Math.max(0, alt + climb * seconds)
-        : alt,
-  };
-}
+  const held = createCorrectionNow();
 
-// ── Flight Interpolation ───────────────────────────────────────────────
-
-export function computeInterpolatedFlights(
-  currentFlights: FlightState[],
-  prevSnapshots: Map<string, Snapshot>,
-  currSnapshots: Map<string, Snapshot>,
-  tPos: number,
-  animDuration: number,
-): FlightState[] {
-  return currentFlights.map((f) => {
-    if (f.longitude == null || f.latitude == null) return f;
-
-    const curr = currSnapshots.get(f.icao24);
-    if (!curr) return f;
-
-    const prev = prevSnapshots.get(f.icao24);
-    if (!prev) {
-      return {
-        ...f,
-        longitude: curr.lng,
-        latitude: curr.lat,
-        baroAltitude: curr.alt,
-        trueTrack: resolveDisplayTrack({
-          reportedTrack: Number.isFinite(f.trueTrack)
-            ? f.trueTrack!
-            : curr.track,
-        }),
-      };
+  /**
+   * The correction that keeps an aircraft where it is drawn, moving as it
+   * was, when the path under it changes from `from` to `to`, at playback
+   * time `time`; null when the change is too small to see, or too large to
+   * fly, where the aircraft is simply placed afresh.
+   */
+  function correctionFor(
+    motion: AircraftMotion,
+    from: readonly TrailSample[],
+    to: readonly TrailSample[],
+    time: number,
+  ): Correction | null {
+    const was = pathStateAt(from, time, before);
+    const now = pathStateAt(to, time, after);
+    if (!was || !now) return null;
+    const holding = correctionAt(motion.correction, time, held);
+    const [wasEast, wasNorth, wasUp] = velocityOf(was);
+    const [nowEast, nowNorth, nowUp] = velocityOf(now);
+    const east =
+      (((((was.lng - now.lng) % 360) + 540) % 360) - 180) *
+        metersPerLng(now.lat) +
+      (holding ? held.east : 0);
+    const north =
+      (was.lat - now.lat) * METERS_PER_DEGREE + (holding ? held.north : 0);
+    const alt =
+      (was.alt !== null && now.alt !== null ? was.alt - now.alt : 0) +
+      (holding ? held.alt : 0);
+    const heading =
+      (was.heading !== null && now.heading !== null
+        ? angleDelta(now.heading, was.heading)
+        : 0) + (holding ? held.heading : 0);
+    const vEast = wasEast - nowEast + (holding ? held.vEast : 0);
+    const vNorth = wasNorth - nowNorth + (holding ? held.vNorth : 0);
+    const vAlt = wasUp - nowUp + (holding ? held.vAlt : 0);
+    const distance = Math.hypot(east, north);
+    if (Math.abs(alt) > TELEPORT_ALTITUDE_METERS) return null;
+    if (
+      distance < IGNORE_METERS &&
+      Math.abs(alt) < IGNORE_METERS &&
+      Math.abs(heading) < 0.5 &&
+      Math.hypot(vEast, vNorth) < 0.1
+    ) {
+      return null;
     }
-
-    const dx = curr.lng - prev.lng;
-    const dy = curr.lat - prev.lat;
-    if (dx * dx + dy * dy > TELEPORT_THRESHOLD * TELEPORT_THRESHOLD) {
-      return f;
+    // The gap closes at about 1.5 times its average pace at most, so this
+    // keeps that pace within a share of the aircraft's speed.
+    const speed = Math.max(now.speed, CORRECTION_FLOOR_SPEED_MPS);
+    const spread = Math.max(distance, Math.abs(alt));
+    const durationMs =
+      (1.5 * spread * 1_000) / (CORRECTION_SPEED_SHARE * speed);
+    if (
+      (1.5 * distance * 1_000) / CORRECTION_MAX_MS >
+      CORRECTION_MAX_SPEED_SHARE * speed
+    ) {
+      return null;
     }
-
     return {
-      ...f,
-      longitude: prev.lng + dx * tPos,
-      latitude: prev.lat + dy * tPos,
-      baroAltitude: prev.alt + (curr.alt - prev.alt) * tPos,
-      trueTrack: displayHeading(prev, curr, tPos * animDuration),
+      east,
+      north,
+      alt,
+      vEast,
+      vNorth,
+      vAlt,
+      heading,
+      at: time,
+      durationMs: Math.min(
+        CORRECTION_MAX_MS,
+        Math.max(CORRECTION_MIN_MS, durationMs),
+      ),
     };
-  });
+  }
+
+  /**
+   * Places an aircraft on `part` at playback time `time` and returns where
+   * it is drawn, or null when the part says nothing.
+   */
+  function place(
+    icao24: string,
+    part: readonly TrailSample[],
+    time: number,
+  ): PathState | null {
+    let motion = aircraft.get(icao24);
+    if (motion && motion.part !== part) {
+      motion.correction = correctionFor(motion, motion.part, part, time);
+      motion.part = part;
+    }
+    if (!motion) {
+      motion = {
+        part,
+        correction: null,
+        heading: null,
+        state: createPathState(),
+      };
+      aircraft.set(icao24, motion);
+    }
+
+    const state = pathStateAt(part, time, motion.state);
+    if (!state) return null;
+
+    if (correctionAt(motion.correction, time, held)) {
+      state.lng += held.east / metersPerLng(state.lat);
+      state.lat += held.north / METERS_PER_DEGREE;
+      if (state.alt !== null) {
+        state.alt = Math.max(0, state.alt + held.alt);
+        state.climb += held.vAlt;
+      }
+      if (state.heading !== null) {
+        // The aircraft moves, and points, along its path plus the gap's
+        // own closing velocity.
+        const [east, north] = velocityOf(state);
+        const vEast = east + held.vEast;
+        const vNorth = north + held.vNorth;
+        state.speed = Math.hypot(vEast, vNorth);
+        state.heading = normalizeBearing(
+          (Math.atan2(vEast, vNorth) * 180) / Math.PI,
+        );
+      }
+    } else if (motion.correction) {
+      motion.correction = null;
+    }
+
+    if (state.heading === null) state.heading = motion.heading;
+    else motion.heading = state.heading;
+    return state;
+  }
+
+  /** How an aircraft is drawn moving, as last placed. */
+  function stateOf(icao24: string): PathState | null {
+    return aircraft.get(icao24)?.state ?? null;
+  }
+
+  /** Forgets aircraft no longer reported. */
+  function retain(icao24s: Set<string>): void {
+    for (const icao24 of aircraft.keys()) {
+      if (!icao24s.has(icao24)) aircraft.delete(icao24);
+    }
+  }
+
+  return { place, stateOf, retain };
+}
+
+export type TrafficMotion = ReturnType<typeof createTrafficMotion>;
+
+/**
+ * Objects to draw each reported aircraft with, moved every frame by
+ * placeTraffic. An aircraft without a position is passed through as it is.
+ */
+export function createDrawnFlights(reported: FlightState[]): FlightState[] {
+  return reported.map((flight) =>
+    flight.longitude == null || flight.latitude == null ? flight : { ...flight },
+  );
 }
 
 /**
- * In-place position update for an existing interpolated array.
+ * Moves each drawn aircraft to where it is at playback time `time` on its
+ * trail's newest part, or, with no trail yet, on its report's own path.
  *
- * Called on animation frames between data polls. Instead of creating new
- * FlightState objects with `{...f}`, this mutates the existing objects'
- * position fields directly. Combined with a stable array reference this
- * eliminates ~18K object allocations/sec and ~360K property copies/sec.
- *
- * `rawFlights` must be the SAME array that was used to create `out` via
- * `computeInterpolatedFlights` (i.e. `flightsRef.current` hasn't changed).
- * Elements where `out[i] === rawFlights[i]` are raw references (no
- * interpolation was needed) and are left untouched.
+ * `drawn` must come from createDrawnFlights(`reported`); objects passed
+ * through unchanged are never written to.
  */
-export function updateInterpolatedInPlace(
-  out: FlightState[],
-  rawFlights: FlightState[],
-  prevSnapshots: Map<string, Snapshot>,
-  currSnapshots: Map<string, Snapshot>,
-  tPos: number,
-  animDuration: number,
+export function placeTraffic(
+  drawn: FlightState[],
+  reported: FlightState[],
+  tracks: Map<string, TrailTrack>,
+  time: number,
+  motion: TrafficMotion,
 ): void {
-  for (let i = 0; i < out.length; i++) {
-    const o = out[i];
-    const f = rawFlights[i];
-    if (!o || !f) continue;
+  for (let index = 0; index < drawn.length; index += 1) {
+    const out = drawn[index];
+    const flight = reported[index];
+    if (!out || !flight || out === flight) continue;
 
-    // Skip raw references - these flights had no position or snapshot,
-    // so computeInterpolatedFlights returned the raw object directly.
-    // Mutating them would corrupt the source data.
-    if (o === f) continue;
-
-    const curr = currSnapshots.get(f.icao24);
-    if (!curr) continue;
-
-    const prev = prevSnapshots.get(f.icao24);
-    if (!prev) {
-      o.longitude = curr.lng;
-      o.latitude = curr.lat;
-      o.baroAltitude = curr.alt;
-      o.trueTrack = resolveDisplayTrack({
-        reportedTrack: Number.isFinite(f.trueTrack) ? f.trueTrack! : curr.track,
-      });
+    const part =
+      newestPart(tracks.get(flight.icao24)) ?? reportedPart(flight);
+    const state =
+      part.length > 0 ? motion.place(flight.icao24, part, time) : null;
+    if (!state) {
+      out.longitude = flight.longitude;
+      out.latitude = flight.latitude;
+      out.baroAltitude = flight.baroAltitude;
+      out.trueTrack = flight.trueTrack;
+      out.onGround = flight.onGround;
       continue;
     }
-
-    const dx = curr.lng - prev.lng;
-    const dy = curr.lat - prev.lat;
-    if (dx * dx + dy * dy > TELEPORT_THRESHOLD * TELEPORT_THRESHOLD) continue;
-
-    o.longitude = prev.lng + dx * tPos;
-    o.latitude = prev.lat + dy * tPos;
-    o.baroAltitude = prev.alt + (curr.alt - prev.alt) * tPos;
-    o.trueTrack = displayHeading(prev, curr, tPos * animDuration);
+    out.longitude = state.lng;
+    out.latitude = state.lat;
+    out.baroAltitude = state.alt ?? flight.baroAltitude;
+    out.trueTrack = state.heading ?? flight.trueTrack;
+    out.onGround = state.onGround;
   }
 }

@@ -2,52 +2,24 @@ import type { AltitudeDisplayMode } from "@/lib/altitude-display-mode";
 
 import { metersPerPixel } from "./aircraft-size";
 
-const LOW_ALT_BREAK_M = 3_000;
-const MID_ALT_BREAK_M = 9_000;
-const LOW_ALT_SCALE = 3.0;
-const MID_ALT_SCALE = 2.5;
-const HIGH_ALT_SCALE = 2.0;
-const MIN_DISPLAY_ALTITUDE_METERS = 60;
+/**
+ * Presentation draws every height twice as high, so traffic separates
+ * clearly by level. The stretch is the same at every height, so a climb or
+ * descent keeps its true shape, only twice as steep: a 3° approach reads
+ * as about 6°, and an aircraft lands on the map rather than dropping onto
+ * it from a minimum height.
+ */
+const PRESENTATION_SCALE = 2;
 /** The camera sits this many viewport heights from the centre of the map. */
 const CAMERA_DISTANCE_VIEWPORT_HEIGHTS = 1.5;
-
-/**
- * The extra stretch on projected heights. It never depends on zoom: a
- * height that changed as the camera moved would make aircraft drift and bob
- * while zooming.
- */
-const ELEVATION_SCALE: Record<AltitudeDisplayMode, number> = {
-  realistic: 1,
-  presentation: 1.8,
-};
 
 export function projectDisplayedAltitudeMeters(
   altitude: number | null,
   mode: AltitudeDisplayMode = "presentation",
 ): number {
   if (altitude === null || !Number.isFinite(altitude)) return 0;
-
   const value = Math.max(0, altitude);
-  if (mode === "realistic") {
-    return value;
-  }
-
-  if (value <= LOW_ALT_BREAK_M) {
-    return Math.max(MIN_DISPLAY_ALTITUDE_METERS, value * LOW_ALT_SCALE);
-  }
-
-  if (value <= MID_ALT_BREAK_M) {
-    return (
-      LOW_ALT_BREAK_M * LOW_ALT_SCALE +
-      (value - LOW_ALT_BREAK_M) * MID_ALT_SCALE
-    );
-  }
-
-  return (
-    LOW_ALT_BREAK_M * LOW_ALT_SCALE +
-    (MID_ALT_BREAK_M - LOW_ALT_BREAK_M) * MID_ALT_SCALE +
-    (value - MID_ALT_BREAK_M) * HIGH_ALT_SCALE
-  );
+  return mode === "realistic" ? value : value * PRESENTATION_SCALE;
 }
 
 /** How high the camera is above the ground, in metres. */
@@ -73,5 +45,5 @@ export function aircraftElevationMeters(
   altitude: number | null,
   mode: AltitudeDisplayMode,
 ): number {
-  return projectDisplayedAltitudeMeters(altitude, mode) * ELEVATION_SCALE[mode];
+  return projectDisplayedAltitudeMeters(altitude, mode);
 }

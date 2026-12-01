@@ -2,6 +2,7 @@
 
 import type { ReactNode, SVGProps } from "react";
 import { motion } from "motion/react";
+import { chromeIn } from "@/lib/motion";
 
 import { Tooltip, TooltipProvider } from "@/components/ui/tooltip";
 import { useSettings } from "@/hooks/use-settings";
@@ -90,13 +91,11 @@ function ToggleButton({
   // aria-disabled rather than disabled, so the tooltip can still say why.
   return (
     <Tooltip label={label} hint={hint ?? (pressed ? "On" : "Off")} side="right">
-      <motion.button
+      <button
         type="button"
-        className={`flex h-8 w-8 items-center justify-center select-none transition-colors aria-disabled:cursor-not-allowed aria-disabled:opacity-35 ${
-          pressed ? "text-foreground" : "text-subtle"
+        className={`aeris-press flex h-8 w-8 items-center justify-center select-none aria-disabled:cursor-not-allowed aria-disabled:opacity-35 ${
+          pressed ? "text-foreground" : "text-subtle hover:text-muted-foreground"
         }`}
-        whileHover={disabled ? undefined : { scale: 1.12 }}
-        whileTap={disabled ? undefined : { scale: 0.88 }}
         aria-label={label}
         aria-pressed={pressed}
         aria-disabled={disabled || undefined}
@@ -104,7 +103,7 @@ function ToggleButton({
         onContextMenu={(e) => e.preventDefault()}
       >
         {children}
-      </motion.button>
+      </button>
     </Tooltip>
   );
 }
@@ -134,12 +133,7 @@ export function MapToggles() {
     <motion.div
       initial={{ opacity: 0, x: -12 }}
       animate={{ opacity: 1, x: 0 }}
-      transition={{
-        type: "spring",
-        stiffness: 300,
-        damping: 24,
-        delay: 0.55,
-      }}
+      transition={chromeIn(0.16)}
       className="flex flex-col items-center rounded-lg border border-border bg-background"
       role="toolbar"
       aria-label="Map layers"

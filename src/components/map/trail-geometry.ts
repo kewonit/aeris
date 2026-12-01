@@ -1,12 +1,13 @@
 import type { AltitudeDisplayMode } from "@/lib/altitude-display-mode";
-import { altitudeToColor } from "@/lib/flight-utils";
+import { altitudeThemeKey, altitudeToColor } from "@/lib/flight-utils";
 import { snapLngToReference } from "@/lib/geo";
 import type { FlightState } from "@/lib/opensky";
 import type { TrailSample, TrailTrack } from "@/lib/trails/types";
 
+import { segmentVertices } from "@/lib/trails/geometry/flight-path";
+
 import { aircraftColor } from "./aircraft-appearance";
 import { aircraftElevationMeters } from "./altitude-projection";
-import { horizontalDistanceFromLngLat } from "./flight-math";
 
 export type Rgba = [number, number, number, number];
 export type TrailVertex = [lng: number, lat: number, z: number];
@@ -20,17 +21,14 @@ export const TRAIL_ALPHA = 140;
 const MIN_FADE_MS = 60_000;
 /** Share of a full history that fades, so most of a long route stays solid. */
 const HISTORY_FADE_SHARE = 0.15;
-/** A lone altitude this far from both neighbours, which agree, is a glitch. */
-const ALTITUDE_GLITCH_METERS = 300;
-/** Turns gentler than this are drawn straight, so noise cannot wobble them. */
-const STRAIGHT_TURN_RAD = (2 * Math.PI) / 180;
-const CURVE_STEP_METERS = 250;
-const MAX_CURVE_STEPS = 16;
 /**
- * How much of the newest trail the head redraws every frame, so the head
- * can start far enough behind the aircraft to meet its tail straight on.
+ * How much of the newest trail the head redraws every frame, back from the
+ * newest sample. The aircraft is drawn some seconds behind its newest
+ * report (see playback-clock), always within this, so the head can stop
+ * exactly where it is and start far enough behind it to meet its tail
+ * straight on.
  */
-const LEAD_MS = 20_000;
+const LEAD_MS = 45_000;
 
 type CurvePoint = { lng: number; lat: number; alt: number | null; t: number };
 
@@ -41,12 +39,15 @@ export type TrailBody = {
 };
 
 /**
- * The newest stretch of trail, up to the second-newest sample. The head
- * redraws it every frame, cut short where the aircraft has caught up.
+ * The newest stretch of trail, up to the newest sample. The aircraft is
+ * drawn somewhere along it; the head redraws it every frame, only up to
+ * the aircraft and bent onto its tail.
  */
 export type TrailLead = {
   path: TrailVertex[];
   colors: Rgba[];
+  /** When the aircraft passes each vertex, in the samples' clock. */
+  times: number[];
   /** Unit direction of the trail arriving at each vertex, as [east, north]. */
   tangents: Array<[number, number] | null>;
   /** Opacity at the newest sample, which the aircraft is flying towards. */
@@ -99,165 +100,23 @@ function lerp(a: number, b: number, u: number): number {
   return a + (b - a) * u;
 }
 
-/** Centripetal knot spacing: the square root of the scaled distance. */
-function knotSpacing(a: CurvePoint, b: CurvePoint): number {
-  const cosLat = Math.cos(((a.lat + b.lat) / 2) * (Math.PI / 180));
-  const distance = Math.hypot((b.lng - a.lng) * cosLat, b.lat - a.lat);
-  return Math.sqrt(Math.max(distance, 1e-12));
-}
-
-function safeBlend(
-  a: number,
-  b: number,
-  tA: number,
-  tB: number,
-  t: number,
-): number {
-  const span = tB - tA;
-  return Math.abs(span) < 1e-12 ? (a + b) / 2 : a + ((b - a) * (t - tA)) / span;
-}
-
 /**
- * A point on the centripetal Catmull-Rom segment between p1 and p2. The
- * centripetal form never forms loops or cusps, unlike the uniform one.
+ * The curve the aircraft flies through its samples (see flight-path): the
+ * samples themselves, with points between them wherever the path bends.
+ * Each stretch depends only on the samples at its ends, so a new sample
+ * never moves the trail already drawn.
  */
-function catmullRom(
-  p0: CurvePoint,
-  p1: CurvePoint,
-  p2: CurvePoint,
-  p3: CurvePoint,
-  u: number,
-): [number, number] {
-  const t1 = knotSpacing(p0, p1);
-  const t2 = t1 + knotSpacing(p1, p2);
-  const t3 = t2 + knotSpacing(p2, p3);
-  const t = t1 + (t2 - t1) * u;
-
-  // Barry and Goldman's pyramid over the four control values.
-  const blend = (v0: number, v1: number, v2: number, v3: number) => {
-    const a1 = safeBlend(v0, v1, 0, t1, t);
-    const a2 = safeBlend(v1, v2, t1, t2, t);
-    const a3 = safeBlend(v2, v3, t2, t3, t);
-    const value = safeBlend(
-      safeBlend(a1, a2, 0, t2, t),
-      safeBlend(a2, a3, t1, t3, t),
-      t1,
-      t2,
-      t,
-    );
-    return Number.isFinite(value) ? value : lerp(v1, v2, u);
-  };
-
-  return [
-    blend(p0.lng, p1.lng, p2.lng, p3.lng),
-    blend(p0.lat, p1.lat, p2.lat, p3.lat),
-  ];
-}
-
-function mirror(anchor: CurvePoint, other: CurvePoint): CurvePoint {
-  return {
-    lng: 2 * anchor.lng - other.lng,
-    lat: 2 * anchor.lat - other.lat,
-    alt: anchor.alt,
-    t: anchor.t,
-  };
-}
-
-function turnRadians(a: CurvePoint, b: CurvePoint, c: CurvePoint): number {
-  const cosLat = Math.cos(b.lat * (Math.PI / 180));
-  const before = Math.atan2(b.lat - a.lat, (b.lng - a.lng) * cosLat);
-  const after = Math.atan2(c.lat - b.lat, (c.lng - b.lng) * cosLat);
-  const turn = Math.abs(after - before);
-  return turn > Math.PI ? 2 * Math.PI - turn : turn;
-}
-
-/** Altitudes with gaps filled from neighbours and lone glitches removed. */
-function cleanAltitudes(samples: TrailSample[]): Array<number | null> {
-  const altitudes = samples.map((sample) => sample.alt);
-
-  let known: number | null = null;
-  for (let index = 0; index < altitudes.length; index += 1) {
-    if (altitudes[index] == null) altitudes[index] = known;
-    else known = altitudes[index];
-  }
-  const first = altitudes.find((altitude) => altitude != null) ?? null;
-  for (
-    let index = 0;
-    index < altitudes.length && altitudes[index] == null;
-    index += 1
-  ) {
-    altitudes[index] = first;
-  }
-
-  for (let index = 1; index < altitudes.length - 1; index += 1) {
-    const before = altitudes[index - 1];
-    const value = altitudes[index];
-    const after = altitudes[index + 1];
-    if (before == null || value == null || after == null) continue;
-    if (
-      Math.abs(before - after) < ALTITUDE_GLITCH_METERS &&
-      Math.abs(value - before) > ALTITUDE_GLITCH_METERS &&
-      Math.abs(value - after) > ALTITUDE_GLITCH_METERS
-    ) {
-      altitudes[index] = (before + after) / 2;
-    }
-  }
-  return altitudes;
-}
-
-/**
- * The curve through samples[0..lastIndex]. Samples after lastIndex only
- * shape the final segment, and each segment depends on its four nearest
- * samples alone, so a new sample never moves older parts of the trail.
- */
-function curveThrough(samples: TrailSample[], lastIndex: number): CurvePoint[] {
-  const altitudes = cleanAltitudes(samples);
-  const points: CurvePoint[] = [];
+function curveThrough(samples: TrailSample[]): CurvePoint[] {
+  const curve: CurvePoint[] = [];
   let referenceLng = samples[0].lng;
-  for (const [index, sample] of samples.entries()) {
-    referenceLng = snapLngToReference(sample.lng, referenceLng);
-    points.push({
-      lng: referenceLng,
-      lat: sample.lat,
-      alt: altitudes[index],
-      t: sample.t,
-    });
-  }
-
-  const curve: CurvePoint[] = [points[0]];
-  for (let index = 0; index < lastIndex; index += 1) {
-    const p1 = points[index];
-    const p2 = points[index + 1];
-    const p0 = points[index - 1] ?? mirror(p1, p2);
-    const p3 = points[index + 2] ?? mirror(p2, p1);
-
-    const turn = Math.max(turnRadians(p0, p1, p2), turnRadians(p1, p2, p3));
-    const steps =
-      turn < STRAIGHT_TURN_RAD
-        ? 1
-        : Math.min(
-            MAX_CURVE_STEPS,
-            Math.max(
-              2,
-              Math.ceil(
-                horizontalDistanceFromLngLat(p1.lng, p1.lat, p2.lng, p2.lat) /
-                  CURVE_STEP_METERS,
-              ),
-            ),
-          );
-
-    for (let step = 1; step < steps; step += 1) {
-      const u = step / steps;
-      const [lng, lat] = catmullRom(p0, p1, p2, p3, u);
-      curve.push({
-        lng,
-        lat,
-        alt:
-          p1.alt != null && p2.alt != null ? lerp(p1.alt, p2.alt, u) : p1.alt,
-        t: lerp(p1.t, p2.t, u),
-      });
-    }
-    curve.push(p2);
+  const push = (point: CurvePoint) => {
+    referenceLng = snapLngToReference(point.lng, referenceLng);
+    curve.push({ ...point, lng: referenceLng });
+  };
+  for (let index = 0; index < samples.length; index += 1) {
+    const sample = samples[index];
+    push({ lng: sample.lng, lat: sample.lat, alt: sample.alt, t: sample.t });
+    if (index < samples.length - 1) segmentVertices(samples, index, push);
   }
   return curve;
 }
@@ -298,19 +157,15 @@ function buildCurves(track: TrailTrack, windowMs: number | null): Curves {
   for (const [index, part] of track.parts.entries()) {
     if (part[part.length - 1].t < tStart) continue;
 
-    // The aircraft is still flying from the second-newest sample to the
-    // newest, so the newest part stops there and the head draws the rest.
-    const isNewest = index === track.parts.length - 1;
-    const lastIndex = isNewest ? part.length - 2 : part.length - 1;
-    if (lastIndex < 0) continue;
-
-    let curve = cutBefore(curveThrough(part, lastIndex), tStart);
-    if (isNewest && curve.length > 0) {
-      let leadFrom = Math.max(0, lastIndex - 1);
-      while (leadFrom > 0 && part[leadFrom].t > part[lastIndex].t - LEAD_MS) {
-        leadFrom -= 1;
-      }
-      const split = curve.findIndex((point) => point.t >= part[leadFrom].t);
+    let curve = cutBefore(curveThrough(part), tStart);
+    // The aircraft is drawn some seconds behind its newest sample. The
+    // newest part's body stops well behind it, and the lead runs on from
+    // there to the newest sample, so the head can stop at the aircraft
+    // wherever it is and slide along the lead as it flies.
+    if (index === track.parts.length - 1 && curve.length > 0) {
+      const leadFrom = tEnd - LEAD_MS;
+      let split = curve.findIndex((point) => point.t >= leadFrom);
+      if (split < 0) split = curve.length - 1;
       lead = curve.slice(split);
       beforeLead = curve[split - 1] ?? null;
       curve = curve.slice(0, split + 1);
@@ -374,6 +229,7 @@ function project(
         ? {
             path: lead.map(toVertex),
             colors: lead.map(toColor),
+            times: lead.map((point) => point.t),
             tangents: lead.map((point, index) => {
               const from = index > 0 ? lead[index - 1] : beforeLead;
               return from ? directionBetween(from, point) : null;
@@ -413,6 +269,7 @@ export function getTrailGeometry(
   const projectionKey = [
     options.altitudeDisplayMode,
     options.altColors,
+    altitudeThemeKey(),
     options.defaultColor.join(","),
     category,
     dbFlags,

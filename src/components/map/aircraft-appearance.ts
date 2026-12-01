@@ -137,16 +137,8 @@ export function createSoftRingAtlas(): HTMLCanvasElement {
   return canvas;
 }
 
-export function createAircraftAtlas(): HTMLCanvasElement {
-  const size = 128;
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext("2d")!;
-
-  ctx.clearRect(0, 0, size, size);
-  ctx.fillStyle = "#ffffff";
-
+/** The aircraft's outline in a 128 px cell, nose up. */
+function traceAircraft(ctx: CanvasRenderingContext2D): void {
   ctx.beginPath();
   ctx.moveTo(64, 6);
   ctx.lineTo(71, 19);
@@ -173,6 +165,30 @@ export function createAircraftAtlas(): HTMLCanvasElement {
   ctx.lineTo(57, 33);
   ctx.lineTo(57, 19);
   ctx.closePath();
+}
+
+/** The aircraft's cell, and the outline's, which is wider by its margin. */
+const AIRCRAFT_CELL = 128;
+const OUTLINE_MARGIN = 10;
+const OUTLINE_CELL = AIRCRAFT_CELL + 2 * OUTLINE_MARGIN;
+/** How much larger the outline icon is drawn than the aircraft's. */
+export const OUTLINE_ICON_SCALE = OUTLINE_CELL / AIRCRAFT_CELL;
+/** The dark outline behind aircraft on aerial imagery. */
+export const AIRCRAFT_OUTLINE_COLOR: [number, number, number, number] = [
+  8, 11, 16, 235,
+];
+
+export function createAircraftAtlas(): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = AIRCRAFT_CELL + OUTLINE_CELL;
+  canvas.height = OUTLINE_CELL;
+  const ctx = canvas.getContext("2d")!;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#ffffff";
+  ctx.strokeStyle = "#ffffff";
+
+  traceAircraft(ctx);
   ctx.fill();
 
   ctx.globalCompositeOperation = "destination-out";
@@ -184,6 +200,17 @@ export function createAircraftAtlas(): HTMLCanvasElement {
   ctx.closePath();
   ctx.fill();
   ctx.globalCompositeOperation = "source-over";
+
+  // The same shape grown by most of the margin all round, for the dark
+  // outline drawn behind aircraft on aerial imagery.
+  ctx.save();
+  ctx.translate(AIRCRAFT_CELL + OUTLINE_MARGIN, OUTLINE_MARGIN);
+  traceAircraft(ctx);
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 2 * (OUTLINE_MARGIN - 1);
+  ctx.stroke();
+  ctx.fill();
+  ctx.restore();
 
   return canvas;
 }
@@ -218,10 +245,19 @@ export const AIRCRAFT_ICON_MAPPING = {
   aircraft: {
     x: 0,
     y: 0,
-    width: 128,
-    height: 128,
-    anchorX: 64,
-    anchorY: 64,
+    width: AIRCRAFT_CELL,
+    height: AIRCRAFT_CELL,
+    anchorX: AIRCRAFT_CELL / 2,
+    anchorY: AIRCRAFT_CELL / 2,
+    mask: true,
+  },
+  "aircraft-outline": {
+    x: AIRCRAFT_CELL,
+    y: 0,
+    width: OUTLINE_CELL,
+    height: OUTLINE_CELL,
+    anchorX: OUTLINE_CELL / 2,
+    anchorY: OUTLINE_CELL / 2,
     mask: true,
   },
 };

@@ -1,28 +1,24 @@
 "use client";
 
 import { useEffect, useRef, useCallback } from "react";
-import maplibregl from "maplibre-gl";
-import { MapboxOverlay } from "@deck.gl/mapbox";
+import * as maplibregl from "maplibre-gl";
+import { MapLibreOverlay } from "@deck.gl/maplibre";
 import { IconLayer } from "@deck.gl/layers";
 import { useMap } from "./map";
+import { cameraLngLatAltitude } from "./map-camera";
 import type { FlightState } from "@/lib/opensky";
 import type { TrailTrack } from "@/lib/trails/types";
 import {
   type Layer,
   type PickingInfo,
-  MapView,
   WebMercatorViewport,
 } from "@deck.gl/core";
 
-import type { DeckGLOverlay, Snapshot } from "./flight-layer-constants";
+import type { DeckGLOverlay } from "./flight-layer-constants";
 import {
-  DEFAULT_ANIM_DURATION_MS,
-  MIN_ANIM_DURATION_MS,
-  MAX_ANIM_DURATION_MS,
-  TELEPORT_THRESHOLD,
-  TRACK_DAMPING,
   AIRCRAFT_PICK_RADIUS_PX,
   SELECTION_FADE_MS,
+  APPEAR_MS,
   GLOBE_FADE_ZOOM_FLOOR,
   GLOBE_FADE_ZOOM_CEIL,
   LOD_3D_ZOOM_IN,
@@ -33,29 +29,38 @@ import {
 import {
   aircraftColor,
   AIRCRAFT_ICON_MAPPING,
+  AIRCRAFT_OUTLINE_COLOR,
+  OUTLINE_ICON_SCALE,
   getHaloUrl,
   getRingUrl,
   getAircraftAtlasUrl,
 } from "./aircraft-appearance";
 
-import { lerpAngle, smoothStep } from "./flight-math";
+import { smoothStep } from "./flight-math";
 
-import { createAttitudeState, updateAttitudes } from "./aircraft-attitude";
 import {
-  carryForward,
-  computeInterpolatedFlights,
-  displayHeading,
+  attitudeForMotion,
+  type AttitudeFollower,
+  createAttitudeFollower,
+  createAttitudeState,
+  type DrawnMotion,
+  stepAttitude,
+  updateAttitudes,
+} from "./aircraft-attitude";
+import {
+  createDrawnFlights,
+  createTrafficMotion,
   FLIGHT_RENDER_STALE_MS,
-  getSafeInterpolationProgress,
-  noteReceipt,
-  reportLeadMs,
-  updateInterpolatedInPlace,
-  type ReceiptDelays,
+  placeTraffic,
 } from "./flight-interpolation";
+import {
+  createPlaybackClock,
+  observePoll,
+  playbackTime,
+} from "./playback-clock";
 
 import { buildSelectionPulseLayers } from "./selection-pulse-layers";
 import { buildTrailLayers, createTrailRenderCache } from "./trail-layers";
-import { createFpvMotion, type FpvMotion } from "./fpv-motion";
 import {
   buildAircraftModelLayers,
   buildFollowedAircraftLayer,
@@ -66,7 +71,7 @@ import {
 } from "./camera-controller-utils";
 import {
   aircraftFootprintPixels,
-  aircraftTailShare,
+  aircraftTail,
   aircraftWingspanMeters,
   altitudeMagnification,
   type AircraftScreenSize,
@@ -74,9 +79,20 @@ import {
 } from "./aircraft-size";
 import { preloadAllModels } from "./aircraft-model-mapping";
 import { aircraftElevationMeters } from "./altitude-projection";
-import { altitudeToColor, MLAT_POSITION_ALPHA } from "@/lib/flight-utils";
+import {
+  altitudeThemeKey,
+  altitudeToColor,
+  setAltitudeTheme,
+} from "@/lib/flight-utils";
 import type { AltitudeDisplayMode } from "@/lib/altitude-display-mode";
+import { whenClickUnhandled } from "@/lib/map-click";
 import { useGlobeDots } from "./use-globe-dots";
+import {
+  aircraftIconAngle,
+  deckDrawsOnSphere,
+  ICON_PARAMETERS,
+  overlayViewProps,
+} from "./globe-frame";
 import {
   frameIntervalMs,
   isFrameDue,
@@ -101,18 +117,22 @@ const FPV_FOLLOWED_WIDTH_SHARE = 1 / 6;
  * overlay still redraws it with each map render.
  */
 type DeckFrameLoop = { stop(): void; redraw(): void };
-function deckOf(overlay: MapboxOverlay) {
+function deckOf(overlay: MapLibreOverlay) {
   return (
     overlay as unknown as {
-      _deck?: { isInitialized: boolean; animationLoop: DeckFrameLoop | null };
+      _deck?: {
+        isInitialized: boolean;
+        animationLoop: DeckFrameLoop | null;
+        layerManager: { updateLayers(): void } | null;
+      };
     }
   )._deck;
 }
-function stopDeckLoop(overlay: MapboxOverlay) {
+function stopDeckLoop(overlay: MapLibreOverlay) {
   deckOf(overlay)?.animationLoop?.stop();
 }
 /** Draws deck's frame now: layer updates, hover picking and the render. */
-function drawDeckFrame(overlay: MapboxOverlay) {
+function drawDeckFrame(overlay: MapLibreOverlay) {
   const deck = deckOf(overlay);
   if (deck?.isInitialized) deck.animationLoop?.redraw();
 }
@@ -131,31 +151,32 @@ export function FlightLayers({
   globeMode = false,
   fpvIcao24 = null,
   fpvDrawnRef,
+  fpvCameraRef,
+  followIcao24 = null,
+  followDrawnRef,
+  isDark = true,
+  onImagery = false,
 }: FlightLayerProps) {
   const { map, isLoaded } = useMap();
-  const overlayRef = useRef<MapboxOverlay | null>(null);
+  const overlayRef = useRef<MapLibreOverlay | null>(null);
   const atlasUrl = getAircraftAtlasUrl();
   const haloUrl = getHaloUrl();
   const ringUrl = getRingUrl();
 
-  const prevSnapshotsRef = useRef<Map<string, Snapshot>>(new Map());
-  const currSnapshotsRef = useRef<Map<string, Snapshot>>(new Map());
   const dataTimestampRef = useRef(0);
-  const animDurationRef = useRef(DEFAULT_ANIM_DURATION_MS);
+  /** When traffic was first drawn after a blank map, to fade it in. */
+  const appearStartRef = useRef(0);
+  /** Whether the last poll had any traffic, so a blank map fades it in. */
+  const hadTrafficRef = useRef(false);
   const animFrameRef = useRef(0);
-  // Recent poll intervals for median smoothing - prevents event loop
-  // stalls from inflating animDuration beyond the true poll cadence.
-  const recentIntervalsRef = useRef<number[]>([]);
-  // How quickly each provider's answers reach us, to time its reports.
-  const receiptDelaysRef = useRef<ReceiptDelays>(new Map());
+  // The moment traffic is drawn at: a little behind its newest reports, so
+  // every aircraft flies the path between two it has (see playback-clock).
+  const playbackClockRef = useRef(createPlaybackClock());
+  // Where each aircraft is drawn on the path through its reports, which its
+  // trail is drawn along too (see flight-interpolation).
+  const trafficMotionRef = useRef(createTrafficMotion());
   /** The fastest reported ground speed, which paces the overview's redraws. */
   const maxVelocityRef = useRef(0);
-  // The first person aircraft's own smoothed path, which it is drawn on so
-  // that it flies on steadily through late and missing reports, started
-  // afresh for each aircraft followed.
-  const fpvMotionRef = useRef<{ icao24: string; motion: FpvMotion } | null>(
-    null,
-  );
 
   // Persistent caches reused across animation frames to reduce GC pressure
   const trailRenderCacheRef = useRef(createTrailRenderCache());
@@ -171,15 +192,28 @@ export function FlightLayers({
     rawWithout: FlightState[];
     drawnWithout: FlightState[];
   } | null>(null);
-  const trafficLayersRef = useRef<{ builtAt: number; layers: Layer[] }>({
+  const trafficLayersRef = useRef<{
+    builtAt: number;
+    layers: Layer[];
+    /** Whether deck drew on the sphere when these layers were built. */
+    onSphere: boolean;
+  }>({
     builtAt: 0,
     layers: [],
+    onSphere: false,
   });
   const trafficFrameRef = useRef(0);
   const interpolatedMapRef = useRef(new Map<string, FlightState>());
   const aircraftSizesRef = useRef(new Map<string, AircraftScreenSize>());
   // Every aircraft's shown pitch and bank, eased from frame to frame.
   const attitudeRef = useRef(createAttitudeState());
+  // The first person aircraft's attitude, which follows the motion it is
+  // drawn with, every frame, at an airliner's roll and pitch rates.
+  const fpvAttitudeRef = useRef<{
+    icao24: string;
+    follower: AttitudeFollower;
+    at: number;
+  } | null>(null);
   // Cached trail-by-icao24 Map - rebuilt only when trailsRef changes, not every frame
   const trailMapRef = useRef(new Map<string, TrailTrack>());
   const lastTrailsForMapRef = useRef<TrailTrack[] | null>(null);
@@ -189,11 +223,8 @@ export function FlightLayers({
   const interpArrayRef = useRef<FlightState[]>([]);
   const lastFlightsForInterpRef = useRef<FlightState[] | null>(null);
 
-  // Set on tab resume, cleared when fresh flight data arrives.
-  // While true, the RAF loop holds traffic at its current snapshot, so
-  // aircraft freeze at last-known positions on stale data instead of
-  // gliding on along minutes-old moves.
-  const resumeSnapRef = useRef(false);
+  /** Set on return to a tab left long enough that traffic fades back in. */
+  const staleResumeRef = useRef(false);
   const pageActiveRef = useRef(true);
   const requestRenderRef = useRef<() => void>(() => {});
 
@@ -208,12 +239,16 @@ export function FlightLayers({
   const trailMinutesRef = useRef(trailMinutes);
   const trailCeilingMetersRef = useRef(trailCeilingMeters);
   const showShadowsRef = useRef(showShadows);
+  const onImageryRef = useRef(onImagery);
   const showAltColorsRef = useRef(showAltitudeColors);
   const altitudeDisplayModeRef = useRef(altitudeDisplayMode);
   const globeModeRef = useRef(globeMode);
   const selectedIcao24Ref = useRef(selectedIcao24);
   const fpvIcao24Ref = useRef(fpvIcao24);
   const fpvDrawnRefRef = useRef(fpvDrawnRef);
+  const fpvCameraRefRef = useRef(fpvCameraRef);
+  const followIcao24Ref = useRef(followIcao24);
+  const followDrawnRefRef = useRef(followDrawnRef);
   const prevSelectedRef = useRef<string | null>(null);
   const selectionChangeTimeRef = useRef(0);
 
@@ -225,6 +260,7 @@ export function FlightLayers({
     dataTimestampRef,
     onClickRef,
     showTrailsRef,
+    selectedIcao24Ref,
   );
 
   // Stabilize updateGlobeDots via ref so the animation loop doesn't restart on every render
@@ -245,6 +281,11 @@ export function FlightLayers({
     altitudeDisplayModeRef.current = altitudeDisplayMode;
     fpvIcao24Ref.current = fpvIcao24;
     fpvDrawnRefRef.current = fpvDrawnRef;
+    fpvCameraRefRef.current = fpvCameraRef;
+    followIcao24Ref.current = followIcao24;
+    followDrawnRefRef.current = followDrawnRef;
+    setAltitudeTheme(isDark ? "dark" : "light");
+    onImageryRef.current = onImagery;
     onClickRef.current = onClick;
     globeModeRef.current = globeMode;
     if (selectedIcao24 !== selectedIcao24Ref.current) {
@@ -269,167 +310,42 @@ export function FlightLayers({
     selectedIcao24,
     fpvIcao24,
     fpvDrawnRef,
+    fpvCameraRef,
+    followIcao24,
+    followDrawnRef,
+    isDark,
+    onImagery,
   ]);
 
-  // ── Snapshot interpolation on new data ─────────────────────────────
+  // ── New reports ────────────────────────────────────────────────────
 
   useEffect(() => {
     const now = performance.now();
     const elapsed = now - dataTimestampRef.current;
-    // Every report is placed where its aircraft is as the poll arrives.
-    const receivedAt = Date.now();
     let fastest = 0;
     for (const f of flights) {
       if (f.velocity != null && f.velocity > fastest) fastest = f.velocity;
     }
     maxVelocityRef.current = fastest;
-    noteReceipt(receiptDelaysRef.current, flights, receivedAt);
-    const reported = (f: FlightState) =>
-      carryForward(f, reportLeadMs(f, receivedAt, receiptDelaysRef.current));
+    // How late the feed runs sets how far behind its reports traffic is
+    // drawn. The reports themselves reach the aircraft through their
+    // trails, which hold the path each one flies.
+    observePoll(playbackClockRef.current, flights, Date.now());
 
-    // Each report of the first person aircraft feeds its own path. A stale
-    // report is placed when it was true, so it never pulls the view back.
-    const fpvId = fpvIcao24Ref.current?.toLowerCase() ?? null;
-    const fpvReport = fpvId
-      ? flights.find((f) => f.icao24.toLowerCase() === fpvId)
-      : undefined;
-    if (fpvId && fpvReport) {
-      if (fpvMotionRef.current?.icao24 !== fpvId) {
-        fpvMotionRef.current = { icao24: fpvId, motion: createFpvMotion() };
-      }
-      fpvMotionRef.current.motion.observe(
-        fpvReport,
-        receivedAt,
-        reportLeadMs(fpvReport, receivedAt, receiptDelaysRef.current, Infinity),
-      );
-    } else if (!fpvId) {
-      fpvMotionRef.current = null;
+    // Traffic fades in on a blank map, or back in on return to a tab left
+    // long enough for it to have moved on.
+    const stale = dataTimestampRef.current === 0 || elapsed > FLIGHT_RENDER_STALE_MS;
+    if (
+      flights.length > 0 &&
+      (!hadTrafficRef.current || (stale && staleResumeRef.current))
+    ) {
+      appearStartRef.current = now;
     }
+    hadTrafficRef.current = flights.length > 0;
+    staleResumeRef.current = false;
+    trafficMotionRef.current.retain(new Set(flights.map((f) => f.icao24)));
 
-    // If data is stale (tab was hidden 15s+), snap directly to new
-    // positions instead of slowly interpolating from outdated ones.
-    const isStale =
-      dataTimestampRef.current > 0 && elapsed > FLIGHT_RENDER_STALE_MS;
-
-    if (isStale) {
-      const snap = new Map<string, Snapshot>();
-      for (const f of flights) {
-        const at = reported(f);
-        if (at) {
-          snap.set(f.icao24, {
-            lng: at.lng,
-            lat: at.lat,
-            alt: at.alt ?? 0,
-            track: Number.isFinite(f.trueTrack) ? f.trueTrack! : 0,
-          });
-        }
-      }
-      prevSnapshotsRef.current = snap;
-      currSnapshotsRef.current = new Map(snap);
-      animDurationRef.current = DEFAULT_ANIM_DURATION_MS;
-      dataTimestampRef.current = now;
-      lastFlightsForInterpRef.current = null;
-      dataVersionRef.current++;
-      requestRenderRef.current();
-      return;
-    }
-    // Where each aircraft is drawn now, which may be a little past its last
-    // report if this one came late; its next move starts from there.
-    const oldLinearT = getSafeInterpolationProgress({
-      elapsedMs: elapsed,
-      animDurationMs: animDurationRef.current,
-      pageActive: pageActiveRef.current && !resumeSnapRef.current,
-    }).tPos;
-    const oldAngleT = smoothStep(Math.min(oldLinearT, 1));
-
-    const newPrev = new Map<string, Snapshot>();
-    for (const f of flights) {
-      if (f.longitude == null || f.latitude == null) continue;
-      const id = f.icao24;
-      const oldPrev = prevSnapshotsRef.current.get(id);
-      const oldCurr = currSnapshotsRef.current.get(id);
-
-      if (oldPrev && oldCurr) {
-        const dx = oldCurr.lng - oldPrev.lng;
-        const dy = oldCurr.lat - oldPrev.lat;
-        if (dx * dx + dy * dy <= TELEPORT_THRESHOLD * TELEPORT_THRESHOLD) {
-          newPrev.set(id, {
-            lng: oldPrev.lng + dx * oldLinearT,
-            lat: oldPrev.lat + dy * oldLinearT,
-            alt: oldPrev.alt + (oldCurr.alt - oldPrev.alt) * oldLinearT,
-            track: lerpAngle(oldPrev.track, oldCurr.track, oldAngleT),
-            // Where the nose pointed as this report arrived, to turn on from.
-            heading: displayHeading(
-              oldPrev,
-              oldCurr,
-              oldLinearT * animDurationRef.current,
-            ),
-          });
-        } else {
-          newPrev.set(id, oldCurr);
-        }
-      } else if (oldCurr) {
-        newPrev.set(id, oldCurr);
-      }
-    }
-    prevSnapshotsRef.current = newPrev;
-
-    const next = new Map<string, Snapshot>();
-    for (const f of flights) {
-      const at = reported(f);
-      if (at) {
-        const prev = newPrev.get(f.icao24);
-        const rawTrack = Number.isFinite(f.trueTrack) ? f.trueTrack! : 0;
-        const rawAlt = at.alt ?? 0;
-
-        // MLAT positions (~100m accuracy) jitter visibly compared to
-        // ADS-B (~10m). Apply EMA blending against the previous position
-        // to suppress the noise while tracking real movement.
-        const isMLAT = f.positionSource === "mlat";
-        let lng = at.lng;
-        let lat = at.lat;
-        if (isMLAT && prev) {
-          lng = prev.lng + (lng - prev.lng) * MLAT_POSITION_ALPHA;
-          lat = prev.lat + (lat - prev.lat) * MLAT_POSITION_ALPHA;
-        }
-
-        next.set(f.icao24, {
-          lng,
-          lat,
-          alt: rawAlt,
-          track:
-            prev != null
-              ? lerpAngle(prev.track, rawTrack, TRACK_DAMPING)
-              : rawTrack,
-        });
-      }
-    }
-    currSnapshotsRef.current = next;
-    if (dataTimestampRef.current > 0) {
-      const observedInterval = now - dataTimestampRef.current;
-      // Use median of recent intervals to filter event-loop stalls.
-      // A single blocked tick (e.g. heavy parse of 5K aircraft) would
-      // inflate observedInterval → animDuration, making aircraft move
-      // too slowly that cycle. Median is robust to such outliers.
-      const intervals = recentIntervalsRef.current;
-      intervals.push(observedInterval);
-      if (intervals.length > 5) intervals.shift();
-      const sorted = [...intervals].sort((a, b) => a - b);
-      const medianInterval = sorted[Math.floor(sorted.length / 2)];
-      animDurationRef.current = Math.max(
-        MIN_ANIM_DURATION_MS,
-        // A move lasts the whole interval, so aircraft glide on until the
-        // next report instead of arriving early and standing still. A poll
-        // that comes early, as the first one does after the view moves to a
-        // new area, covers only its own short stretch of flight, so its move
-        // is as short, or aircraft would crawl through it.
-        Math.min(MAX_ANIM_DURATION_MS, medianInterval, observedInterval),
-      );
-    }
     dataTimestampRef.current = now;
-    // Fresh data arrived - allow dead reckoning again (was blocked during
-    // the brief window after tab resume to prevent stale-heading extrapolation).
-    resumeSnapRef.current = false;
     // Increment data version so model layers know color/scale need recomputation
     dataVersionRef.current++;
     requestRenderRef.current();
@@ -453,8 +369,27 @@ export function FlightLayers({
   }, [map]);
 
   const handleClick = useCallback(
-    (info: PickingInfo<FlightState>) => {
-      if (info.object) onClick(info);
+    (info: PickingInfo<FlightState>, event?: { srcEvent?: unknown }) => {
+      if (!info.object) return;
+      const src = event?.srcEvent as
+        | {
+            type?: string;
+            originalEvent?: { detail?: number };
+            preventDefault?: () => void;
+          }
+        | undefined;
+      // deck hands on a double-click as a click too. The first click of it
+      // has chosen already, so it is left to the map, which zooms in on it
+      // as anywhere else.
+      if (src?.type === "dblclick") return;
+      // deck picks at mousedown; the map's own click listener picks again
+      // at click time and deselects if it finds nothing there, as when the
+      // aircraft moved on in between. Taking the map's click here stops it.
+      src?.preventDefault?.();
+      // The second click of a double-click would close the card the first
+      // opened, as a click on the open aircraft does.
+      if ((src?.originalEvent?.detail ?? 1) > 1) return;
+      onClick(info);
     },
     [onClick],
   );
@@ -472,7 +407,8 @@ export function FlightLayers({
     [],
   );
   const stableClick = useCallback(
-    (info: PickingInfo<FlightState>) => handleClickRef.current(info),
+    (info: PickingInfo<FlightState>, event?: { srcEvent?: unknown }) =>
+      handleClickRef.current(info, event),
     [],
   );
 
@@ -483,6 +419,10 @@ export function FlightLayers({
 
     function onMapClick(e: maplibregl.MapMouseEvent) {
       if (e.defaultPrevented) return;
+      // The second click of a double-click is the map's, to zoom on. The
+      // first has chosen already, and by the second the camera may have
+      // moved the aircraft from under the pointer, so it must not deselect.
+      if ((e.originalEvent?.detail ?? 1) > 1) return;
 
       const overlay = overlayRef.current;
       if (!overlay) {
@@ -494,9 +434,13 @@ export function FlightLayers({
         y: e.point.y,
         radius: AIRCRAFT_PICK_RADIUS_PX,
       });
-      if (!picked?.object) {
-        onClick(null);
+      if (picked?.object) {
+        // deck selects it; the click is taken, so nothing under it opens.
+        e.preventDefault();
+        return;
       }
+      // An empty spot deselects, unless an airport or a dot took the click.
+      whenClickUnhandled(e, () => onClick(null));
     }
 
     map.on("click", onMapClick);
@@ -510,21 +454,33 @@ export function FlightLayers({
   useEffect(() => {
     if (!map || !isLoaded) return;
 
-    function createOverlay(): MapboxOverlay {
-      const overlay = new MapboxOverlay({
+    function createOverlay(): MapLibreOverlay {
+      const overlay: MapLibreOverlay = new MapLibreOverlay({
+        // deck's loop is stopped once deck has set itself up: stopped any
+        // sooner, deck 9.4 never finishes and draws nothing.
+        onLoad: () => {
+          stopDeckLoop(overlay);
+          requestRenderRef.current();
+        },
+        // Drawn over the map in its own canvas, in a view that follows the
+        // map's projection: a globe view on the globe, so traffic and
+        // trails sit on the sphere at every zoom, with a near plane close
+        // enough to keep the first person aircraft (see deckMapView).
         interleaved: false,
-        views: new MapView({ id: "mapbox" }) as never,
+        ...overlayViewProps(map!),
         pickingRadius: AIRCRAFT_PICK_RADIUS_PX,
         useDevicePixels: 1,
+        // Multisampled, so the edges of models, shadows and icons do not
+        // crawl in steps as they move and turn. At one canvas pixel per
+        // screen point it costs little on the GPU and nothing on the CPU.
         deviceProps: {
-          webgl: { antialias: false, preserveDrawingBuffer: false },
+          webgl: { antialias: true, preserveDrawingBuffer: false },
         },
         _typedArrayManagerProps: { overAlloc: 1.5, poolSize: 0 },
         layers: [],
       });
       overlayRef.current = overlay;
       map!.addControl(overlay as unknown as maplibregl.IControl);
-      stopDeckLoop(overlay);
       return overlay;
     }
 
@@ -576,6 +532,18 @@ export function FlightLayers({
       recreatingOverlay = false;
     }
 
+    // The overlay takes its view afresh at every map render, so on a
+    // switch between globe and flat the view changes before the next one.
+    const onProjectionChange = () => {
+      overlayRef.current?.setProps(
+        overlayViewProps(map, {
+          firstPerson: fpvIcao24Ref.current != null,
+          zoom: map.getZoom(),
+        }),
+      );
+    };
+    map.on("projectiontransition", onProjectionChange);
+
     mapCanvas.addEventListener("webglcontextlost", onContextLost);
     mapCanvas.addEventListener("webglcontextrestored", onContextRestored);
     deckCanvas = overlayRef.current?.getCanvas() ?? null;
@@ -585,6 +553,7 @@ export function FlightLayers({
     }
 
     return () => {
+      map.off("projectiontransition", onProjectionChange);
       mapCanvas.removeEventListener("webglcontextlost", onContextLost);
       mapCanvas.removeEventListener("webglcontextrestored", onContextRestored);
       if (deckCanvas && deckCanvas !== mapCanvas) {
@@ -650,28 +619,26 @@ export function FlightLayers({
 
     requestRenderRef.current = requestRender;
 
-    function freezeAtCurrentSnapshots() {
-      const curr = currSnapshotsRef.current;
-      if (curr.size > 0) {
-        prevSnapshotsRef.current = new Map(curr);
-      }
-      animDurationRef.current = DEFAULT_ANIM_DURATION_MS;
-      lastFlightsForInterpRef.current = null;
-      resumeSnapRef.current = true;
-    }
-
+    // A hidden page stops drawing and nothing else: traffic keeps its
+    // place, speed and heading, so it carries on as if watched throughout.
     function markPageInactive() {
       pageActiveRef.current = false;
       if (animFrameRef.current !== 0) {
         cancelAnimationFrame(animFrameRef.current);
         animFrameRef.current = 0;
       }
-      freezeAtCurrentSnapshots();
     }
 
     function handlePageResume() {
       pageActiveRef.current = isPageActive();
-      freezeAtCurrentSnapshots();
+      // Away long enough for traffic to have moved on: the next report
+      // fades it back in where it is, rather than jumping it there.
+      if (
+        dataTimestampRef.current > 0 &&
+        performance.now() - dataTimestampRef.current > FLIGHT_RENDER_STALE_MS
+      ) {
+        staleResumeRef.current = true;
+      }
 
       if (pageActiveRef.current) {
         requestRender();
@@ -693,8 +660,35 @@ export function FlightLayers({
     document.addEventListener("resume", handlePageResume);
     // Sizes and trail heads depend on the camera, so a moving camera redraws
     // at a faster cadence to keep them in step with it.
+    // deck draws on the sphere up to zoom 12 and flat past it, which turns
+    // every aircraft half a turn, and the overlay redraws deck with the
+    // map's next render using the layers it has. So when the camera
+    // crosses that zoom, the layers are rebuilt for deck's new frame at
+    // once, before that render, or aircraft would face backwards for a
+    // frame.
+    let drawnOnSphere: boolean | null = null;
+    // Set while the layers move the first person camera themselves, in the
+    // middle of a redraw that then measures everything against the moved
+    // camera; that move needs no redraw of its own.
+    let movingFpvCamera = false;
     function onCameraMove() {
+      if (movingFpvCamera) return;
       cameraMoving = true;
+      if (
+        map &&
+        drawnOnSphere !== null &&
+        deckDrawsOnSphere(map, map.getZoom(), fpvIcao24Ref.current != null) !==
+          drawnOnSphere
+      ) {
+        if (animFrameRef.current !== 0) {
+          cancelAnimationFrame(animFrameRef.current);
+          animFrameRef.current = 0;
+        }
+        needsRender = true;
+        lastRenderedAt = 0;
+        buildAndPushLayers(performance.now());
+        return;
+      }
       requestRender();
     }
     map?.on("move", onCameraMove);
@@ -739,9 +733,9 @@ export function FlightLayers({
         groundPixelsPerSecond:
           fpvId && map
             ? fpvGroundPixelsPerSecond({
-                cameraAltitude: map.transform.getCameraAltitude(),
+                cameraAltitude: cameraLngLatAltitude(map).altitude,
                 pitch: map.getPitch(),
-                fovDegrees: map.transform.fov,
+                fovDegrees: map.getVerticalFieldOfView(),
                 heightPx: map.getCanvas().clientHeight,
                 speedMps:
                   interpolatedMapRef.current.get(fpvId)?.velocity ??
@@ -764,12 +758,20 @@ export function FlightLayers({
 
       visualFrameRef.current++;
 
-      const currentZoom = map?.getZoom() ?? 10;
+      let currentZoom = map?.getZoom() ?? 10;
       const isGlobe = globeModeRef.current;
+      let onSphere = map
+        ? deckDrawsOnSphere(map, currentZoom, fpvId != null)
+        : false;
+      drawnOnSphere = onSphere;
 
       let globeFade = 1;
       let layersVisible = true;
-      if (isGlobe) {
+      // Zoomed out on the globe, traffic hands over to the map's dots.
+      // Not in first person: a first person link can start there, where
+      // the intro's fly-in was stopped, and it is this frame that moves the
+      // first person camera in, so hiding it would leave the camera there.
+      if (isGlobe && fpvId == null) {
         if (currentZoom < GLOBE_FADE_ZOOM_FLOOR) {
           layersVisible = false;
           globeFade = 0;
@@ -777,57 +779,26 @@ export function FlightLayers({
           const t =
             (currentZoom - GLOBE_FADE_ZOOM_FLOOR) /
             (GLOBE_FADE_ZOOM_CEIL - GLOBE_FADE_ZOOM_FLOOR);
-          globeFade = t * t * t;
+          globeFade = smoothStep(t);
         }
       }
+      // Traffic fades in when it first appears on a blank map, rather
+      // than popping on all at once.
+      const appearT = (now - appearStartRef.current) / APPEAR_MS;
+      const appearing = appearT < 1;
+      if (appearing) globeFade *= smoothStep(Math.max(0, appearT));
 
       try {
         const elapsed = now - dataTimestampRef.current;
-        const progress = getSafeInterpolationProgress({
-          elapsedMs: elapsed,
-          animDurationMs: animDurationRef.current,
-          // `resumeSnapRef` stays true until fresh flight data arrives; during
-          // that resume window we render the latest authoritative snapshot only.
-          pageActive: pageActiveRef.current && !resumeSnapRef.current,
-        });
-        const tPos = progress.tPos;
+        // The moment every aircraft, and the head of its trail, is drawn
+        // at, in the providers' clock.
+        const renderTime = playbackTime(
+          playbackClockRef.current,
+          performance.timeOrigin + now,
+        );
 
         const currentFlights = flightsRef.current;
         const currentTrails = trailsRef.current;
-
-        // On new poll data: full interpolation (creates new FlightState objects).
-        // Between polls: mutate positions in-place (zero object allocations).
-        let interpolated: FlightState[];
-        if (currentFlights !== lastFlightsForInterpRef.current) {
-          interpolated = computeInterpolatedFlights(
-            currentFlights,
-            prevSnapshotsRef.current,
-            currSnapshotsRef.current,
-            tPos,
-            animDurationRef.current,
-          );
-          interpArrayRef.current = interpolated;
-          lastFlightsForInterpRef.current = currentFlights;
-
-          // Rebuild Map only on new poll - updateInterpolatedInPlace mutates
-          // the same FlightState objects in-place, so existing Map entries
-          // remain valid between polls.
-          const interpolatedMap = interpolatedMapRef.current;
-          interpolatedMap.clear();
-          for (const f of interpolated) {
-            interpolatedMap.set(f.icao24, f);
-          }
-        } else {
-          interpolated = interpArrayRef.current;
-          updateInterpolatedInPlace(
-            interpolated,
-            currentFlights,
-            prevSnapshotsRef.current,
-            currSnapshotsRef.current,
-            tPos,
-            animDurationRef.current,
-          );
-        }
 
         // Rebuild trail-by-icao24 Map only when trails reference changes
         if (currentTrails !== lastTrailsForMapRef.current) {
@@ -838,11 +809,47 @@ export function FlightLayers({
           lastTrailsForMapRef.current = currentTrails;
         }
 
+        // On new poll data: new objects to draw with. Between polls they
+        // are moved in place, with no allocations.
+        let interpolated: FlightState[];
+        if (currentFlights !== lastFlightsForInterpRef.current) {
+          interpolated = createDrawnFlights(currentFlights);
+          interpArrayRef.current = interpolated;
+          lastFlightsForInterpRef.current = currentFlights;
+
+          // Rebuild Map only on new poll - placeTraffic moves the same
+          // FlightState objects in place, so existing Map entries remain
+          // valid between polls.
+          const interpolatedMap = interpolatedMapRef.current;
+          interpolatedMap.clear();
+          for (const f of interpolated) {
+            interpolatedMap.set(f.icao24, f);
+          }
+        } else {
+          interpolated = interpArrayRef.current;
+        }
+        // Every aircraft on the path through its reports, at renderTime.
+        placeTraffic(
+          interpolated,
+          currentFlights,
+          trailMapRef.current,
+          renderTime,
+          trafficMotionRef.current,
+        );
+
         // ── Globe dots ────────────────────────────────────────────────
-        updateGlobeDotsRef.current(isGlobe, currentZoom, now);
+        // Not in first person, which draws the traffic itself even
+        // zoomed out (see the globe fade above): both would show.
+        updateGlobeDotsRef.current(isGlobe && fpvId == null, currentZoom, now);
 
         if (!layersVisible) {
-          overlay.setProps({ layers: [] });
+          overlay.setProps({
+            layers: [],
+            ...overlayViewProps(map!, {
+              firstPerson: fpvId != null,
+              zoom: currentZoom,
+            }),
+          });
           drawDeckFrame(overlay);
           continueAnimating = false;
           return;
@@ -858,20 +865,9 @@ export function FlightLayers({
           ? "realistic"
           : altitudeDisplayModeRef.current;
 
-        // The first person aircraft is drawn on its own smoothed path, and
+        // The first person aircraft flies the same path as on the map, and
         // the camera follows it exactly where it is drawn.
-        const fpvMotion =
-          fpvId && fpvMotionRef.current?.icao24 === fpvId
-            ? fpvMotionRef.current.motion
-            : null;
         const drawn = fpvId ? interpolatedMapRef.current.get(fpvId) : null;
-        const flown = fpvMotion?.stateAt(Date.now()) ?? null;
-        if (drawn && flown) {
-          drawn.longitude = flown.lng;
-          drawn.latitude = flown.lat;
-          if (flown.alt !== null) drawn.baroAltitude = flown.alt;
-          if (flown.track !== null) drawn.trueTrack = flown.track;
-        }
         const drawnOut = fpvDrawnRefRef.current;
         if (drawnOut) {
           drawnOut.current =
@@ -888,6 +884,52 @@ export function FlightLayers({
                     : null,
                 }
               : null;
+        }
+
+        // The followed aircraft, where it is drawn this frame, for the
+        // camera that keeps it centred.
+        const followOut = followDrawnRefRef.current;
+        if (followOut) {
+          const followId = followIcao24Ref.current?.toLowerCase() ?? null;
+          const followed =
+            followId && followId !== fpvId
+              ? interpolatedMapRef.current.get(followId)
+              : null;
+          followOut.current =
+            followed && followed.longitude != null && followed.latitude != null
+              ? {
+                  lng: followed.longitude,
+                  lat: followed.latitude,
+                  elevation: aircraftElevationMeters(
+                    followed.baroAltitude,
+                    altitudeMode,
+                  ),
+                  track: Number.isFinite(followed.trueTrack)
+                    ? followed.trueTrack
+                    : null,
+                }
+              : null;
+        }
+
+        // The first person camera moves to where the aircraft is now drawn,
+        // before anything is measured against the camera, and the map and
+        // deck are drawn together at the end. Left to the camera's own
+        // frame, the aircraft would be drawn moved with the camera still
+        // behind it every other frame, and flicker between the two places.
+        let fpvCameraMoved = false;
+        const moveFpvCamera = fpvId ? fpvCameraRefRef.current?.current : null;
+        if (moveFpvCamera && map) {
+          movingFpvCamera = true;
+          try {
+            fpvCameraMoved = moveFpvCamera(now);
+          } finally {
+            movingFpvCamera = false;
+          }
+          if (fpvCameraMoved) {
+            currentZoom = map.getZoom();
+            onSphere = deckDrawsOnSphere(map, currentZoom, true);
+            drawnOnSphere = onSphere;
+          }
         }
 
         // ── LOD: 3D models vs 2D icons ────────────────────────────────
@@ -928,21 +970,59 @@ export function FlightLayers({
         const traffic = trafficLayersRef.current;
         const trafficDue =
           !followed ||
+          traffic.onSphere !== onSphere ||
           isFrameDue(
             traffic.builtAt,
             now,
             overviewFrameIntervalMs(maxPixelsPerSecond),
           );
 
-        // Pitch and bank follow each aircraft's reported motion and change
-        // slowly, so they are eased at ~10fps whatever the frame rate.
+        // Pitch and bank follow the turns and climbs each aircraft is drawn
+        // making and change slowly, so they are stepped at ~10fps whatever
+        // the frame rate.
         const PITCH_BANK_INTERVAL_MS = 100;
         if (now - lastPitchBankTimeRef.current >= PITCH_BANK_INTERVAL_MS) {
           lastPitchBankTimeRef.current = now;
-          updateAttitudes(currentFlights, attitudeRef.current, now);
+          const motion = trafficMotionRef.current;
+          const motions: Array<[string, DrawnMotion]> = [];
+          for (const flight of currentFlights) {
+            const state = motion.stateOf(flight.icao24);
+            if (state) motions.push([flight.icao24, state]);
+          }
+          updateAttitudes(motions, attitudeRef.current, now);
         }
         const pitchByIcao = attitudeRef.current.pitch;
         const bankByIcao = attitudeRef.current.bank;
+
+        // The first person aircraft's attitude is stepped every frame, so
+        // the view rolls and pitches smoothly; it picks up from the
+        // attitude the map showed it at.
+        const fpvRates =
+          fpvId && drawn ? trafficMotionRef.current.stateOf(fpvId) : null;
+        if (fpvId && drawn && fpvRates) {
+          let held = fpvAttitudeRef.current;
+          if (!held || held.icao24 !== fpvId) {
+            held = {
+              icao24: fpvId,
+              follower: createAttitudeFollower({
+                pitch: pitchByIcao.get(fpvId) ?? 0,
+                bank: bankByIcao.get(fpvId) ?? 0,
+              }),
+              at: now,
+            };
+            fpvAttitudeRef.current = held;
+          }
+          stepAttitude(
+            held.follower,
+            attitudeForMotion(fpvRates),
+            now - held.at,
+          );
+          held.at = now;
+          pitchByIcao.set(fpvId, held.follower.pitch);
+          bankByIcao.set(fpvId, held.follower.bank);
+        } else if (!fpvId) {
+          fpvAttitudeRef.current = null;
+        }
 
         const frameLayers: Layer[] = [];
 
@@ -975,6 +1055,10 @@ export function FlightLayers({
           });
           project = (position) => viewport.project(position);
         }
+        const tailOf = (flight: FlightState, model: boolean) => {
+          const tail = aircraftTail(flight, model);
+          return { tailShare: tail.share, tailRise: tail.rise };
+        };
         const magnificationOf = (flight: FlightState) =>
           project
             ? altitudeMagnification(
@@ -995,7 +1079,7 @@ export function FlightLayers({
               flight.latitude,
             ),
             magnification: magnificationOf(flight),
-            tailShare: aircraftTailShare(flight, use3DRef.current),
+            ...tailOf(flight, use3DRef.current),
           });
         }
         if (
@@ -1004,7 +1088,7 @@ export function FlightLayers({
           followed.longitude != null &&
           followed.latitude != null
         ) {
-          const camera = map.transform.getCameraLngLat();
+          const camera = cameraLngLatAltitude(map);
           aircraftSizes.set(followed.icao24, {
             footprintPx: fpvFollowedFootprintPx(
               Math.min(
@@ -1022,11 +1106,11 @@ export function FlightLayers({
               {
                 lng: camera.lng,
                 lat: camera.lat,
-                altitude: map.transform.getCameraAltitude(),
+                altitude: camera.altitude,
               },
             ),
             magnification: magnificationOf(followed),
-            tailShare: aircraftTailShare(followed, true),
+            ...tailOf(followed, true),
           });
         }
         const footprintOf = (flight: FlightState) =>
@@ -1044,15 +1128,19 @@ export function FlightLayers({
             getSize: footprintOf,
             getColor: () => [0, 0, 0, 60],
             getAngle: (d) =>
-              360 - (Number.isFinite(d.trueTrack) ? d.trueTrack! : 0),
+              aircraftIconAngle(
+                Number.isFinite(d.trueTrack) ? d.trueTrack! : 0,
+                onSphere,
+              ),
             iconAtlas: atlasUrl,
             iconMapping: AIRCRAFT_ICON_MAPPING,
             billboard: false,
+            parameters: ICON_PARAMETERS,
             sizeUnits: "pixels",
             sizeScale: 1,
             updateTriggers: {
               getPosition: frame,
-              getAngle: frame,
+              getAngle: [frame, onSphere],
               getSize: frame,
             },
           });
@@ -1063,6 +1151,8 @@ export function FlightLayers({
           zoom: currentZoom,
           trailMap: trailMapRef.current,
           selectedIcao24: selectedIcao24Ref.current,
+          followIcao24: fpvId ?? followIcao24Ref.current?.toLowerCase() ?? null,
+          allTraffic: showTrailsRef.current,
           trailMinutes: trailMinutesRef.current,
           ceilingMeters: trailCeilingMetersRef.current,
           thickness: trailThicknessRef.current,
@@ -1070,12 +1160,15 @@ export function FlightLayers({
           altitudeDisplayMode: altitudeMode,
           defaultColor: DEFAULT_COLOR,
           opacity: globeFade,
+          now,
+          renderTime,
         };
         const modelParams = {
           interpolatedMap: interpolatedMapRef.current,
           dataVersion: dataVersionRef.current,
           layersVisible,
           globeFade,
+          onSphere,
           aircraftSizes,
           altitudeDisplayMode: altitudeMode,
           altColors,
@@ -1084,10 +1177,12 @@ export function FlightLayers({
           bankByIcao,
           handleHover: stableHover,
           handleClick: stableClick,
+          onImagery: onImageryRef.current,
         };
 
         if (trafficDue) {
           traffic.builtAt = now;
+          traffic.onSphere = onSphere;
           trafficFrameRef.current += 1;
           const trafficFrame = trafficFrameRef.current;
           const layers: Layer[] = [];
@@ -1098,7 +1193,7 @@ export function FlightLayers({
           );
         }
 
-        if (layersVisible && showTrailsRef.current) {
+        if (layersVisible) {
           layers.push(
             ...buildTrailLayers({
               ...trailParams,
@@ -1149,6 +1244,43 @@ export function FlightLayers({
             }),
           );
         } else {
+          const onImageryNow = onImageryRef.current;
+          // Over aerial imagery, a dark outline of each aircraft goes first.
+          if (onImageryNow) {
+            layers.push(
+              new IconLayer<FlightState>({
+                id: "flight-aircraft-2d-outline",
+                pickable: false,
+                visible: true,
+                data: visibleFlights,
+                opacity: globeFade,
+                getPosition: (d) => [
+                  d.longitude!,
+                  d.latitude!,
+                  aircraftElevationMeters(d.baroAltitude, altitudeMode),
+                ],
+                getIcon: () => "aircraft-outline",
+                getSize: (d) => footprintOf(d) * OUTLINE_ICON_SCALE,
+                getColor: () => AIRCRAFT_OUTLINE_COLOR,
+                getAngle: (d) =>
+                  aircraftIconAngle(
+                    Number.isFinite(d.trueTrack) ? d.trueTrack! : 0,
+                    onSphere,
+                  ),
+                iconAtlas: atlasUrl,
+                iconMapping: AIRCRAFT_ICON_MAPPING,
+                billboard: false,
+                parameters: ICON_PARAMETERS,
+                sizeUnits: "pixels",
+                sizeScale: 1,
+                updateTriggers: {
+                  getPosition: [trafficFrame, altitudeMode],
+                  getAngle: [trafficFrame, onSphere],
+                  getSize: trafficFrame,
+                },
+              }),
+            );
+          }
           // 2D: single IconLayer using the sprite atlas (much cheaper GPU-wise)
           layers.push(
             new IconLayer<FlightState>({
@@ -1168,13 +1300,21 @@ export function FlightLayers({
                 const base = altColors
                   ? altitudeToColor(d.baroAltitude)
                   : DEFAULT_COLOR;
-                return aircraftColor(base, d);
+                const color = aircraftColor(base, d);
+                // Solid over imagery, which would show through.
+                return onImageryNow
+                  ? [color[0], color[1], color[2], 255]
+                  : color;
               },
               getAngle: (d) =>
-                360 - (Number.isFinite(d.trueTrack) ? d.trueTrack! : 0),
+                aircraftIconAngle(
+                  Number.isFinite(d.trueTrack) ? d.trueTrack! : 0,
+                  onSphere,
+                ),
               iconAtlas: atlasUrl,
               iconMapping: AIRCRAFT_ICON_MAPPING,
               billboard: false,
+              parameters: ICON_PARAMETERS,
               sizeUnits: "pixels",
               sizeScale: 1,
               onHover: stableHover,
@@ -1183,9 +1323,14 @@ export function FlightLayers({
               highlightColor: [255, 255, 255, 80],
               updateTriggers: {
                 getPosition: [trafficFrame, altitudeMode],
-                getAngle: trafficFrame,
+                getAngle: [trafficFrame, onSphere],
                 getSize: trafficFrame,
-                getColor: [dataVersionRef.current, altColors],
+                getColor: [
+                  dataVersionRef.current,
+                  altColors,
+                  altitudeThemeKey(),
+                  onImageryNow,
+                ],
               },
             }),
           );
@@ -1202,25 +1347,46 @@ export function FlightLayers({
               shadowLayer("flight-shadow-followed", [followed], frame),
             );
           }
-          if (showTrailsRef.current) {
-            frameLayers.push(
-              ...buildTrailLayers({
-                ...trailParams,
-                flights: [followed],
-                cache: followedTrailCacheRef.current,
-                idSuffix: "followed",
-              }),
-            );
-          }
           frameLayers.push(
-            buildFollowedAircraftLayer(followed, {
+            ...buildTrailLayers({
+              ...trailParams,
+              flights: [followed],
+              cache: followedTrailCacheRef.current,
+              idSuffix: "followed",
+              // On the flat map the trail is drawn from the aircraft, as
+              // the aircraft itself is (buildFollowedAircraftLayer).
+              origin:
+                !onSphere &&
+                followed.longitude != null &&
+                followed.latitude != null
+                  ? [followed.longitude, followed.latitude]
+                  : null,
+            }),
+          );
+          frameLayers.push(
+            ...buildFollowedAircraftLayer(followed, {
               ...modelParams,
               frameCounter: frame,
             }),
           );
         }
 
-        overlay.setProps({ layers: frameLayers });
+        overlay.setProps({
+          layers: frameLayers,
+          ...overlayViewProps(map!, {
+            firstPerson: fpvId != null,
+            zoom: currentZoom,
+          }),
+        });
+        // deck takes its camera from the map's render, so after a camera
+        // move the map renders now, and deck with it, rather than on the
+        // map's next frame with deck drawn here against the old camera.
+        // deck only takes new layers in its own frame, so they are applied
+        // first: the map's render then draws them, once.
+        if (fpvCameraMoved && map) {
+          deckOf(overlay)?.layerManager?.updateLayers();
+          map.redraw();
+        }
         drawDeckFrame(overlay);
 
         const selectionAnimating =
@@ -1228,11 +1394,10 @@ export function FlightLayers({
           now - selectionChangeTimeRef.current < SELECTION_FADE_MS;
         continueAnimating =
           layersVisible &&
-          ((!resumeSnapRef.current &&
-            currentFlights.length > 0 &&
-            progress.moving) ||
+          (currentFlights.length > 0 ||
             fpvId != null ||
-            selectionAnimating);
+            selectionAnimating ||
+            appearing);
         if (continueAnimating) scheduleFrame();
       } catch (err) {
         continueAnimating = false;

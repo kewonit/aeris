@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, type MutableRefObject } from "react";
-import type maplibregl from "maplibre-gl";
+import type * as maplibregl from "maplibre-gl";
 
 const CAMERA_ACCEL = 2.5;
 const CAMERA_DECEL = 4.0;
@@ -147,5 +147,5 @@ export function useKeyboardCamera(
       window.removeEventListener("aeris:camera-stop", onStop);
       if (frameId != null) cancelAnimationFrame(frameId);
     };
-  }, [map, isLoaded]);
+  }, [map, isLoaded, isFpvActiveRef, isInteractingRef, idleTimerRef]);
 }

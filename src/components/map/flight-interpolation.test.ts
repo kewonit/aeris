@@ -2,235 +2,211 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { FlightState } from "@/lib/opensky";
+import { pathStateAt } from "@/lib/trails/geometry/flight-path";
+import type { TrailSample, TrailTrack } from "@/lib/trails/types";
 
 import {
-  carryForward,
-  computeInterpolatedFlights,
-  displayHeading,
-  HEADING_TURN_MS,
-  getSafeInterpolationProgress,
-  MAX_REPORT_LEAD_MS,
-  noteReceipt,
-  reportLeadMs,
-  resolveDisplayTrack,
-  type ReceiptDelays,
+  createDrawnFlights,
+  createTrafficMotion,
+  newestPart,
+  normalizeBearing,
+  placeTraffic,
 } from "./flight-interpolation";
+import { horizontalDistanceFromLngLat } from "./flight-math";
 
-test("resolveDisplayTrack prefers the actual motion bearing when movement is available", () => {
-  const resolved = resolveDisplayTrack({
-    reportedTrack: 100,
-    previousPosition: { lng: 8.0, lat: 50.0 },
-    currentPosition: { lng: 8.01, lat: 50.0 },
-  });
+const LAT = 37.5;
+const METERS_PER_LNG = 111_320 * Math.cos((LAT * Math.PI) / 180);
+const T0 = 1_000_000;
 
-  assert.equal(resolved, 90);
-});
-
-test("computeInterpolatedFlights uses motion-aligned heading instead of the raw reported track", () => {
-  const flight = {
-    icao24: "abc123",
-    longitude: 8.01,
-    latitude: 50.0,
-    baroAltitude: 1000,
-    trueTrack: 100,
-    velocity: 220,
-  } as FlightState;
-
-  const interpolated = computeInterpolatedFlights(
-    [flight],
-    new Map([[flight.icao24, { lng: 8.0, lat: 50.0, alt: 1000, track: 100 }]]),
-    new Map([[flight.icao24, { lng: 8.01, lat: 50.0, alt: 1000, track: 100 }]]),
-    0.5,
-    30_000,
-  );
-
-  assert.equal(Math.round(interpolated[0].trueTrack ?? 0), 90);
-});
-
-test("getSafeInterpolationProgress holds at the current snapshot while the page is inactive", () => {
-  const progress = getSafeInterpolationProgress({
-    elapsedMs: 120_000,
-    animDurationMs: 8_000,
-    pageActive: false,
-  });
-
-  assert.deepEqual(progress, { tPos: 1, moving: false });
-});
-
-test("getSafeInterpolationProgress glides on past a late report, then holds", () => {
-  const during = getSafeInterpolationProgress({
-    elapsedMs: 4_000,
-    animDurationMs: 8_000,
-    pageActive: true,
-  });
-  assert.deepEqual(during, { tPos: 0.5, moving: true });
-
-  const late = getSafeInterpolationProgress({
-    elapsedMs: 9_000,
-    animDurationMs: 8_000,
-    pageActive: true,
-    maxExtrapolationMs: 2_000,
-  });
-  assert.deepEqual(late, { tPos: 1.125, moving: true });
-
-  // However late, it never glides further than the bound, and never back.
-  for (const elapsedMs of [10_000, 16_000, 120_000]) {
-    const held = getSafeInterpolationProgress({
-      elapsedMs,
-      animDurationMs: 8_000,
-      pageActive: true,
-      maxExtrapolationMs: 2_000,
-    });
-    assert.deepEqual(held, { tPos: 1.25, moving: false });
-  }
-});
-
-test("resolveDisplayTrack corrects for shorter longitude degrees away from the equator", () => {
-  // About one kilometre along a true 125° track at 37° N.
-  const resolved = resolveDisplayTrack({
-    reportedTrack: null,
-    previousPosition: { lng: -122, lat: 37 },
-    currentPosition: { lng: -122 + 0.009214, lat: 37 - 0.005153 },
-  });
-
-  assert.ok(Math.abs(resolved - 125) < 0.5, `got ${resolved}`);
-});
-
-test("resolveDisplayTrack takes the short way across the antimeridian", () => {
-  const resolved = resolveDisplayTrack({
-    reportedTrack: null,
-    previousPosition: { lng: 179.99, lat: 0 },
-    currentPosition: { lng: -179.99, lat: 0 },
-  });
-
-  assert.ok(Math.abs(resolved - 90) < 0.5, `got ${resolved}`);
-});
-
-test("on a new course the nose turns there from where it pointed, without snapping", () => {
-  // It pointed north; the next report sets it moving due east.
-  const prev = { lng: 8, lat: 50, alt: 1_000, track: 0, heading: 0 };
-  const curr = { lng: 8.01, lat: 50, alt: 1_000, track: 90 };
-
-  assert.equal(displayHeading(prev, curr, 0), 0);
-  const halfway = displayHeading(prev, curr, HEADING_TURN_MS / 2);
-  assert.ok(halfway > 30 && halfway < 60);
-  assert.ok(Math.abs(displayHeading(prev, curr, HEADING_TURN_MS) - 90) < 0.5);
-  assert.ok(Math.abs(displayHeading(prev, curr, 4_000) - 90) < 0.5);
-});
-
-test("a fresh aircraft points straight along its move", () => {
-  const prev = { lng: 8, lat: 50, alt: 1_000, track: 0 };
-  const curr = { lng: 8.01, lat: 50, alt: 1_000, track: 90 };
-
-  assert.ok(Math.abs(displayHeading(prev, curr, 0) - 90) < 0.5);
-});
-
-function reportFrom(
-  provider: string,
-  responseTime: number,
-  positionAgeSeconds: number | null,
-): FlightState {
+function flight(overrides: Partial<FlightState> = {}): FlightState {
   return {
     icao24: "abc123",
-    longitude: -74,
-    latitude: 40.5,
-    baroAltitude: 1000,
-    trueTrack: 90,
-    velocity: 100,
-    verticalRate: -5,
+    longitude: -122,
+    latitude: LAT,
+    baroAltitude: 3_000,
     onGround: false,
-    provenance: {
-      responseTime,
-      observationTime: null,
-      positionAgeSeconds,
-      contributingSources: [provider],
-      positionProvider: provider,
-    },
+    velocity: 230,
+    trueTrack: 90,
+    ...overrides,
   } as FlightState;
 }
 
-test("a report's lead is its position age plus however long its answer was cached", () => {
-  const delays: ReceiptDelays = new Map();
-  // The provider's clock runs 30 s behind ours; answers take 0.5 s.
-  const fresh = reportFrom("adsbfi", 1_000_000, 0.4);
-  noteReceipt(delays, [fresh], 1_030_500);
-  assert.equal(reportLeadMs(fresh, 1_030_500, delays), 400);
+/** Eastbound at 230 m/s, a report every 5 s, as the trail store keeps them. */
+function sample(index: number, overrides: Partial<TrailSample> = {}): TrailSample {
+  return {
+    t: T0 + index * 5_000,
+    lng: -122 + (230 * index * 5) / METERS_PER_LNG,
+    lat: LAT,
+    alt: 3_000,
+    onGround: false,
+    speed: 230,
+    track: 90,
+    climb: 0,
+    ...overrides,
+  };
+}
 
-  // The next answer sat in a cache for 1.5 s before it was sent.
-  const cached = reportFrom("adsbfi", 1_004_000, 0.2);
-  noteReceipt(delays, [cached], 1_036_000);
-  assert.equal(reportLeadMs(cached, 1_036_000, delays), 1_700);
+function trackOf(parts: TrailSample[][], revision = 1): TrailTrack {
+  return { icao24: "abc123", parts, revision, hasHistory: false };
+}
+
+function drawnAt(
+  tracks: Map<string, TrailTrack>,
+  time: number,
+  motion: ReturnType<typeof createTrafficMotion>,
+  reported = [flight()],
+): FlightState {
+  const drawn = createDrawnFlights(reported);
+  placeTraffic(drawn, reported, tracks, time, motion);
+  return drawn[0];
+}
+
+function metres(a: FlightState, b: { lng: number; lat: number }): number {
+  return horizontalDistanceFromLngLat(a.longitude!, a.latitude!, b.lng, b.lat);
+}
+
+test("bearings wrap into 0–360", () => {
+  assert.equal(normalizeBearing(-90), 270);
+  assert.equal(normalizeBearing(450), 90);
 });
 
-test("each provider is timed against its own answers", () => {
-  const delays: ReceiptDelays = new Map();
-  const a = reportFrom("adsbfi", 1_000_000, 0);
-  const b = reportFrom("opensky", 2_000_000, 3);
-  noteReceipt(delays, [a, b], 1_000_200);
-  assert.equal(reportLeadMs(a, 1_000_200, delays), 0);
-  assert.equal(reportLeadMs(b, 1_000_200, delays), 3_000);
+test("an aircraft is drawn on its trail's newest part, at the playback time", () => {
+  const part = [sample(0), sample(1), sample(2), sample(3)];
+  const tracks = new Map([["abc123", trackOf([[sample(-30)], part])]]);
+  assert.equal(newestPart(tracks.get("abc123")), part);
+
+  const time = T0 + 7_500;
+  const drawn = drawnAt(tracks, time, createTrafficMotion());
+  const expected = pathStateAt(part, time)!;
+  assert.equal(drawn.longitude, expected.lng);
+  assert.equal(drawn.latitude, expected.lat);
+  assert.equal(drawn.baroAltitude, 3_000);
+  assert.ok(Math.abs(drawn.trueTrack! - 90) < 1e-9);
 });
 
-test("a report's lead is bounded and never negative", () => {
-  const delays: ReceiptDelays = new Map();
-  assert.equal(reportLeadMs(reportFrom("x", 1_000, 120), 1_000, delays), MAX_REPORT_LEAD_MS);
-  assert.equal(reportLeadMs(reportFrom("x", 1_000, null), 1_000, delays), 0);
-  assert.equal(
-    reportLeadMs({ ...reportFrom("x", 1_000, 1), provenance: undefined } as unknown as FlightState, 1_000, delays),
-    0,
-  );
+test("an aircraft with no report time is drawn as reported", () => {
+  const reported = flight({ longitude: -121.5, trueTrack: 45 });
+  const drawn = drawnAt(new Map(), T0, createTrafficMotion(), [reported]);
+  assert.equal(drawn.longitude, -121.5);
+  assert.equal(drawn.trueTrack, 45);
+  assert.notEqual(drawn, reported);
 });
 
-test("carryForward flies a report on along its track and climb", () => {
-  const moved = carryForward(reportFrom("x", 0, 0), 2_000)!;
-  // 200 m east at 40.5° N, and 10 m lower.
-  const eastMeters = (moved.lng + 74) * 111_320 * Math.cos((40.5 * Math.PI) / 180);
-  assert.ok(Math.abs(eastMeters - 200) < 0.01, `${eastMeters}`);
-  assert.ok(Math.abs(moved.lat - 40.5) < 1e-9);
-  assert.equal(moved.alt, 990);
-});
-
-test("carryForward leaves aircraft on the ground, or without a speed or track, where reported", () => {
-  const base = reportFrom("x", 0, 0);
-  for (const flight of [
-    { ...base, onGround: true },
-    { ...base, velocity: null },
-    { ...base, trueTrack: null },
-  ] as FlightState[]) {
-    assert.deepEqual(carryForward(flight, 2_000), { lng: -74, lat: 40.5, alt: 1000 });
-  }
-  assert.equal(carryForward({ ...base, longitude: null } as FlightState, 2_000), null);
-});
-
-test("reports carried forward to their arrival are a poll's flight apart", () => {
-  const delays: ReceiptDelays = new Map();
-  // Polls arrive every 5.3 s. The provider stamps answers in 2 s steps, so
-  // the reported positions are 5.7, 4.2 and 5.9 s of flight apart.
-  const polls = [
-    { receivedAt: 10_000, responseTime: 9_400, age: 0.3, observed: 9_100 },
-    { receivedAt: 15_300, responseTime: 15_400, age: 0.6, observed: 14_800 },
-    { receivedAt: 20_600, responseTime: 19_400, age: 0.4, observed: 19_000 },
-    { receivedAt: 25_900, responseTime: 25_400, age: 0.5, observed: 24_900 },
-  ];
-  const eastAt = (seconds: number) => (seconds * 100) / (111_320 * Math.cos((40.5 * Math.PI) / 180));
-  const placed = polls.map((poll) => {
-    const flight = {
-      ...reportFrom("adsbfi", poll.responseTime, poll.age),
-      longitude: -74 + eastAt(poll.observed / 1_000),
-    } as FlightState;
-    noteReceipt(delays, [flight], poll.receivedAt);
-    return carryForward(flight, reportLeadMs(flight, poll.receivedAt, delays))!;
+test("a new aircraft is drawn where its trail will put it, before the trail has it", () => {
+  const reported = flight({
+    provenance: {
+      responseTime: T0 + 500,
+      observationTime: T0,
+      positionAgeSeconds: 0.5,
+      contributingSources: [],
+      positionProvider: "adsb.lol",
+    },
   });
-  // Every step after the quickest answer covers the same 5.3 s of flight.
-  for (let i = 2; i < placed.length; i++) {
-    const seconds = (placed[i].lng - placed[i - 1].lng) / eastAt(1);
-    assert.ok(Math.abs(seconds - 5.3) < 0.01, `step ${i}: ${seconds}`);
-  }
+  const motion = createTrafficMotion();
+  // Drawn 8 s behind its report: back along its track, at its speed.
+  const early = drawnAt(new Map(), T0 - 8_000, motion, [reported]);
+  assert.ok(Math.abs(metres(early, { lng: -122, lat: LAT }) - 230 * 8) < 1);
+  assert.ok(early.longitude! < -122);
+
+  // A frame later the trail has the same report: no jump.
+  const tracks = new Map([["abc123", trackOf([[sample(0)]])]]);
+  const later = drawnAt(tracks, T0 - 8_000 + 33, motion, [reported]);
+  assert.ok(Math.abs(metres(later, { lng: early.longitude!, lat: early.latitude! }) - 230 * 0.033) < 0.1);
 });
 
-test("a report's lead can go uncapped, for a stale report to sit when it was true", () => {
-  const delays: ReceiptDelays = new Map();
-  const stale = reportFrom("x", 1_000, 45);
-  assert.equal(reportLeadMs(stale, 1_000, delays), MAX_REPORT_LEAD_MS);
-  assert.equal(reportLeadMs(stale, 1_000, delays, Infinity), 45_000);
+test("an aircraft without a position is passed through untouched", () => {
+  const reported = flight({ longitude: null, latitude: null });
+  const [drawn] = createDrawnFlights([reported]);
+  placeTraffic([drawn], [reported], new Map(), T0, createTrafficMotion());
+  assert.equal(drawn, reported);
+  assert.equal(drawn.longitude, null);
+});
+
+test("a landing is drawn touching down when its path does, not when reported", () => {
+  const part = [
+    sample(0, { alt: 35, climb: -3.5 }),
+    sample(1, { alt: 17.5, climb: -3.5 }),
+    sample(2, { alt: 0, onGround: true, climb: 0 }),
+  ];
+  const tracks = new Map([["abc123", trackOf([part])]]);
+  const motion = createTrafficMotion();
+  // The feed already says it is down; the drawn aircraft is still flying.
+  const landed = [flight({ onGround: true, baroAltitude: null })];
+  const flying = drawnAt(tracks, T0 + 6_000, motion, landed);
+  assert.equal(flying.onGround, false);
+  assert.ok(flying.baroAltitude! > 0);
+  assert.equal(drawnAt(tracks, T0 + 10_000, motion, landed).onGround, true);
+});
+
+test("a late report folds in without a jump or a lurch, and settles on the path", () => {
+  // Flown on past its newest report, the aircraft keeps going east; the
+  // late report shows it began a gentle right turn.
+  const early = [sample(0), sample(1), sample(2)];
+  const late = [
+    ...early,
+    sample(3, {
+      lat: LAT - 120 / 111_320,
+      track: 100,
+    }),
+  ];
+  const motion = createTrafficMotion();
+  const before = new Map([["abc123", trackOf([early])]]);
+  const after = new Map([["abc123", trackOf([late], 2)]]);
+
+  const changeAt = T0 + 12_000;
+  const frame = 1_000 / 30;
+  const positions: FlightState[] = [];
+  for (let time = changeAt - 10 * frame; time < changeAt + 25_000; time += frame) {
+    positions.push({
+      ...drawnAt(time < changeAt ? before : after, time, motion),
+    });
+  }
+  const speeds = positions
+    .slice(1)
+    .map((now, index) => metres(now, { lng: positions[index].longitude!, lat: positions[index].latitude! }) / (frame / 1_000));
+  for (let index = 1; index < speeds.length; index += 1) {
+    // Never more than a few m/s different from one frame to the next...
+    assert.ok(Math.abs(speeds[index] - speeds[index - 1]) < 2, `frame ${index}`);
+    // ...and never more than 30% off its speed.
+    assert.ok(Math.abs(speeds[index] / 230 - 1) < 0.3, `${speeds[index]} m/s`);
+  }
+  // Once the correction has run out, it is exactly on its new path.
+  const end = changeAt + 24_000;
+  const settled = drawnAt(after, end, motion);
+  const onPath = pathStateAt(late, end)!;
+  assert.ok(metres(settled, onPath) < 1e-6);
+});
+
+test("a report kilometres off what could be flown places the aircraft afresh", () => {
+  const motion = createTrafficMotion();
+  const near = new Map([["abc123", trackOf([[sample(0), sample(1)]])]]);
+  drawnAt(near, T0 + 2_000, motion);
+  const far = [sample(0, { lng: -110 }), sample(1, { lng: -110 + 0.01 })];
+  const moved = new Map([["abc123", trackOf([far], 2)]]);
+  const drawn = drawnAt(moved, T0 + 2_000, motion);
+  assert.ok(metres(drawn, pathStateAt(far, T0 + 2_000)!) < 1e-6);
+});
+
+test("a standing aircraft keeps pointing the way it last moved", () => {
+  const part = [
+    sample(0, { onGround: true, alt: 0, speed: 5, track: 200 }),
+    sample(1, { onGround: true, alt: 0, speed: 0, track: 200, lng: sample(0).lng - 0.0001, lat: LAT - 0.0002 }),
+  ];
+  const tracks = new Map([["abc123", trackOf([part])]]);
+  const motion = createTrafficMotion();
+  // It rolls south-west, about 202°, and stops at its second report.
+  const moving = drawnAt(tracks, T0 + 2_500, motion).trueTrack!;
+  assert.ok(Math.abs(moving - 202) < 25, `${moving}`);
+  const stopped = drawnAt(tracks, T0 + 5_000, motion).trueTrack!;
+  assert.ok(Math.abs(stopped - 202) < 25, `${stopped}`);
+  assert.equal(drawnAt(tracks, T0 + 60_000, motion).trueTrack, stopped);
+});
+
+test("aircraft no longer reported are forgotten", () => {
+  const motion = createTrafficMotion();
+  const tracks = new Map([["abc123", trackOf([[sample(0), sample(1)]])]]);
+  drawnAt(tracks, T0 + 1_000, motion);
+  assert.ok(motion.stateOf("abc123"));
+  motion.retain(new Set());
+  assert.equal(motion.stateOf("abc123"), null);
 });

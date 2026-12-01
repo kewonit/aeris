@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { motion } from "motion/react";
+import { SLIDE } from "@/lib/motion";
 import {
   ArrowUpToLine,
   RotateCw,
@@ -43,9 +44,11 @@ const SHORTCUTS = [
   { key: "O", description: "Toggle orbit" },
   { key: "/", description: "Open search" },
   { key: "⌘K", description: "Open search (anywhere)" },
-  { key: "F", description: "First person view" },
+  { key: "F", description: "Follow aircraft" },
+  { key: "V", description: "First person view" },
   { key: "?", description: "Shortcuts help" },
   { key: "A", description: "Toggle ATC panel" },
+  { key: "T", description: "Toggle trails" },
   { key: "Esc", description: "Close / Deselect" },
 ] as const;
 
@@ -198,7 +201,7 @@ export function SettingsContent({
           checked={showAirspace}
           onChange={(v) => update("showAirspace", v)}
           disabled={!airspaceAvailable}
-          badge={airspaceAvailable ? undefined : "SETUP"}
+          badge={airspaceAvailable ? undefined : "Setup"}
         />
 
         {showAirspace && (
@@ -235,7 +238,7 @@ export function SettingsContent({
           description="Display earth as a 3D sphere when zoomed out"
           checked={settings.globeMode}
           onChange={(v) => update("globeMode", v)}
-          badge="BETA"
+          badge="Beta"
         />
 
         {/* ── Advanced ── */}
@@ -638,11 +641,7 @@ function SegmentRow<T extends string | number>({
                 <motion.div
                   layoutId={`seg-${title}`}
                   className="absolute inset-0 rounded-sm bg-accent"
-                  transition={{
-                    type: "spring",
-                    stiffness: 500,
-                    damping: 35,
-                  }}
+                  transition={SLIDE}
                 />
               )}
               <span className="relative">{opt.label}</span>
@@ -676,6 +675,72 @@ export const CHANGELOG: {
   date: string;
   entries: { title: string; description: string }[];
 }[] = [
+  {
+    version: "0.9.0",
+    date: "Nov 16, 2026",
+    entries: [
+      {
+        title: "Realistic motion",
+        description:
+          "Aircraft are drawn a few seconds behind the feed, on the path through their reports: they fly at their reported speed, turn as gently as real aircraft do, and climb and level off without steps. A late report no longer parks traffic in mid-air or sends it racing to catch up: it flies on, turning no faster than it could, and eases onto the new report. New aircraft move from the moment they appear, and an aircraft never flies or points backwards.",
+      },
+      {
+        title: "A real globe",
+        description:
+          "With the globe on, aircraft and trails sit on the sphere at every zoom, point along their track and stay drawn when you zoom all the way out. The globe is on from the first frame, and there is no backwards step where the map hands over from the globe to the flat map.",
+      },
+      {
+        title: "Steady trails",
+        description:
+          "Each trail is the path its aircraft flies, so the aircraft is always on it and turns are drawn as the arcs they were. A new position only adds to the trail and never reshapes it, and the trail stops at the aircraft and flows into its tail in one unbroken curve. Trails and aircraft have smooth edges, and trails no longer flicker where they meet.",
+      },
+      {
+        title: "True climbs and descents",
+        description:
+          "Presentation heights are drawn twice as high at every height, so traffic still separates clearly by level while climbs and descents keep their true shape: an approach no longer looks like a dive, and aircraft come down onto the map instead of dropping onto it.",
+      },
+      {
+        title: "Altitude colours for light maps",
+        description:
+          "Altitude colours were rebuilt so every height reads clearly on light maps as well as dark ones, and the altitude key shows exactly the colours the map draws.",
+      },
+      {
+        title: "Your aircraft keeps its trail",
+        description:
+          "With flight trails off, the aircraft you open still shows where it has been. T turns trails on and off.",
+      },
+      {
+        title: "Follow",
+        description:
+          "Follow aircraft, on the card or with F, keeps the aircraft in the middle of the map as it flies. Zooming and turning the map stay yours; drag or tap the map, press F again or close the card to stop. On a phone the card steps aside while you follow and comes back when you stop. First person view moves to V, and F in first person leaves the cockpit to follow the same aircraft.",
+      },
+      {
+        title: "Every airliner its own shape",
+        description:
+          "Airliners are drawn as their own type: an A320, a 737-800, a 787, a 777 or an A380 each has its own model, from Flightradar24's open models, instead of one shape for every narrowbody or widebody. The models are a tenth of their old weight and only the ones in view download, so the map draws and loads faster.",
+      },
+      {
+        title: "First person in detail",
+        description:
+          "In first person view the aircraft you fly is drawn in finer detail, and it holds still in front of the camera instead of flickering.",
+      },
+      {
+        title: "Instrument Sans everywhere",
+        description:
+          "Aeris now shows its own typeface, Instrument Sans, on every device, as ui.edbn.me does; it had been falling back to each system's own font. Labels are in sentence case rather than capitals: the altitude key, the first person instruments and the phone card say Altitude, Speed and Heading in full, and ATC feeds say Tower, Ground and Approach.",
+      },
+      {
+        title: "Quicker, calmer motion",
+        description:
+          "Menus, panels and sheets open quickly and settle without bouncing, and go a little faster than they came. Search and the shortcuts list open and close at once from the keyboard. The map's buttons give a small press instead of growing under the pointer, the controls are ready sooner after the page loads, and with reduced motion turned on in your system, panels fade in place instead of sliding or growing.",
+      },
+      {
+        title: "Fixes",
+        description:
+          "The airport board no longer lists aircraft passing high overhead as arrivals. Opening an aircraft moves the camera straight to it. The map's credits name the map and the flight feed in use, and the map meets the sidebar cleanly at its corners. Analytics loads after the map, so flights appear sooner. On the Satellite map, aircraft are drawn solid with a dark outline, so they stand out from the ground. Aeris now runs on Next.js 16.4.6, deck.gl 9.4 and MapLibre 6.20, which closes a security hole in MapLibre's handling of map credits.",
+      },
+    ],
+  },
   {
     version: "0.8.9",
     date: "Oct 18, 2026",
@@ -1097,6 +1162,21 @@ export function AboutContent() {
         </div>
 
         <div className="h-px w-full bg-accent" />
+
+        <p className="text-label leading-relaxed text-subtle">
+          OpenSky Network data: Matthias Schäfer, Martin Strohmeier, Vincent
+          Lenders, Ivan Martinovic and Matthias Wilhelm,{" "}
+          <a
+            href="https://doi.org/10.1109/IPSN.2014.6846743"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-muted-foreground underline decoration-foreground/20 underline-offset-2 hover:text-foreground transition-colors"
+          >
+            “Bringing up OpenSky: A large-scale ADS-B sensor network for
+            research”
+          </a>
+          , ACM/IEEE IPSN, April 2014.
+        </p>
 
         <p className="text-label leading-relaxed text-subtle">
           Built by a human, not just LLMs.{" "}

@@ -3,6 +3,7 @@
 import { useMemo, useCallback, useRef, useState, useEffect } from "react";
 import dynamic from "next/dynamic";
 import { motion, AnimatePresence } from "motion/react";
+import { DIALOG_IN, DIALOG_OUT, POPOVER_IN, POPOVER_OUT } from "@/lib/motion";
 import {
   Radio,
   Play,
@@ -30,14 +31,15 @@ const AtcSpectrum = dynamic(
 
 // ── Feed helpers ───────────────────────────────────────────────────────
 
+// Words, not the radio abbreviations: the list reads in sentence case.
 const TYPE_LABELS: Record<AtcFeedType, string> = {
-  tower: "TWR",
-  ground: "GND",
-  approach: "APP",
-  departure: "DEP",
+  tower: "Tower",
+  ground: "Ground",
+  approach: "Approach",
+  departure: "Departure",
   atis: "ATIS",
-  center: "CTR",
-  combined: "CMB",
+  center: "Center",
+  combined: "Combined",
 };
 
 function sortFeeds(feeds: AtcFeed[]): AtcFeed[] {
@@ -117,11 +119,10 @@ export function AtcFeedDropdown({
       {open && (
         <motion.div
           ref={dropdownRef}
-          initial={{ opacity: 0, y: 8, scale: 0.97 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 8, scale: 0.97 }}
-          transition={{ type: "spring", stiffness: 500, damping: 30 }}
-          className="absolute bottom-full left-0 z-50 mb-2 w-[calc(100vw-2rem)] max-w-70 overflow-hidden rounded-lg border border-border bg-background shadow-lift sm:w-70 sm:max-w-none"
+          initial={{ opacity: 0, y: 4, scale: 0.97 }}
+          animate={{ opacity: 1, y: 0, scale: 1, transition: POPOVER_IN }}
+          exit={{ opacity: 0, scale: 0.98, transition: POPOVER_OUT }}
+          className="absolute bottom-full left-0 z-50 origin-bottom-left mb-2 w-[calc(100vw-2rem)] max-w-70 overflow-hidden rounded-lg border border-border bg-background shadow-lift sm:left-10.5 sm:w-70 sm:max-w-none"
         >
           {/* Header */}
           <div className="flex items-center justify-between border-b border-border py-1 pr-1 pl-4">
@@ -201,7 +202,7 @@ export function AtcFeedDropdown({
                             </span>
                           </div>
 
-                          <span className="shrink-0 font-mono text-micro text-subtle">
+                          <span className="shrink-0 text-micro text-subtle">
                             {TYPE_LABELS[feed.type]}
                           </span>
                         </button>
@@ -260,11 +261,12 @@ export function AtcPlayerBar({ atc, onOpenFeedSelector }: AtcPlayerBarProps) {
       </AnimatePresence>
 
       {/* Player Bar */}
+      {/* At the top of a phone and the bottom of a desktop, so it grows in
+          where it sits rather than from one side. */}
       <motion.div
-        initial={{ opacity: 0, y: -12 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: -12 }}
-        transition={{ type: "spring", stiffness: 400, damping: 28 }}
+        initial={{ opacity: 0, scale: 0.97 }}
+        animate={{ opacity: 1, scale: 1, transition: DIALOG_IN }}
+        exit={{ opacity: 0, scale: 0.98, transition: DIALOG_OUT }}
         className="flex w-[calc(100vw-2rem)] max-w-sm items-center gap-3 rounded-lg border border-border bg-background px-4 py-3 shadow-lift sm:w-auto sm:max-w-none"
       >
         {/* Waveform or blocked play icon (left) */}

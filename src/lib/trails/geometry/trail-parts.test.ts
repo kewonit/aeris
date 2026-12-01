@@ -67,10 +67,40 @@ test("provider tracks in Unix seconds become millisecond samples in time order",
     ],
   };
 
+  // The track's direction comes with each sample, to shape the curve.
+  const motion = { speed: null, track: 90, climb: null };
   assert.deepEqual(trackToSamples(track), [
-    { t: 1_700_000_000_000, lng: -122.4, lat: 37.6, alt: 0, onGround: true },
-    { t: 1_700_000_060_000, lng: -122.3, lat: 37.6, alt: 900, onGround: false },
+    { t: 1_700_000_000_000, lng: -122.4, lat: 37.6, alt: 0, onGround: true, ...motion },
+    { t: 1_700_000_060_000, lng: -122.3, lat: 37.6, alt: 900, onGround: false, ...motion },
   ]);
+});
+
+test("a trace's ground speed comes with its samples", () => {
+  const [sample] = trackToSamples({
+    icao24: "abc123",
+    startTime: 1_700_000_000,
+    endTime: 1_700_000_000,
+    callsign: null,
+    path: [{ ...waypoint(1_700_000_000, 37.6, -122.4, 900, false), velocity: 120 }],
+  });
+
+  assert.equal(sample.speed, 120);
+  assert.equal(sample.track, 90);
+});
+
+test("a lone altitude glitch is smoothed out of its part, and gaps filled", () => {
+  const samples = Array.from({ length: 6 }, (_, index) => eastbound(index));
+  samples[2] = { ...samples[2], alt: 0 };
+  samples[4] = { ...samples[4], alt: null };
+
+  const [part] = splitIntoParts(samples);
+
+  assert.deepEqual(
+    part.map((sample) => sample.alt),
+    [3_000, 3_000, 3_000, 3_000, 3_000, 3_000],
+  );
+  // Samples that needed no change are the same objects.
+  assert.equal(part[0], samples[0]);
 });
 
 test("a long gap in reception starts a new part instead of a straight line across it", () => {
