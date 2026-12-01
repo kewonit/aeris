@@ -695,6 +695,11 @@ export const CHANGELOG: {
           "Each trail is the path its aircraft flies, so the aircraft is always on it and turns are drawn as the arcs they were. A new position only adds to the trail and never reshapes it, and the trail stops at the aircraft and flows into its tail in one unbroken curve. Trails and aircraft have smooth edges, and trails no longer flicker where they meet.",
       },
       {
+        title: "True climbs and descents",
+        description:
+          "Presentation heights are drawn twice as high at every height, so traffic still separates clearly by level while climbs and descents keep their true shape: an approach no longer looks like a dive, and aircraft come down onto the map instead of dropping onto it.",
+      },
+      {
         title: "Altitude colours for light maps",
         description:
           "Altitude colours were rebuilt so every height reads clearly on light maps as well as dark ones, and the altitude key shows exactly the colours the map draws.",

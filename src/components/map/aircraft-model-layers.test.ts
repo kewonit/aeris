@@ -161,7 +161,8 @@ test("a model is drawn at its altitude's presentation height", () => {
     d: FlightState,
   ) => number[];
 
-  assert.equal(position(flight)[2], 50_400);
+  // Presentation draws heights twice as high.
+  assert.equal(position(flight)[2], 22_000);
 });
 
 test("a model still loading is handed back to deck untouched", () => {
