@@ -326,7 +326,7 @@ export function CameraControls({
       <TooltipProvider>
         {shown.map((group, i) =>
           hideWhenShort && TWO_FINGER_GROUPS.has(group) ? (
-            <div key={group} className="contents short:hidden">
+            <div key={group} className="contents short-touch:hidden">
               {i > 0 && <GroupDivider />}
               {sections[group]}
             </div>

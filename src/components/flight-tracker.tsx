@@ -945,14 +945,18 @@ function FlightTrackerInner({
 
         {!fpvIcao24 && (
           <div className="pointer-events-none absolute bottom-[env(safe-area-inset-bottom,0px)] right-3 mb-3 flex flex-col items-end gap-2 sm:bottom-4 sm:right-4 sm:mb-0">
-            <div className="pointer-events-auto">
-              <CameraControls />
-            </div>
-            {/* On a phone the left status pill reaches under the key, so
-                it sits clear above it. On a phone held sideways there is no
-                room for it beside the camera controls. */}
-            <div className="pointer-events-auto max-sm:mb-4 short:hidden">
-              <AltitudeLegend dark={mapStyle.dark} />
+            {/* On a short screen the key sits beside the camera controls,
+                as one column of both would run off the top. */}
+            <div className="flex flex-col items-end gap-2 short:flex-row-reverse">
+              <div className="pointer-events-auto">
+                <CameraControls />
+              </div>
+              {/* On a phone the left status pill reaches under the key, so
+                  it sits clear above it. On a phone held sideways there is
+                  no room for it beside the camera controls. */}
+              <div className="pointer-events-auto max-sm:mb-4 short-touch:hidden">
+                <AltitudeLegend dark={mapStyle.dark} />
+              </div>
             </div>
             <div className="pointer-events-auto">
               <MapAttribution

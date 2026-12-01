@@ -1,8 +1,16 @@
 @import "tailwindcss";
 
 @custom-variant dark (&:is(.dark *));
-/* A screen too short for the map's side controls: a phone held sideways. */
+/*
+ * A screen too short for the map's side controls in one column: a phone
+ * held sideways, or a desktop window with devtools docked below.
+ */
 @custom-variant short (@media (max-height: 500px));
+/*
+ * The same on a touch screen, where two fingers tilt and turn the map, so
+ * those buttons can go. A mouse has nothing to replace them.
+ */
+@custom-variant short-touch (@media (max-height: 500px) and (pointer: coarse));
 
 /*
  * Aeris design tokens, after kew.edbn.me: warm neutrals, one accent, one
