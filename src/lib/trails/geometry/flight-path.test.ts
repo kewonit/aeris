@@ -128,6 +128,34 @@ test("a new report never moves the path already flown", () => {
   }
 });
 
+test("a hovering aircraft keeps its heading while its positions scatter", () => {
+  // A helicopter reporting 1 m/s, its positions scattered by about 10 m.
+  const scatter = [
+    [0, 0],
+    [8, -6],
+    [-5, 9],
+    [7, 4],
+  ];
+  const samples = scatter.map(([east, north], index) => ({
+    t: T0 + index * 5_000,
+    lng: -122 + east / METERS_PER_LNG,
+    lat: LAT + north / METERS_PER_DEGREE,
+    alt: 150,
+    onGround: false,
+    speed: 1,
+    track: index * 90,
+    climb: 0,
+  }));
+  for (let t = T0; t <= samples[3].t + 10_000; t += 250) {
+    const at = pathStateAt(samples, t)!;
+    assert.equal(at.heading, null, `turned to ${at.heading} at ${t}`);
+    assert.equal(at.turnRate, 0);
+  }
+  // Flown on, it stays where it last was.
+  const later = pathStateAt(samples, samples[3].t + 10_000)!;
+  assert.ok(metersBetween(later, samples[3]) < 1e-6);
+});
+
 test("a track far off the way the aircraft went is not followed backwards", () => {
   const samples = Array.from({ length: 4 }, (_, index) => straight(index));
   // A stale track pointing back the way it came.

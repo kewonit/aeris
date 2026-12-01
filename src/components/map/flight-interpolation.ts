@@ -4,6 +4,7 @@ import {
   pathStateAt,
   type PathState,
 } from "@/lib/trails/geometry/flight-path";
+import { sampleFromFlight } from "@/lib/trails/geometry/trail-parts";
 import type { TrailSample, TrailTrack } from "@/lib/trails/types";
 
 import { angleDelta } from "./flight-math";
@@ -139,6 +140,26 @@ type AircraftMotion = {
 
 function metersPerLng(lat: number): number {
   return METERS_PER_DEGREE * Math.max(Math.cos((lat * Math.PI) / 180), 1e-6);
+}
+
+const NO_SAMPLES: readonly TrailSample[] = [];
+/** Each report's own one-sample path, kept while the report is current. */
+const reportedParts = new WeakMap<FlightState, readonly TrailSample[]>();
+
+/**
+ * The path a report alone gives: back along its track before it and on
+ * after it. The trail store takes in a report a moment after the map
+ * does, so a new aircraft is drawn here until its trail has it, exactly
+ * where the trail will put it.
+ */
+function reportedPart(flight: FlightState): readonly TrailSample[] {
+  let part = reportedParts.get(flight);
+  if (!part) {
+    const sample = sampleFromFlight(flight);
+    part = sample ? [sample] : NO_SAMPLES;
+    reportedParts.set(flight, part);
+  }
+  return part;
 }
 
 /** The newest continuous part of a trail, which the aircraft is flying. */
@@ -313,7 +334,7 @@ export function createDrawnFlights(reported: FlightState[]): FlightState[] {
 
 /**
  * Moves each drawn aircraft to where it is at playback time `time` on its
- * trail's newest part. An aircraft with no trail yet is drawn as reported.
+ * trail's newest part, or, with no trail yet, on its report's own path.
  *
  * `drawn` must come from createDrawnFlights(`reported`); objects passed
  * through unchanged are never written to.
@@ -330,8 +351,10 @@ export function placeTraffic(
     const flight = reported[index];
     if (!out || !flight || out === flight) continue;
 
-    const part = newestPart(tracks.get(flight.icao24));
-    const state = part ? motion.place(flight.icao24, part, time) : null;
+    const part =
+      newestPart(tracks.get(flight.icao24)) ?? reportedPart(flight);
+    const state =
+      part.length > 0 ? motion.place(flight.icao24, part, time) : null;
     if (!state) {
       out.longitude = flight.longitude;
       out.latitude = flight.latitude;

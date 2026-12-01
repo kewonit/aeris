@@ -84,12 +84,34 @@ test("an aircraft is drawn on its trail's newest part, at the playback time", ()
   assert.ok(Math.abs(drawn.trueTrack! - 90) < 1e-9);
 });
 
-test("an aircraft with no trail yet is drawn as reported", () => {
+test("an aircraft with no report time is drawn as reported", () => {
   const reported = flight({ longitude: -121.5, trueTrack: 45 });
   const drawn = drawnAt(new Map(), T0, createTrafficMotion(), [reported]);
   assert.equal(drawn.longitude, -121.5);
   assert.equal(drawn.trueTrack, 45);
   assert.notEqual(drawn, reported);
+});
+
+test("a new aircraft is drawn where its trail will put it, before the trail has it", () => {
+  const reported = flight({
+    provenance: {
+      responseTime: T0 + 500,
+      observationTime: T0,
+      positionAgeSeconds: 0.5,
+      contributingSources: [],
+      positionProvider: "adsb.lol",
+    },
+  });
+  const motion = createTrafficMotion();
+  // Drawn 8 s behind its report: back along its track, at its speed.
+  const early = drawnAt(new Map(), T0 - 8_000, motion, [reported]);
+  assert.ok(Math.abs(metres(early, { lng: -122, lat: LAT }) - 230 * 8) < 1);
+  assert.ok(early.longitude! < -122);
+
+  // A frame later the trail has the same report: no jump.
+  const tracks = new Map([["abc123", trackOf([[sample(0)]])]]);
+  const later = drawnAt(tracks, T0 - 8_000 + 33, motion, [reported]);
+  assert.ok(Math.abs(metres(later, { lng: early.longitude!, lat: early.latitude! }) - 230 * 0.033) < 0.1);
 });
 
 test("an aircraft without a position is passed through untouched", () => {

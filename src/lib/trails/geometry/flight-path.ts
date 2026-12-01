@@ -31,9 +31,15 @@ const TRACK_TRUST_MAX_OFF_COS = Math.cos(60 * RADIANS);
  */
 const TANGENT_MIN_SHARE = 0.75;
 const TANGENT_MAX_SHARE = 1.33;
-/** Closer than this, or slower at both ends, the move is a straight line. */
+/**
+ * Closer than this, or slower than this at both ends, the aircraft is all
+ * but standing still: it moves in a straight line and keeps pointing the
+ * way it last moved, rather than turning with the scatter of positions. A
+ * hovering helicopter's positions scatter by metres each report.
+ */
 const STILL_METERS = 3;
 const STILL_SPEED_MPS = 3;
+const HOVER_SPEED_MPS = 5;
 /**
  * Heights this close are one level, stepped only by altitude coding (25 ft
  * at best): the segment eases between them rather than bobbing to a climb.
@@ -151,6 +157,8 @@ function metersPerLng(lat: number): number {
 type Segment = {
   a: TrailSample;
   b: TrailSample;
+  /** All but standing still, so the move says nothing of its heading. */
+  still: boolean;
   /** Seconds from a to b. */
   seconds: number;
   /** Metres per degree of longitude at a, the segment's own frame. */
@@ -174,6 +182,7 @@ type Segment = {
 const scratchSegment: Segment = {
   a: null as unknown as TrailSample,
   b: null as unknown as TrailSample,
+  still: false,
   seconds: 1,
   kx: METERS_PER_DEGREE,
   bx: 0,
@@ -290,12 +299,15 @@ function segmentOf(
   out.alt1 = finite(b.alt) ? b.alt : out.alt0;
 
   const chord = Math.hypot(out.bx, out.by);
+  const stillSpeed =
+    a.onGround && b.onGround ? STILL_SPEED_MPS : HOVER_SPEED_MPS;
   const still =
     chord < STILL_METERS ||
     (finite(a.speed) &&
       finite(b.speed) &&
-      a.speed < STILL_SPEED_MPS &&
-      b.speed < STILL_SPEED_MPS);
+      a.speed < stillSpeed &&
+      b.speed < stillSpeed);
+  out.still = still;
   if (still) {
     // Equal tangents along the chord make the cubic a straight line.
     out.m0x = out.m1x = out.bx;
@@ -354,15 +366,10 @@ function evaluateSegment(segment: Segment, u: number, out: PathState): void {
   out.lng = wrapLng(a.lng + x / segment.kx);
   out.lat = a.lat + y / METERS_PER_DEGREE;
   const speed = Math.hypot(vx, vy);
+  const moving = speed >= STANDING_SPEED_MPS && !segment.still;
   out.speed = speed;
-  out.heading =
-    speed >= STANDING_SPEED_MPS
-      ? wrapDegrees(Math.atan2(vx, vy) / RADIANS)
-      : null;
-  out.turnRate =
-    speed >= STANDING_SPEED_MPS
-      ? ((vy * ax - vx * ay) / (speed * speed)) / RADIANS
-      : 0;
+  out.heading = moving ? wrapDegrees(Math.atan2(vx, vy) / RADIANS) : null;
+  out.turnRate = moving ? ((vy * ax - vx * ay) / (speed * speed)) / RADIANS : 0;
 
   const { alt0, alt1, r0, r1 } = segment;
   if (alt0 === null || alt1 === null) {
@@ -533,7 +540,8 @@ function endState(samples: readonly TrailSample[], out: Start): Start {
     const state = scratchState;
     evaluateSegment(segment, 1, state);
     out.heading = state.heading;
-    out.speed = state.speed;
+    // Standing still, it stays where it is rather than drifting on.
+    out.speed = segment.still ? 0 : state.speed;
     out.climb = last.onGround ? 0 : state.climb;
     out.turnRate = reportedTurnRate(samples[samples.length - 2], last);
     if (out.alt === null) out.alt = state.alt;
@@ -560,7 +568,7 @@ function firstState(samples: readonly TrailSample[], out: Start): Start {
     const state = scratchState;
     evaluateSegment(segment, 0, state);
     out.heading = state.heading;
-    out.speed = state.speed;
+    out.speed = segment.still ? 0 : state.speed;
     out.climb = first.onGround ? 0 : state.climb;
     if (out.alt === null) out.alt = state.alt;
   } else {
