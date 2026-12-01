@@ -681,6 +681,11 @@ export const CHANGELOG: {
     date: "Nov 16, 2026",
     entries: [
       {
+        title: "Live ATC radio",
+        description:
+          "Aeris now has a radio at /atc: listen to air traffic control live from nearly 580 towers in 65 countries, over the live map of the traffic around each one. Pick a tower by country, from the popular ones or on a map of every tower, or press / to search. Streams start in a second or two instead of up to half a minute, on the map's ATC player too.",
+      },
+      {
         title: "Realistic motion",
         description:
           "Aircraft are drawn a few seconds behind the feed, on the path through their reports: they fly at their reported speed, turn as gently as real aircraft do, and climb and level off without steps. A late report no longer parks traffic in mid-air or sends it racing to catch up: it flies on, turning no faster than it could, and eases onto the new report. New aircraft move from the moment they appear, and an aircraft never flies or points backwards.",
@@ -738,7 +743,7 @@ export const CHANGELOG: {
       {
         title: "Fixes",
         description:
-          "The airport board no longer lists aircraft passing high overhead as arrivals. Opening an aircraft moves the camera straight to it. The map's credits name the map and the flight feed in use, and the map meets the sidebar cleanly at its corners. Analytics loads after the map, so flights appear sooner. On the Satellite map, aircraft are drawn solid with a dark outline, so they stand out from the ground. Aeris now runs on Next.js 16.4.6, deck.gl 9.4 and MapLibre 6.20, which closes a security hole in MapLibre's handling of map credits.",
+          "The airspace and weather radar overlays load again. The airport board no longer lists aircraft passing high overhead as arrivals, or steep departures as overflights. Opening an aircraft moves the camera straight to it, and double-clicking one opens it and zooms in. In search, Enter looks up what you typed and × clears the results. The map's credits name the map and the flight feed in use, and the map meets the sidebar cleanly at its corners. Analytics loads after the map, so flights appear sooner. On the Satellite map, aircraft are drawn solid with a dark outline, so they stand out from the ground. Aeris now runs on Next.js 16.4.6, deck.gl 9.4 and MapLibre 6.20, which closes a security hole in MapLibre's handling of map credits.",
       },
     ],
   },
