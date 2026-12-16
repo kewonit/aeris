@@ -681,6 +681,11 @@ export const CHANGELOG: {
     date: "Nov 16, 2026",
     entries: [
       {
+        title: "Radar scope",
+        description:
+          "Watch any airport the way an approach controller does, at /scope: black glass with range rings, runways and their extended centrelines, navaids, and every aircraft as a target with history dots and a data block of callsign, altitude and speed. Switch between a US terminal scope and a European en-route display, select a flight by clicking it or typing its callsign, measure range and bearing, and listen to the airport's controllers while you watch. It is public ADS-B data a few seconds behind, not radar, so it is not for navigation.",
+      },
+      {
         title: "Live ATC radio",
         description:
           "Aeris now has a radio at /atc: listen to air traffic control live from nearly 580 towers in 65 countries, over the live map of the traffic around each one. Pick a tower by country, from the popular ones or on a map of every tower, or press / to search. Streams start in a second or two instead of up to half a minute, on the map's ATC player too.",
@@ -1171,7 +1176,11 @@ export function AboutContent() {
               Live ATC radio
             </Link>{" "}
             plays air traffic control from towers around the world over the
-            traffic around them.
+            traffic around them, and the{" "}
+            <Link href="/scope" className="text-muted-foreground underline decoration-foreground/20 underline-offset-2 hover:text-foreground transition-colors">
+              radar scope
+            </Link>{" "}
+            shows any airport&apos;s traffic the way a controller sees it.
           </p>
         </div>
 
