@@ -15,6 +15,7 @@ import {
   ChevronDown,
   ChevronLeft,
   Play,
+  Radar,
   RotateCcw,
   Square,
   X,
@@ -30,6 +31,7 @@ import type { Settings } from "@/hooks/use-settings";
 import { airportToCity } from "@/lib/airport-city";
 import type { AtcFeed, AtcStreamStatus } from "@/lib/atc-types";
 import { atcTowerPath, atcTowerTitle } from "@/lib/atc-seo";
+import { scopePath } from "@/lib/scope/seo";
 import { SITE_NAME } from "@/lib/seo";
 import { TowerSheet } from "./tower-sheet";
 import type { AtcAirport, AtcCountry } from "./types";
@@ -417,7 +419,21 @@ export function AtcRadio({
             Aeris
           </Pill>
         </Link>
-        <OutboundLink />
+        {/* The same airport on a controller's radar scope; the radio keeps
+            playing only within a page, so this is a plain navigation. */}
+        <div className="flex items-center gap-2">
+          <Link
+            href={scopePath(airport.iata)}
+            className="group pointer-events-auto"
+            aria-label={`${airport.iata} on the radar scope`}
+          >
+            <Pill className="gap-1.5 px-3.5">
+              <Radar className="size-4 text-muted-foreground" aria-hidden="true" />
+              Scope
+            </Pill>
+          </Link>
+          <OutboundLink />
+        </div>
       </nav>
 
       <motion.section
