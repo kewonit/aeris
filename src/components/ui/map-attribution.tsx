@@ -12,6 +12,8 @@ type MapAttributionProps = {
   showWeatherRadar?: boolean;
   /** The provider the live map's aircraft currently come from. */
   flightSource?: string | null;
+  /** The radar scope's coastline and borders are drawn (styleId "scope"). */
+  showGeography?: boolean;
   /** Stay folded to the info button until it's tapped, at every width. */
   startCollapsed?: boolean;
 };
@@ -23,6 +25,7 @@ export function MapAttribution({
   showAirspace,
   showWeatherRadar,
   flightSource,
+  showGeography,
   startCollapsed = false,
 }: MapAttributionProps) {
   const [expanded, setExpanded] = useState(false);
@@ -30,6 +33,7 @@ export function MapAttribution({
     showAirspace,
     showWeatherRadar,
     flightSource,
+    showGeography,
   });
   const containerRef = useRef<HTMLDivElement>(null);
 

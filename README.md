@@ -134,6 +134,17 @@ pnpm test:data
 
 A workflow rebuilds the snapshot every Monday and opens a draft PR when it changes. [NOTICE.md](public/data/aviation/NOTICE.md) lists the source licenses.
 
+## Radar Scope
+
+`/scope/<iata>` shows an airport's live traffic the way a controller's radar scope does, in a US approach style after STARS or a European en-route one. Pick an aircraft for its details in plain words. It is drawn from public ADS-B data a few seconds behind real time: it is not radar and not for navigation.
+
+The video map comes from `public/data/scope`, built from [OurAirports](https://ourairports.com/data/) runways and navaids worldwide and FAA NASR fixes and airways (United States only), both public domain. Data is split into 4° cells, so a scope loads a few small files.
+
+```bash
+pnpm data:scope         # download both sources and rebuild the video map data
+pnpm data:scope:check   # check the committed files against the manifest
+```
+
 ## License
 
 AGPL-3.0

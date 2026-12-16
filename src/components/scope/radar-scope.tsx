@@ -1,0 +1,665 @@
+"use client";
+
+// Scope lettering is typed in capitals, as real consoles are; no class does it.
+
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+} from "react";
+import dynamic from "next/dynamic";
+import { useFlights } from "@/hooks/use-flights";
+import { useTrailSystem } from "@/hooks/use-trail-system";
+import { useAtcStream } from "@/hooks/use-atc-stream";
+import { useRouteInfo } from "@/hooks/use-route-info";
+import { useScopeSettings } from "@/hooks/use-scope-settings";
+import { useScopeVideoMap } from "@/hooks/use-scope-video-map";
+import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
+import { useMetar } from "@/components/ui/airport-info-card/use-airport-data";
+import type { City } from "@/lib/cities";
+import { paletteCssVars, SCOPE_PALETTES, scopePalette } from "@/lib/scope/palette";
+import { scopeKeyAction } from "@/lib/scope/keys";
+import { parsePreviewCommand } from "@/lib/scope/preview";
+import { PTL_STEPS, queryRadiusNm, stepIn, stepRange } from "@/lib/scope/settings";
+import { scopeDocumentTitle, scopePath } from "@/lib/scope/seo";
+import {
+  describeAlert,
+  describeEmergency,
+  describeScope,
+  describeTarget,
+  spokenName,
+} from "@/lib/scope/describe";
+import { bearingDeg, distanceNm } from "@/lib/scope/geo";
+import { commLabel, toAtcFeed } from "@/lib/scope/comm";
+import { typeNameForCode } from "@/lib/scope/type-names";
+import { emergencyAlertId } from "@/lib/scope/ssa";
+import type {
+  RblEnd,
+  ScopeAirport,
+  ScopeMapHandle,
+  ScopePick,
+  ScopeRbl,
+  LeaderDirection,
+  ScopeSweep,
+  ScopeTarget,
+} from "@/lib/scope/types";
+import { scopeMono } from "./scope-font";
+import { Dcb, type DcbMenu, type DcbPanel } from "./chrome/dcb";
+import { Ssa } from "./chrome/ssa";
+import { AlertList } from "./chrome/alert-list";
+import { PreviewArea, type PreviewAreaHandle } from "./chrome/preview-area";
+import { FlightStrip } from "./chrome/flight-strip";
+import { LiveRegion } from "./chrome/live-region";
+import { ScopeCredits } from "./chrome/scope-credits";
+import { markScopeKeySeen, ScopeKey, useScopeKeySeen } from "./chrome/scope-key";
+
+// MapLibre and the canvas engine only run in the browser.
+const ScopeMap = dynamic(() => import("./scope-map"), { ssr: false });
+const ScopeCanvas = dynamic(() => import("./scope-canvas"), { ssr: false });
+// Panels load when first opened: most visits never open them.
+const CommPanel = dynamic(() => import("./chrome/comm-panel").then((m) => m.CommPanel));
+const SitePanel = dynamic(() => import("./chrome/site-panel").then((m) => m.SitePanel));
+const HelpSheet = dynamic(() => import("./chrome/help-sheet").then((m) => m.HelpSheet));
+
+// The page re-renders on every sweep; these only need to when their own props change.
+const MemoDcb = memo(Dcb);
+const MemoScopeCredits = memo(ScopeCredits);
+
+const EMPTY_RBL: ScopeRbl = { lines: [], pending: null, armed: false };
+const METAR_REFRESH_MS = 10 * 60_000;
+
+type ScopeLeaderCommand = { id: string; dir: "auto" | LeaderDirection; seq: number };
+
+/** A range and bearing line in words, for the screen reader. */
+function describeRbl(from: RblEnd, to: RblEnd, targets: readonly ScopeTarget[]): string | null {
+  const resolve = (end: RblEnd) => {
+    if (end.kind === "point") return { lat: end.lat, lng: end.lng, name: "a point" };
+    const t = targets.find((target) => target.id === end.id);
+    return t ? { lat: t.lat, lng: t.lng, name: spokenName(t) } : null;
+  };
+  const a = resolve(from);
+  const b = resolve(to);
+  if (!a || !b) return null;
+  const nm = distanceNm(a.lat, a.lng, b.lat, b.lng);
+  const brg = Math.round(bearingDeg(a.lat, a.lng, b.lat, b.lng)) % 360 || 360;
+  return `From ${a.name} to ${b.name}: bearing ${String(brg).padStart(3, "0")}, ${nm.toFixed(1)} nautical miles.`;
+}
+
+function subscribeOnline(onChange: () => void) {
+  window.addEventListener("online", onChange);
+  window.addEventListener("offline", onChange);
+  return () => {
+    window.removeEventListener("online", onChange);
+    window.removeEventListener("offline", onChange);
+  };
+}
+
+/**
+ * The radar scope: a controller's display of the live traffic around one
+ * airport. The map draws the video map, the canvas the targets, and the
+ * controls sit over both. Everything here is wiring; each part lives in
+ * its own module.
+ */
+export function RadarScope({
+  airport: initialAirport,
+  featured,
+  airspaceAvailable,
+}: {
+  airport: ScopeAirport;
+  featured: { iata: string; city: string }[];
+  airspaceAvailable: boolean;
+}) {
+  const [airport, setAirport] = useState(initialAirport);
+  const { preset, settings, update, setPreset } = useScopeSettings();
+  const reducedMotion = usePrefersReducedMotion();
+  const online = useSyncExternalStore(
+    subscribeOnline,
+    () => navigator.onLine,
+    () => true,
+  );
+
+  /* ── Data ─────────────────────────────────────────────────────────── */
+
+  // The live query reaches past the screen's corners, in a few steps so
+  // zooming does not refetch on every notch.
+  const radiusNm = queryRadiusNm(settings.range);
+  const city = useMemo<City>(
+    () => ({
+      id: airport.iata.toLowerCase(),
+      name: airport.city,
+      country: airport.country,
+      iata: airport.iata,
+      coordinates: [airport.lng, airport.lat],
+      radius: radiusNm / 60,
+    }),
+    [airport, radiusNm],
+  );
+  const { flights, loading, rateLimited, retryIn, source, shownSource } = useFlights(city);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const { trails } = useTrailSystem({ flights, selectedIcao24: null, historyEnabled: false });
+  const videoMap = useScopeVideoMap({ lat: airport.lat, lng: airport.lng }, settings.range);
+  const { metar } = useMetar(airport.icao || null, { refreshMs: METAR_REFRESH_MS });
+  const atc = useAtcStream();
+
+  const palette = useMemo(() => scopePalette(preset, settings.brite), [preset, settings.brite]);
+  const rootStyle = useMemo(
+    () => ({ ...paletteCssVars(palette, SCOPE_PALETTES[preset]) }) as CSSProperties,
+    [palette, preset],
+  );
+  const runwayHeadings = useMemo(
+    () =>
+      airport.runways.flatMap((r) =>
+        [r.le_heading_degT, r.he_heading_degT].filter((h): h is number => h !== null),
+      ),
+    [airport.runways],
+  );
+  const canvasAirport = useMemo(
+    () => ({
+      lat: airport.lat,
+      lng: airport.lng,
+      elevationFt: airport.elevationFt,
+      runwayHeadings,
+    }),
+    [airport.lat, airport.lng, airport.elevationFt, runwayHeadings],
+  );
+  const mapAirport = useMemo(
+    () => ({ lat: airport.lat, lng: airport.lng, icao: airport.icao, iata: airport.iata }),
+    [airport.lat, airport.lng, airport.icao, airport.iata],
+  );
+  const availability = useMemo(
+    () => ({
+      fix: videoMap.fixes.length > 0,
+      nav: videoMap.navaids.length > 0,
+      awy: videoMap.airways.length > 0,
+    }),
+    [videoMap],
+  );
+
+  /* ── Scope state ──────────────────────────────────────────────────── */
+
+  const [map, setMap] = useState<ScopeMapHandle | null>(null);
+  const [offCentre, setOffCentre] = useState(false);
+  const [sweep, setSweep] = useState<ScopeSweep | null>(null);
+  const [rbl, setRbl] = useState<ScopeRbl>(EMPTY_RBL);
+  const [leaderCommand, setLeaderCommand] = useState<ScopeLeaderCommand | null>(null);
+  const rblIdRef = useRef(0);
+  const [acked, setAcked] = useState<ReadonlySet<string>>(() => new Set());
+  const [menu, setMenu] = useState<DcbMenu | null>(null);
+  const [panel, setPanel] = useState<DcbPanel | null>(null);
+  const [response, setResponse] = useState<string | null>(null);
+  const [siteStatus, setSiteStatus] = useState<string | null>(null);
+  const [epoch, setEpoch] = useState(0);
+  const [announce, setAnnounce] = useState({ message: "", alert: "" });
+  const previewRef = useRef<PreviewAreaHandle>(null);
+  const seenAlertsRef = useRef<ReadonlySet<string>>(new Set());
+
+  const targets = useMemo(() => sweep?.targets ?? [], [sweep]);
+  // The key goes for good once an aircraft is picked or HELP is opened.
+  const keySeen = useScopeKeySeen();
+  useEffect(() => {
+    if (!keySeen && (selectedId !== null || panel === "help")) markScopeKeySeen();
+  }, [keySeen, selectedId, panel]);
+
+  const selectedTarget = useMemo(
+    () => (selectedId ? (targets.find((t) => t.id === selectedId) ?? null) : null),
+    [targets, selectedId],
+  );
+  const selectedFlight = useMemo(
+    () => (selectedId ? (flights.find((f) => f.icao24 === selectedId) ?? null) : null),
+    [flights, selectedId],
+  );
+  const routeInfo = useRouteInfo(selectedFlight);
+  const route = useMemo(
+    () =>
+      routeInfo.origin || routeInfo.destination
+        ? {
+            origin: routeInfo.origin?.iata || routeInfo.origin?.icao || null,
+            destination: routeInfo.destination?.iata || routeInfo.destination?.icao || null,
+          }
+        : null,
+    [routeInfo.origin, routeInfo.destination],
+  );
+
+  const feeds = useMemo(() => airport.feeds.map(toAtcFeed), [airport.feeds]);
+  const comm = useMemo(
+    () => ({ label: commLabel(atc, airport.feeds), available: airport.feeds.length > 0 }),
+    [atc, airport.feeds],
+  );
+
+  /* ── Selection and tools ──────────────────────────────────────────── */
+
+  const select = useCallback(
+    (id: string | null) => {
+      setSelectedId(id);
+      if (!id) return;
+      const target = targets.find((t) => t.id === id);
+      if (target) {
+        setAnnounce((a) => ({ ...a, message: describeTarget(target, airport.iata, typeNameForCode(target.typeCode)) }));
+      }
+      // Selecting an aircraft acknowledges its alerts, as a controller's
+      // click on a blinking block does.
+      const alertIds = (sweep?.alerts ?? [])
+        .filter((alert) => alert.a === id || alert.b === id)
+        .map((alert) => alert.id);
+      setAcked((prev) => {
+        const next = new Set(prev);
+        if (target?.emergency) next.add(emergencyAlertId(id, target.emergency));
+        for (const alertId of alertIds) next.add(alertId);
+        return next;
+      });
+    },
+    [targets, sweep, airport.iata],
+  );
+
+  const addRblEnd = useCallback(
+    (end: RblEnd) => {
+      if (!rbl.pending) {
+        setRbl({ ...rbl, pending: end });
+        return;
+      }
+      rblIdRef.current += 1;
+      const line = { id: rblIdRef.current, from: rbl.pending, to: end };
+      setRbl({ lines: [...rbl.lines, line], pending: null, armed: false });
+      // The readout is drawn on the canvas; say it too.
+      const words = describeRbl(line.from, line.to, targets);
+      if (words) setAnnounce((a) => ({ ...a, message: words }));
+    },
+    [rbl, targets],
+  );
+
+  const handlePick = useCallback(
+    (pick: ScopePick) => {
+      if (rbl.armed) {
+        addRblEnd(
+          pick.targetId
+            ? { kind: "target", id: pick.targetId }
+            : { kind: "point", lng: pick.lngLat.lng, lat: pick.lngLat.lat },
+        );
+        return;
+      }
+      if (pick.targetId) {
+        select(pick.targetId === selectedId && !pick.double ? null : pick.targetId);
+        return;
+      }
+      if (pick.double) map?.recentre();
+      else setSelectedId(null);
+    },
+    [rbl.armed, addRblEnd, select, selectedId, map],
+  );
+
+  const handleSweep = useCallback(
+    (next: ScopeSweep) => {
+      // An empty scope stays empty: nothing on the page needs to change.
+      setSweep((prev) =>
+        prev && prev.targets.length === 0 && next.targets.length === 0 && next.alerts.length === 0
+          ? prev
+          : next,
+      );
+      // Announce conflict alerts and emergencies once, when they first appear.
+      const emergencies = next.targets.filter((t) => t.emergency);
+      const ids = new Set([
+        ...next.alerts.map((a) => a.id),
+        ...emergencies.map((t) => emergencyAlertId(t.id, t.emergency!)),
+      ]);
+      const freshAlert = next.alerts.find((a) => !seenAlertsRef.current.has(a.id));
+      const freshEmergency = emergencies.find(
+        (t) => !seenAlertsRef.current.has(emergencyAlertId(t.id, t.emergency!)),
+      );
+      seenAlertsRef.current = ids;
+      // An acknowledgement lasts as long as its alert: a pair that alerts
+      // again later, or a second emergency, comes up blinking.
+      setAcked((prev) => {
+        if (prev.size === 0) return prev;
+        const kept = new Set([...prev].filter((id) => ids.has(id)));
+        return kept.size === prev.size ? prev : kept;
+      });
+      const words = freshEmergency
+        ? describeEmergency(freshEmergency)
+        : freshAlert
+          ? describeAlert(freshAlert, next.targets)
+          : null;
+      if (words) setAnnounce((prev) => ({ ...prev, alert: words }));
+    },
+    [],
+  );
+
+  const handleAck = useCallback((alertId: string) => {
+    setAcked((prev) => new Set(prev).add(alertId));
+  }, []);
+
+  const handleSubmit = useCallback(
+    (text: string) => {
+      const result = parsePreviewCommand(text, targets, { selectedId });
+      if (result.kind === "select" && rbl.armed) {
+        // With the range and bearing line armed, a typed aircraft is its next end.
+        addRblEnd({ kind: "target", id: result.id });
+        setResponse(null);
+      } else if (result.kind === "select") {
+        select(result.id);
+        setResponse(null);
+      } else if (result.kind === "leader" && selectedId) {
+        // With an aircraft selected, the digit turns its label alone.
+        setLeaderCommand((prev) => ({ id: selectedId, dir: result.dir, seq: (prev?.seq ?? 0) + 1 }));
+        setResponse(null);
+      } else if (result.kind === "leader") {
+        update("leaderDir", result.dir);
+        setResponse(null);
+      } else {
+        setResponse(result.message || null);
+      }
+    },
+    [targets, selectedId, select, update, rbl.armed, addRblEnd],
+  );
+
+  const toggleRadio = useCallback(() => {
+    if (atc.status === "playing" || atc.status === "loading") {
+      atc.stop();
+      return;
+    }
+    if (atc.status === "blocked") {
+      atc.resume();
+      return;
+    }
+    const feed = atc.feed ?? feeds[0];
+    if (feed) atc.play(feed);
+  }, [atc, feeds]);
+
+  const cycleTarget = useCallback(
+    (dir: 1 | -1) => {
+      const list = targets.filter((t) => !t.filtered || t.id === selectedId);
+      if (list.length === 0) return;
+      const order = [...list].sort((a, b) => a.distanceNm - b.distanceNm);
+      const at = order.findIndex((t) => t.id === selectedId);
+      const next = at < 0 ? (dir > 0 ? 0 : order.length - 1) : (at + dir + order.length) % order.length;
+      select(order[next].id);
+    },
+    [targets, selectedId, select],
+  );
+
+  const escape = useCallback(() => {
+    if (panel) setPanel(null);
+    else if (menu) setMenu(null);
+    else if (rbl.armed || rbl.pending) setRbl((prev) => ({ ...prev, armed: false, pending: null }));
+    else if (response) setResponse(null);
+    else setSelectedId(null);
+  }, [panel, menu, rbl.armed, rbl.pending, response]);
+
+  /* ── Site ─────────────────────────────────────────────────────────── */
+
+  // Only the last site asked for may land: an earlier answer arriving late is dropped.
+  const siteRequestRef = useRef<AbortController | null>(null);
+  useEffect(() => () => siteRequestRef.current?.abort(), []);
+
+  const switchSite = useCallback(
+    async (iata: string) => {
+      const code = iata.trim().toUpperCase();
+      siteRequestRef.current?.abort();
+      siteRequestRef.current = null;
+      if (code === airport.iata) {
+        setSiteStatus(null);
+        setPanel(null);
+        return;
+      }
+      const request = new AbortController();
+      siteRequestRef.current = request;
+      setSiteStatus("LOADING …");
+      try {
+        const res = await fetch(`/api/scope/airport?code=${encodeURIComponent(code)}`, {
+          signal: request.signal,
+        });
+        if (request.signal.aborted) return;
+        if (!res.ok) {
+          setSiteStatus("NO SCOPE FOR THAT AIRPORT");
+          return;
+        }
+        const next = (await res.json()) as ScopeAirport;
+        if (request.signal.aborted) return;
+        siteRequestRef.current = null;
+        setAirport(next);
+        setSelectedId(null);
+        setSweep(null);
+        setRbl(EMPTY_RBL);
+        setAcked(new Set());
+        setResponse(null);
+        setSiteStatus(null);
+        setPanel(null);
+        setEpoch((e) => e + 1);
+        // The radio keeps playing: this is the same page with a new centre.
+        window.history.replaceState(
+          window.history.state,
+          "",
+          `${scopePath(next.iata)}${window.location.search}`,
+        );
+        document.title = scopeDocumentTitle(next);
+      } catch {
+        if (!request.signal.aborted) setSiteStatus("LOAD FAILED");
+      }
+    },
+    [airport.iata],
+  );
+
+  /* ── Keyboard ─────────────────────────────────────────────────────── */
+
+  const onKey = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented) return;
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const inEditable =
+      !!target &&
+      (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA");
+    // Other fields (the site search) type freely; only Escape reaches the scope.
+    if (inEditable && !target?.closest(".scope-preview") && event.key !== "Escape") return;
+    const onControl =
+      !!target && !inEditable && !!target.closest("button, a, [role='spinbutton']");
+    const action = scopeKeyAction({
+      key: event.key,
+      shiftKey: event.shiftKey,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      altKey: event.altKey,
+      inEditable,
+      onControl,
+    });
+    if (!action) return;
+    switch (action.type) {
+      case "type":
+        // Focus moves before the key lands, so the letter types into the
+        // preview area as a controller's keyboard would.
+        if (panel === "site") return;
+        previewRef.current?.focus();
+        return;
+      case "escape":
+        escape();
+        break;
+      case "radio":
+        toggleRadio();
+        break;
+      case "range":
+        update("range", stepRange(settings.range, action.dir, action.fine));
+        break;
+      case "cycle":
+        cycleTarget(action.dir);
+        break;
+      case "ptl":
+        update("ptl", stepIn(PTL_STEPS[preset], settings.ptl, action.dir));
+        break;
+      case "pan":
+        map?.panBy(action.dx, action.dy);
+        break;
+      case "recentre":
+        map?.recentre();
+        break;
+      case "rbl":
+        setRbl((prev) => ({ ...prev, armed: true }));
+        break;
+      case "site":
+        setPanel("site");
+        break;
+      case "help":
+        setPanel("help");
+        break;
+    }
+    event.preventDefault();
+  });
+
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => onKey(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
+
+  /* ── Render ───────────────────────────────────────────────────────── */
+
+  const recentre = useCallback(() => map?.recentre(), [map]);
+  const armRbl = useCallback(() => setRbl((prev) => ({ ...prev, armed: true })), []);
+  const clearRbl = useCallback(() => setRbl(EMPTY_RBL), []);
+  const rangeChange = useCallback((range: number) => update("range", range), [update]);
+  const rblSummary = useMemo(
+    () => ({ count: rbl.lines.length, armed: rbl.armed }),
+    [rbl.lines.length, rbl.armed],
+  );
+
+  const shownCount = targets.filter((t) => !t.filtered).length;
+  const ariaLabel = describeScope(shownCount, settings.range, airport.iata);
+  const armedHint = rbl.armed ? (rbl.pending ? "MEASURE: PICK THE SECOND POINT" : "MEASURE: PICK THE FIRST POINT") : null;
+  const featuredSites = useMemo(() => featured, [featured]);
+
+  return (
+    <main
+      className={`scope-root scope-text fixed inset-0 flex flex-col overflow-hidden ${scopeMono.variable}`}
+      data-preset={preset}
+      style={rootStyle}
+      aria-label={`${airport.iata} radar scope`}
+    >
+      <h1 className="sr-only">{scopeDocumentTitle(airport)}</h1>
+      <MemoDcb
+        preset={preset}
+        settings={settings}
+        siteIata={airport.iata}
+        backHref={`/city/${airport.iata.toLowerCase()}`}
+        airspaceAvailable={airspaceAvailable}
+        availability={availability}
+        offCentre={offCentre}
+        rbl={rblSummary}
+        comm={comm}
+        menu={menu}
+        onMenu={setMenu}
+        panel={panel}
+        onPanel={setPanel}
+        onUpdate={update}
+        onPreset={setPreset}
+        onRecentre={recentre}
+        onRblArm={armRbl}
+        onRblClear={clearRbl}
+      />
+
+      <div className="relative min-h-0 flex-1">
+        <ScopeMap
+          airport={mapAirport}
+          settings={settings}
+          palette={palette}
+          data={videoMap}
+          airspaceAvailable={airspaceAvailable}
+          onReady={setMap}
+          onRangeChange={rangeChange}
+          onOffCentreChange={setOffCentre}
+          className="absolute inset-0"
+        />
+        <ScopeCanvas
+          map={map}
+          flights={flights}
+          trails={trails}
+          preset={preset}
+          settings={settings}
+          palette={palette}
+          airport={canvasAirport}
+          selectedId={selectedId}
+          rbl={rbl}
+          ackedAlertIds={acked}
+          fontFamily={scopeMono.style.fontFamily}
+          reducedMotion={reducedMotion}
+          epoch={epoch}
+          ariaLabel={ariaLabel}
+          leaderCommand={leaderCommand}
+          onPick={handlePick}
+          onSweep={handleSweep}
+        />
+
+        <div className="scope-west">
+          <Ssa
+            preset={preset}
+            airport={airport}
+            settings={settings}
+            sweep={sweep}
+            feed={{
+              source: shownSource ?? source,
+              loading,
+              rateLimited,
+              retryIn,
+              online,
+              total: flights.length,
+            }}
+            altimeterHpa={metar?.altim ?? null}
+          />
+          <PreviewArea
+            ref={previewRef}
+            response={response}
+            armedHint={armedHint}
+            onSubmit={handleSubmit}
+            onEscape={escape}
+          />
+          <AlertList
+            preset={preset}
+            alerts={sweep?.alerts ?? []}
+            targets={targets}
+            acked={acked}
+            listSize={settings.listSize}
+            onSelect={select}
+            onAck={handleAck}
+          />
+        </div>
+
+        {!keySeen && !selectedTarget && <ScopeKey preset={preset} onClose={markScopeKeySeen} />}
+
+        {selectedTarget && (
+          <FlightStrip
+            preset={preset}
+            target={selectedTarget}
+            flight={selectedFlight}
+            route={route}
+            siteIata={airport.iata}
+            onClose={() => setSelectedId(null)}
+          />
+        )}
+
+        <MemoScopeCredits
+          showAirspace={settings.maps.airspace && airspaceAvailable}
+          showWeatherRadar={settings.wx}
+          flightSource={shownSource ?? null}
+          showGeography={settings.maps.geo}
+        />
+
+        {panel === "site" && (
+          <SitePanel
+            airport={airport}
+            featured={featuredSites}
+            status={siteStatus}
+            onPick={(iata) => void switchSite(iata)}
+            onClose={() => setPanel(null)}
+          />
+        )}
+        {panel === "comm" && (
+          <CommPanel airport={airport} atc={atc} onClose={() => setPanel(null)} />
+        )}
+        {panel === "help" && <HelpSheet preset={preset} onClose={() => setPanel(null)} />}
+      </div>
+
+      <LiveRegion message={announce.message} alert={announce.alert} />
+    </main>
+  );
+}

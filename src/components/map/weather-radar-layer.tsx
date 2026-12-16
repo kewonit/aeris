@@ -8,37 +8,15 @@ import {
   type AirspaceBounds,
   type CancellationToken,
 } from "@/lib/airspace-style";
+import {
+  fetchLatestRadarFrame,
+  RADAR_REFRESH_MS,
+  radarTileUrl,
+  RAINVIEWER_MAX_ZOOM,
+} from "@/lib/weather-radar-tiles";
 
-const RAINVIEWER_API = "https://api.rainviewer.com/public/weather-maps.json";
-const REFRESH_INTERVAL_MS = 10 * 60_000; // 10 minutes
 const SOURCE_ID = "rainviewer-radar";
 const LAYER_ID = "rainviewer-radar-layer";
-
-// RainViewer tiles are only available up to zoom level 7.
-// MapLibre will over-zoom level 7 tiles for higher zoom levels.
-const RAINVIEWER_MAX_ZOOM = 7;
-
-/**
- * Build tile URL via our server proxy. Absolute URL is required because
- * MapLibre resolves tile URLs inside a Web Worker where relative paths
- * can't be parsed into Requests.
- */
-function proxyTileUrl(frame: string): string {
-  const base = typeof window !== "undefined" ? window.location.origin : "";
-  return `${base}/api/weather-tiles?frame=${frame}&z={z}&x={x}&y={y}`;
-}
-
-/** A frame's id: the last segment of its path, e.g. "eeb611c424e7". */
-export function radarFrameId(frame: RainViewerFrame): string | null {
-  const id = frame.path?.split("/").pop() ?? "";
-  return /^[0-9a-f]{6,32}$/i.test(id) ? id : null;
-}
-
-type RainViewerFrame = { time: number; path: string };
-type RainViewerResponse = {
-  host: string;
-  radar: { past: RainViewerFrame[] };
-};
 
 type WeatherRadarLayerProps = {
   visible: boolean;
@@ -165,18 +143,13 @@ export function WeatherRadarLayer({
       abortRef.current = controller;
 
       try {
-        const res = await fetch(RAINVIEWER_API, { signal: controller.signal });
-        if (!res.ok) return;
-        const data: RainViewerResponse = await res.json();
-        const frames = data.radar?.past;
-        if (!frames || frames.length === 0) return;
+        const latest = await fetchLatestRadarFrame(controller.signal);
 
         // Bail if aborted while parsing or the caller cancelled.
         if (controller.signal.aborted || cancelled?.current) return;
 
-        const latest = radarFrameId(frames[frames.length - 1]);
         if (!latest) return;
-        const tileUrl = proxyTileUrl(latest);
+        const tileUrl = radarTileUrl(latest);
 
         // Skip if same frame already loaded AND the source still exists.
         const source = map.getSource(SOURCE_ID);
@@ -249,7 +222,7 @@ export function WeatherRadarLayer({
     void updateRadarTiles(cancelled);
     intervalRef.current = setInterval(() => {
       if (!cancelled.current) void updateRadarTiles(cancelled);
-    }, REFRESH_INTERVAL_MS);
+    }, RADAR_REFRESH_MS);
 
     return () => {
       cancelled.current = true;
@@ -292,7 +265,7 @@ export function WeatherRadarLayer({
         !map.getSource(SOURCE_ID) &&
         visibleRef.current
       ) {
-        const tileUrl = proxyTileUrl(currentFrameRef.current);
+        const tileUrl = radarTileUrl(currentFrameRef.current);
         addSourceAndLayer(
           map,
           tileUrl,

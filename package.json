@@ -16,7 +16,9 @@
     "data:check": "tsx tools/aviation-data/check.ts",
     "data:models": "tsx tools/optimize-models.ts",
     "data:model-tails": "tsx tools/model-tails.ts",
-    "test:data": "tsx --test \"tools/aviation-data/**/*.test.ts\" \"src/lib/aircraft-registry.test.ts\""
+    "data:scope": "tsx tools/scope-data/build.ts",
+    "data:scope:check": "tsx tools/scope-data/check.ts",
+    "test:data": "tsx --test \"tools/aviation-data/**/*.test.ts\" \"src/lib/aircraft-registry.test.ts\" \"tools/scope-data/**/*.test.ts\""
   },
   "dependencies": {
     "@deck.gl/core": "^9.4.1",

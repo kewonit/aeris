@@ -236,6 +236,10 @@ const FLIGHT_DATA: Record<string, AttributionEntry> = {
 /**
  * The credits the map must show for what is on it: the basemap, the
  * provider the aircraft currently come from, and any overlay that is on.
+ *
+ * "scope" is the radar scope's own map. Its runways, navaids, fixes and
+ * airways are public domain (OurAirports, the FAA) and need no credit; only
+ * the coastline and borders, drawn from CARTO's OpenStreetMap tiles, do.
  */
 export function getAttributions(
   styleId: string,
@@ -244,11 +248,16 @@ export function getAttributions(
     showWeatherRadar?: boolean;
     /** The live map's current provider id, if any. */
     flightSource?: string | null;
+    /** The scope's coastline and borders are drawn. */
+    showGeography?: boolean;
   },
 ): AttributionEntry[] {
   const credits: AttributionEntry[] = [];
 
   switch (styleId) {
+    case "scope":
+      if (options?.showGeography) credits.push(OSM, CARTO);
+      break;
     case "dark":
     case "dark-labels":
     case "voyager":
