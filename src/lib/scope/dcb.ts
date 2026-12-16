@@ -170,7 +170,7 @@ const SPINNERS: Record<SpinnerId, SpinnerDef> = {
     speak: (v) => `Range, ${Math.round(v)} nautical miles`,
   },
   rr: {
-    label: "RR",
+    label: "RINGS",
     name: "Range rings",
     get: (s) => s.ringSpacing,
     ...listSpinner(() => RING_STEPS),
@@ -179,97 +179,97 @@ const SPINNERS: Record<SpinnerId, SpinnerDef> = {
     speak: (v) => (v === 0 ? "Range rings, off" : `Range rings, every ${v} nautical miles`),
   },
   history: {
-    label: "HISTORY",
-    name: "History",
+    label: "TRAIL",
+    name: "Trail",
     get: (s) => s.history,
     ...numberSpinner(0, HISTORY_MAX, 1),
     set: (_, value) => ({ key: "history", value }),
     show: (v) => String(v),
-    speak: (v) => (v === 0 ? "History, off" : `History, ${plural(v, "dot", "dots")}`),
+    speak: (v) => (v === 0 ? "Trail, off" : `Trail, ${plural(v, "dot", "dots")}`),
   },
   ptl: {
-    label: "PTL LNTH",
-    name: "Track line length",
+    label: "AHEAD",
+    name: "Line ahead",
     get: (s) => s.ptl,
     ...listSpinner((preset) => PTL_STEPS[preset]),
     set: (_, value) => ({ key: "ptl", value }),
     show: (v) => (v === 0 ? "OFF" : v.toFixed(1)),
-    speak: (v) => (v === 0 ? "Track lines, off" : `Track lines, ${plural(v, "minute", "minutes")}`),
+    speak: (v) => (v === 0 ? "Line ahead, off" : `Line ahead, ${plural(v, "minute", "minutes")}`),
   },
   jring: {
-    label: "J RING",
-    name: "J ring",
+    label: "RING",
+    name: "Ring round the selected aircraft",
     get: (s) => s.jRing,
     ...listSpinner(() => JRING_STEPS),
     set: (_, value) => ({ key: "jRing", value: value as JRingNm }),
     show: (v) => (v === 0 ? "OFF" : String(v)),
-    speak: (v) => (v === 0 ? "J ring, off" : `J ring, ${v} nautical miles`),
+    speak: (v) => (v === 0 ? "Ring, off" : `Ring, ${v} nautical miles`),
   },
   briteMap: briteSpinner("map", "MAP", "Map brightness", true),
-  briteData: briteSpinner("data", "DATA", "Data brightness", false),
-  briteWx: briteSpinner("wx", "WX", "Weather brightness", false),
+  briteData: briteSpinner("data", "LABELS", "Label brightness", false),
+  briteWx: briteSpinner("wx", "WEATHER", "Weather brightness", false),
   ldrDir: {
-    label: "DIR",
-    name: "Leader direction",
+    label: "SIDE",
+    name: "Label side",
     get: (s) => Math.max(0, LEADER_CHOICES.indexOf(s.leaderDir)),
     ...numberSpinner(0, LEADER_CHOICES.length - 1, 1),
     set: (_, value) => ({ key: "leaderDir", value: LEADER_CHOICES[value] }),
     show: (v) => (LEADER_CHOICES[v] === "auto" ? "AUTO" : LEADER_CHOICES[v]),
     speak: (v) => {
       const dir = LEADER_CHOICES[v];
-      return `Leader direction, ${dir === "auto" ? "automatic" : LEADER_NAMES[dir]}`;
+      return `Label side, ${dir === "auto" ? "automatic" : LEADER_NAMES[dir]}`;
     },
     wrap: true,
   },
   ldrLen: {
-    label: "LNTH",
-    name: "Leader length",
+    label: "DISTANCE",
+    name: "Label distance",
     get: (s) => s.leaderLen,
     ...numberSpinner(0, LEADER_LEN_MAX, 1),
     set: (_, value) => ({ key: "leaderLen", value }),
     show: (v) => String(v),
-    speak: (v) => `Leader length, ${v}`,
+    speak: (v) => `Label distance, ${v}`,
   },
   charData: {
-    label: "DATA BLOCKS",
-    name: "Data block size",
+    label: "LABELS",
+    name: "Label size",
     get: (s) => s.charSize,
     ...numberSpinner(0, CHAR_SIZE_MAX, 1),
     set: (_, value) => ({ key: "charSize", value }),
     show: (v) => String(v + 1),
-    speak: (v) => `Data block size, ${v + 1} of ${CHAR_SIZE_MAX + 1}`,
+    speak: (v) => `Label size, ${v + 1} of ${CHAR_SIZE_MAX + 1}`,
   },
   charList: {
-    label: "LISTS",
-    name: "List size",
+    label: "STATUS",
+    name: "Status text size",
     get: (s) => s.listSize,
     ...numberSpinner(0, LIST_SIZE_MAX, 1),
     set: (_, value) => ({ key: "listSize", value: value as 0 | 1 | 2 }),
     show: (v) => String(v + 1),
-    speak: (v) => `List size, ${v + 1} of ${LIST_SIZE_MAX + 1}`,
+    speak: (v) => `Status text size, ${v + 1} of ${LIST_SIZE_MAX + 1}`,
   },
   // The two ends of the altitude filter never cross.
   altLo: {
-    label: "LO",
-    name: "Altitude filter low",
+    label: "FROM",
+    name: "Lowest altitude shown",
     get: (s) => s.altFilter.lo,
     min: () => 0,
     max: (s) => s.altFilter.hi,
     step: (value, dir, fine) => stepBy(value, dir, fine ? 1 : ALT_STEP),
     set: (s, value) => ({ key: "altFilter", value: { lo: value, hi: s.altFilter.hi } }),
     show: formatHundreds,
-    speak: (v) => `Altitude filter low, ${feet(v)}`,
+    speak: (v) => `Lowest altitude shown, ${feet(v)}`,
   },
   altHi: {
-    label: "HI",
-    name: "Altitude filter high",
+    label: "TO",
+    name: "Highest altitude shown",
     get: (s) => s.altFilter.hi,
     min: (s) => s.altFilter.lo,
     max: () => ALT_MAX,
     step: (value, dir, fine) => stepBy(value, dir, fine ? 1 : ALT_STEP),
     set: (s, value) => ({ key: "altFilter", value: { lo: s.altFilter.lo, hi: value } }),
     show: formatHundreds,
-    speak: (v) => `Altitude filter high, ${feet(v)}`,
+    speak: (v) => `Highest altitude shown, ${feet(v)}`,
   },
 };
 
@@ -317,21 +317,21 @@ export function spinnerStep(
 
 /* ── Button values ────────────────────────────────────────────────────── */
 
-/** The ALT FIL button: both ends, "001 240". */
+/** The ALTITUDE button: both ends, "001 240". */
 export function altFilterValue(filter: ScopeSettings["altFilter"]): string {
   return `${formatHundreds(filter.lo)} ${formatHundreds(filter.hi)}`;
 }
 
 export function altFilterText(filter: ScopeSettings["altFilter"]): string {
-  return `Altitude filter, ${feet(filter.lo)} to ${feet(filter.hi)}`;
+  return `Altitudes shown, ${feet(filter.lo)} to ${feet(filter.hi)}`;
 }
 
-/** The LDR button: direction and length, "AUTO 2". */
+/** The LABELS button: side and distance, "AUTO 2". */
 export function leaderValue(settings: Pick<ScopeSettings, "leaderDir" | "leaderLen">): string {
   return `${settings.leaderDir === "auto" ? "AUTO" : settings.leaderDir} ${settings.leaderLen}`;
 }
 
-/** The RBL button: ARMED while picking, else how many lines are drawn. */
+/** The MEASURE button: ARMED while picking, else how many lines are drawn. */
 export function rblValue(rbl: { count: number; armed: boolean }): string {
   if (rbl.armed) return "ARMED";
   return rbl.count > 0 ? String(rbl.count) : "";
@@ -341,8 +341,9 @@ export function onOff(on: boolean): string {
   return on ? "ON" : "OFF";
 }
 
+/** The STYLE button: a US approach scope or a European en-route one. */
 export function modeValue(preset: ScopePresetId): string {
-  return preset === "terminal" ? "TRML" : "ENRT";
+  return preset === "terminal" ? "US" : "EU";
 }
 
 /* ── Which buttons a screen keeps ─────────────────────────────────────── */
@@ -373,7 +374,7 @@ export type DcbButtonKey =
   | "shift"
   | "menu";
 
-/** Every button, in the order STARS lays them out, then SHIFT and MENU. */
+/** Every button, in the order STARS lays them out, then MORE and MENU. */
 export const DCB_BUTTONS: readonly DcbButtonKey[] = [
   "back",
   "range",
@@ -398,7 +399,7 @@ export const DCB_BUTTONS: readonly DcbButtonKey[] = [
   "menu",
 ];
 
-/** The main bar's controls that SHIFT swaps out (1–9). */
+/** The main bar's controls that MORE swaps out (1–9). */
 const MAIN: ReadonlySet<DcbButtonKey> = new Set([
   "range",
   "offcntr",

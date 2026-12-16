@@ -123,24 +123,24 @@ test("a missing altimeter says so", () => {
 });
 
 test("the count shows shown over total only when the filter hides some", () => {
-  assert.equal(formatTargetCount(96, 143), "096/143");
+  assert.equal(formatTargetCount(96, 143), "96/143");
   assert.equal(formatTargetCount(143, 143), "143");
   const all = terminalSsaLines(input({ sweep: { lagMs: 0, targets: [target(), target({ id: "b" })] } }));
-  assert.ok(all.some((line) => ssaLineText(line) === "TGT 002"));
-  assert.ok(terminalSsaLines(input()).some((line) => ssaLineText(line) === "TGT 001/002"));
+  assert.ok(all.some((line) => ssaLineText(line) === "AIRCRAFT 2"));
+  assert.ok(terminalSsaLines(input()).some((line) => ssaLineText(line) === "AIRCRAFT 1/2"));
 });
 
 test("the source line names the provider and says when it is limited or lost", () => {
   assert.equal(providerName("adsb"), "ADSB.LOL");
   assert.equal(providerName("airplanes"), "AIRPLANES.LIVE");
   assert.deepEqual(sourceLine(OK_FEED), { text: "SRC ADSB.LOL OK", tone: "list" });
-  assert.deepEqual(sourceLine({ ...OK_FEED, source: null, loading: true }), { text: "SRC ACQ", tone: "list" });
+  assert.deepEqual(sourceLine({ ...OK_FEED, source: null, loading: true }), { text: "SRC CONNECTING", tone: "list" });
   assert.deepEqual(sourceLine({ ...OK_FEED, rateLimited: true, retryIn: 15 }), {
     text: "SRC LIMITED 15",
     tone: "caution",
   });
-  assert.deepEqual(sourceLine({ ...OK_FEED, source: "none" }), { text: "SRC NA", tone: "alert" });
-  assert.deepEqual(sourceLine({ ...OK_FEED, online: false }), { text: "SRC NA OFFLINE", tone: "alert" });
+  assert.deepEqual(sourceLine({ ...OK_FEED, source: "none" }), { text: "SRC LOST", tone: "alert" });
+  assert.deepEqual(sourceLine({ ...OK_FEED, online: false }), { text: "SRC OFFLINE", tone: "alert" });
 });
 
 test("the terminal status area reads clock, source, range, filter, altimeter, count and delay", () => {
@@ -148,18 +148,18 @@ test("the terminal status area reads clock, source, range, filter, altimeter, co
   assert.deepEqual(lines, [
     "1504/05 29.92",
     "SRC ADSB.LOL OK",
-    "40NM PTL: 1.0 RR 10",
-    "ALT FIL 001 240",
+    "40NM RINGS 10 AHEAD 1.0",
+    "ALT 001-240",
     "JFK 29.92A",
-    "TGT 001/002",
-    "DLY 8S",
+    "AIRCRAFT 1/2",
+    "DELAY 8S",
   ]);
 });
 
 test("conflict alert off is stated, and on says nothing", () => {
   const off = terminalSsaLines(input({ settings: { ...SETTINGS, conflictAlert: false } })).map(ssaLineText);
-  assert.ok(off.includes("CA OFF"));
-  assert.ok(!terminalSsaLines(input()).map(ssaLineText).includes("CA OFF"));
+  assert.ok(off.includes("CONFLICT OFF"));
+  assert.ok(!terminalSsaLines(input()).map(ssaLineText).includes("CONFLICT OFF"));
 });
 
 test("the en-route block leads with QNH and range, then source and level filter", () => {
@@ -168,14 +168,14 @@ test("the en-route block leads with QNH and range, then source and level filter"
   );
   assert.deepEqual(lines.map(ssaLineText), [
     "EGLL Q1013",
-    "RNG 80 RR 20 VEL 1",
-    "SRC ADSB.LOL OK TGT 001/002",
+    "80NM RINGS 20 AHEAD 1.0",
+    "SRC ADSB.LOL OK AIRCRAFT 1/2",
     "LVL 000-600",
-    "DLY 8S",
+    "DELAY 8S",
   ]);
   assert.deepEqual(
     lines.filter((l) => l.keepShort).map(ssaLineText),
-    ["EGLL Q1013", "RNG 80 RR 20 VEL 1"],
+    ["EGLL Q1013", "80NM RINGS 20 AHEAD 1.0"],
   );
 });
 

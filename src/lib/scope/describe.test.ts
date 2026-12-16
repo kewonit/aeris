@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compassWords, describeAlert, describeEmergency, describeScope, describeTarget, spokenName } from "./describe";
+import {
+  compassWords,
+  describeAlert,
+  describeEmergency,
+  describeScope,
+  describeTarget,
+  plainSummary,
+  spokenName,
+} from "./describe";
 import type { ScopeAlert, ScopeTarget } from "./types";
 
 function target(overrides: Partial<ScopeTarget> = {}): ScopeTarget {
@@ -95,4 +103,13 @@ test("bearings read as eight compass points", () => {
   assert.equal(compassWords(359), "north");
   assert.equal(compassWords(135), "south-east");
   assert.equal(compassWords(290), "west");
+});
+
+test("the strip's plain line gives type, altitude, speed and place without the name", () => {
+  const t = target({ altitudeFt: 21_420, trend: -1, groundSpeedKt: 427, distanceNm: 34.2, bearingDeg: 315 });
+  assert.equal(
+    plainSummary(t, "JFK", "Airbus A321neo"),
+    "Airbus A321neo · 21,400 feet, descending · 427 knots · 34 miles north-west of JFK",
+  );
+  assert.equal(plainSummary({ ...t, trend: 0, groundSpeedKt: null }, "JFK"), "21,400 feet · 34 miles north-west of JFK");
 });

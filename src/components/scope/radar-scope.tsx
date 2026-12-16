@@ -37,6 +37,7 @@ import {
 } from "@/lib/scope/describe";
 import { bearingDeg, distanceNm } from "@/lib/scope/geo";
 import { commLabel, toAtcFeed } from "@/lib/scope/comm";
+import { typeNameForCode } from "@/lib/scope/type-names";
 import { emergencyAlertId } from "@/lib/scope/ssa";
 import type {
   RblEnd,
@@ -56,6 +57,7 @@ import { PreviewArea, type PreviewAreaHandle } from "./chrome/preview-area";
 import { FlightStrip } from "./chrome/flight-strip";
 import { LiveRegion } from "./chrome/live-region";
 import { ScopeCredits } from "./chrome/scope-credits";
+import { markScopeKeySeen, ScopeKey, useScopeKeySeen } from "./chrome/scope-key";
 
 // MapLibre and the canvas engine only run in the browser.
 const ScopeMap = dynamic(() => import("./scope-map"), { ssr: false });
@@ -198,6 +200,12 @@ export function RadarScope({
   const seenAlertsRef = useRef<ReadonlySet<string>>(new Set());
 
   const targets = useMemo(() => sweep?.targets ?? [], [sweep]);
+  // The key goes for good once an aircraft is picked or HELP is opened.
+  const keySeen = useScopeKeySeen();
+  useEffect(() => {
+    if (!keySeen && (selectedId !== null || panel === "help")) markScopeKeySeen();
+  }, [keySeen, selectedId, panel]);
+
   const selectedTarget = useMemo(
     () => (selectedId ? (targets.find((t) => t.id === selectedId) ?? null) : null),
     [targets, selectedId],
@@ -232,7 +240,7 @@ export function RadarScope({
       if (!id) return;
       const target = targets.find((t) => t.id === id);
       if (target) {
-        setAnnounce((a) => ({ ...a, message: describeTarget(target, airport.iata) }));
+        setAnnounce((a) => ({ ...a, message: describeTarget(target, airport.iata, typeNameForCode(target.typeCode)) }));
       }
       // Selecting an aircraft acknowledges its alerts, as a controller's
       // click on a blinking block does.
@@ -400,14 +408,14 @@ export function RadarScope({
       }
       const request = new AbortController();
       siteRequestRef.current = request;
-      setSiteStatus("SITE …");
+      setSiteStatus("LOADING …");
       try {
         const res = await fetch(`/api/scope/airport?code=${encodeURIComponent(code)}`, {
           signal: request.signal,
         });
         if (request.signal.aborted) return;
         if (!res.ok) {
-          setSiteStatus("ILL SITE");
+          setSiteStatus("NO SCOPE FOR THAT AIRPORT");
           return;
         }
         const next = (await res.json()) as ScopeAirport;
@@ -430,7 +438,7 @@ export function RadarScope({
         );
         document.title = scopeDocumentTitle(next);
       } catch {
-        if (!request.signal.aborted) setSiteStatus("SITE NA");
+        if (!request.signal.aborted) setSiteStatus("LOAD FAILED");
       }
     },
     [airport.iata],
@@ -518,7 +526,7 @@ export function RadarScope({
 
   const shownCount = targets.filter((t) => !t.filtered).length;
   const ariaLabel = describeScope(shownCount, settings.range, airport.iata);
-  const armedHint = rbl.armed ? (rbl.pending ? "RBL: PICK SECOND END" : "RBL: PICK FIRST END") : null;
+  const armedHint = rbl.armed ? (rbl.pending ? "MEASURE: PICK THE SECOND POINT" : "MEASURE: PICK THE FIRST POINT") : null;
   const featuredSites = useMemo(() => featured, [featured]);
 
   return (
@@ -615,6 +623,8 @@ export function RadarScope({
             onAck={handleAck}
           />
         </div>
+
+        {!keySeen && !selectedTarget && <ScopeKey preset={preset} onClose={markScopeKeySeen} />}
 
         {selectedTarget && (
           <FlightStrip

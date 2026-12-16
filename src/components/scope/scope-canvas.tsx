@@ -89,7 +89,7 @@ const MAX_BLOCKS = 300;
  * Lettering over the scope that blocks keep clear of: the status area,
  * preview and alert list, the en-route clock and the flight strip.
  */
-const CHROME_SELECTOR = ".scope-west > *, .scope-ssa-clock, .scope-strip, .scope-credits";
+const CHROME_SELECTOR = ".scope-west > *, .scope-ssa-clock, .scope-strip, .scope-key, .scope-credits";
 /** Clear glass kept round each block when blocks are thinned out. */
 const BLOCK_GAP_PX = 1;
 /** Selected, alerting and emergency blocks rank at or above this and are always lettered. */

@@ -9,11 +9,11 @@ import type {
 
 /*
  * The status area and the alert list, as lines of text. A terminal scope
- * prints STARS's system status area (clock and altimeter, feed status,
- * range and PTL, altitude filter, airport altimeter); an en-route one a
- * smaller block with QNH, after the European habit. Everything here is
- * stated plainly, including what the picture can't know: a lost feed, a
- * missing altimeter, the delay behind real time, conflict alert off.
+ * follows STARS's system status area (clock and altimeter, feed, range,
+ * altitudes shown, airport altimeter); an en-route one a smaller block
+ * with QNH, after the European habit. Words are plain where STARS
+ * abbreviates, and what the picture can't know is said: a lost feed, a
+ * missing altimeter, the delay behind real time, conflict alerts off.
  */
 
 export type SsaTone = "list" | "caution" | "alert";
@@ -109,9 +109,9 @@ export function airportAltimeterLine(code: string, hPa: number | null | undefine
 
 /* ── Counts, range and filters ────────────────────────────────────────── */
 
-/** "096/143" when the filter hides some targets, else just "143". */
+/** "96/143" when the altitude filter hides some aircraft, else just "143". */
 export function formatTargetCount(shown: number, total: number): string {
-  return shown < total ? `${pad(shown, 3)}/${pad(total, 3)}` : pad(total, 3);
+  return shown < total ? `${shown}/${total}` : String(total);
 }
 
 function formatRange(nm: number): string {
@@ -125,7 +125,7 @@ export function formatFilterLevel(hundreds: number): string {
 }
 
 function formatDelay(lagMs: number): string {
-  return `DLY ${Math.max(0, Math.round(lagMs / 1000))}S`;
+  return `DELAY ${Math.max(0, Math.round(lagMs / 1000))}S`;
 }
 
 /* ── The feed ─────────────────────────────────────────────────────────── */
@@ -147,28 +147,36 @@ export function providerName(id: string): string {
  * still acquiring, limited (with the wait), lost, or the device offline.
  */
 export function sourceLine(feed: SsaFeed): SsaSegment {
-  if (!feed.online) return { text: "SRC NA OFFLINE", tone: "alert" };
+  if (!feed.online) return { text: "SRC OFFLINE", tone: "alert" };
   if (feed.rateLimited) {
     return { text: `SRC LIMITED ${Math.max(0, Math.round(feed.retryIn))}`, tone: "caution" };
   }
-  if (feed.source === null) return { text: "SRC ACQ", tone: "list" };
-  if (feed.source === "none") return { text: "SRC NA", tone: "alert" };
+  if (feed.source === null) return { text: "SRC CONNECTING", tone: "list" };
+  if (feed.source === "none") return { text: "SRC LOST", tone: "alert" };
   return { text: `SRC ${providerName(feed.source)} OK`, tone: "list" };
 }
 
 function targetCount(input: SsaInput): { text: string; title: string } {
   const { sweep, feed } = input;
   const received = `${feed.total} received from the provider`;
-  if (!sweep) return { text: "TGT ---", title: received };
+  if (!sweep) return { text: "AIRCRAFT ---", title: received };
   const total = sweep.targets.length;
   const shown = sweep.targets.filter((t) => !t.filtered).length;
   return {
-    text: `TGT ${formatTargetCount(shown, total)}`,
-    title: `${shown} with data blocks of ${total} in range; ${received}`,
+    text: `AIRCRAFT ${formatTargetCount(shown, total)}`,
+    title: `${shown} labelled of ${total} in range; ${received}`,
   };
 }
 
 const list = (text: string): SsaSegment => ({ text, tone: "list" });
+
+/** "40NM RINGS 10 AHEAD 1.0": range, then ring spacing and the line ahead when they are on. */
+function rangeLine(settings: Pick<ScopeSettings, "range" | "ptl" | "ringSpacing">): string {
+  const parts = [`${formatRange(settings.range)}NM`];
+  if (settings.ringSpacing) parts.push(`RINGS ${settings.ringSpacing}`);
+  if (settings.ptl > 0) parts.push(`AHEAD ${settings.ptl.toFixed(1)}`);
+  return parts.join(" ");
+}
 
 /* ── The two status areas ─────────────────────────────────────────────── */
 
@@ -177,7 +185,6 @@ export function terminalSsaLines(input: SsaInput): SsaLine[] {
   const { airport, settings, sweep, altimeterHpa, nowMs } = input;
   const clock = nowMs === null ? SSA_CLOCK_UNSET : formatSsaClock(nowMs);
   const inHg = formatAltimeterInHg(altimeterHpa);
-  const rr = settings.ringSpacing ? ` RR ${settings.ringSpacing}` : "";
   const count = targetCount(input);
   const code = airport.iata;
   const lines: SsaLine[] = [
@@ -185,13 +192,13 @@ export function terminalSsaLines(input: SsaInput): SsaLine[] {
     { key: "src", segments: [sourceLine(input.feed)], keepShort: true },
     {
       key: "range",
-      segments: [list(`${formatRange(settings.range)}NM PTL: ${settings.ptl.toFixed(1)}${rr}`)],
+      segments: [list(rangeLine(settings))],
       keepShort: false,
     },
     {
       key: "filter",
       segments: [
-        list(`ALT FIL ${formatFilterLevel(settings.altFilter.lo)} ${formatFilterLevel(settings.altFilter.hi)}`),
+        list(`ALT ${formatFilterLevel(settings.altFilter.lo)}-${formatFilterLevel(settings.altFilter.hi)}`),
       ],
       keepShort: false,
     },
@@ -203,7 +210,7 @@ export function terminalSsaLines(input: SsaInput): SsaLine[] {
     { key: "tgt", segments: [list(count.text)], keepShort: false, title: count.title },
   ];
   if (!settings.conflictAlert) {
-    lines.push({ key: "ca", segments: [{ text: "CA OFF", tone: "caution" }], keepShort: false });
+    lines.push({ key: "ca", segments: [{ text: "CONFLICT OFF", tone: "caution" }], keepShort: false });
   }
   if (sweep) {
     lines.push({
@@ -219,7 +226,6 @@ export function terminalSsaLines(input: SsaInput): SsaLine[] {
 /** An en-route status block; its clock is drawn apart, at the top right. */
 export function enrouteSsaLines(input: SsaInput): SsaLine[] {
   const { airport, settings, sweep, altimeterHpa } = input;
-  const rr = settings.ringSpacing ? ` RR ${settings.ringSpacing}` : "";
   const count = targetCount(input);
   const code = airport.icao || airport.iata;
   const lines: SsaLine[] = [
@@ -230,7 +236,7 @@ export function enrouteSsaLines(input: SsaInput): SsaLine[] {
     },
     {
       key: "range",
-      segments: [list(`RNG ${formatRange(settings.range)}${rr} VEL ${settings.ptl}`)],
+      segments: [list(rangeLine(settings))],
       keepShort: true,
     },
     {
@@ -248,7 +254,7 @@ export function enrouteSsaLines(input: SsaInput): SsaLine[] {
     },
   ];
   if (!settings.conflictAlert) {
-    lines.push({ key: "ca", segments: [{ text: "STCA OFF", tone: "caution" }], keepShort: false });
+    lines.push({ key: "ca", segments: [{ text: "CONFLICT OFF", tone: "caution" }], keepShort: false });
   }
   if (sweep) {
     lines.push({

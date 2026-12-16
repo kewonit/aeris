@@ -125,6 +125,15 @@ test("the flight strip renders on the server", () => {
   assert.match(html, /SFL 030/);
   assert.match(html, /JFK →/);
   assert.match(html, /scope-strip-plaque/);
+  // The plain line names the type from the table when the feed has no description.
+  assert.match(html, /Boeing 737-900 · 4,500 feet/);
   assert.match(html, /href="\/city\/jfk\?fpv=a1b2c3"/);
   assert.match(html, /target="_blank"/);
+});
+
+test("a common type is named from the table, else from the feed's description", () => {
+  assert.equal(stripLines(target({ typeCode: "A21N" }), null, null, "terminal").typeName, "Airbus A321neo");
+  const described = { typeDescription: "PILATUS PC-24" } as Parameters<typeof stripLines>[1];
+  assert.equal(stripLines(target({ typeCode: "PC24" }), described, null, "terminal").typeName, "PILATUS PC-24");
+  assert.equal(stripLines(target({ typeCode: "ZZZZ" }), null, null, "terminal").typeName, null);
 });

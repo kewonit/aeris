@@ -10,9 +10,9 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { formatBlock } from "@/lib/scope/format";
 import { SCOPE_PALETTES } from "@/lib/scope/palette";
-import type { DataBlock, ScopeColorKey, ScopePresetId, ScopeTarget } from "@/lib/scope/types";
+import type { ScopePresetId } from "@/lib/scope/types";
+import { ExampleTrack, sampleBlock } from "./example-track";
 
 export type HelpSheetProps = {
   preset: ScopePresetId;
@@ -20,93 +20,6 @@ export type HelpSheetProps = {
   /** Where focus goes on close; by default, wherever it was when the sheet opened. */
   returnFocusRef?: RefObject<HTMLElement | null>;
 };
-
-/* ── The example blocks, drawn by the scope's own formatter ───────────── */
-
-const SAMPLE_BASE: ScopeTarget = {
-  id: "a1b2c3",
-  callsign: "UAL899",
-  registration: null,
-  lng: 0,
-  lat: 0,
-  altitudeFt: 4_500,
-  verticalRateFpm: 1_500,
-  trend: 1,
-  groundSpeedKt: 250,
-  trackDeg: 90,
-  squawk: "4521",
-  typeCode: "B772",
-  wake: "H",
-  emergency: null,
-  ident: false,
-  vfr: false,
-  selectedAltFt: 24_000,
-  source: "adsb",
-  status: "tracked",
-  positionAgeMs: 0,
-  filtered: false,
-  distanceNm: 12,
-  bearingDeg: 45,
-  history: [],
-};
-
-const SAMPLES: Record<ScopePresetId, ScopeTarget> = {
-  terminal: SAMPLE_BASE,
-  enroute: {
-    ...SAMPLE_BASE,
-    callsign: "BAW2345",
-    altitudeFt: 23_000,
-    groundSpeedKt: 450,
-    selectedAltFt: 31_000,
-  },
-};
-
-function sampleBlock(preset: ScopePresetId, selected: boolean): DataBlock | null {
-  // Reduced motion holds the time-shared field on the speed.
-  return formatBlock(SAMPLES[preset], {
-    preset,
-    selected,
-    nowMs: 0,
-    reducedMotion: true,
-    alert: "none",
-  });
-}
-
-const SEGMENT_CLASS: Partial<Record<ScopeColorKey, string>> = {
-  data: "scope-fg-data",
-  dataSelected: "scope-fg-select",
-  dataDim: "scope-fg-dim",
-  alert: "scope-fg-alert",
-  caution: "scope-fg-caution",
-};
-
-/** A target, its history and leader, and its block, as the scope draws them. */
-function ExampleTrack({ preset, block }: { preset: ScopePresetId; block: DataBlock }) {
-  const palette = SCOPE_PALETTES[preset];
-  const leader = block.level === "full" ? palette.dataSelected : palette.data;
-  return (
-    <figure className="flex items-center">
-      <svg width="64" height="24" viewBox="0 0 64 24" aria-hidden="true" className="shrink-0">
-        {[2, 1, 0].map((age, i) => (
-          <circle key={age} cx={4 + i * 7} cy={12} r={1.5} fill={palette.history[age]} />
-        ))}
-        <circle cx={28} cy={12} r={4} fill={palette.target} />
-        <line x1={34} y1={12} x2={63} y2={12} stroke={leader} strokeWidth={1} />
-      </svg>
-      <figcaption className="scope-text whitespace-pre text-label leading-tight">
-        {block.lines.map((line, i) => (
-          <div key={i}>
-            {line.map((segment, j) => (
-              <span key={j} className={SEGMENT_CLASS[segment.color] ?? "scope-fg-data"}>
-                {segment.text}
-              </span>
-            ))}
-          </div>
-        ))}
-      </figcaption>
-    </figure>
-  );
-}
 
 /* ── Symbols ──────────────────────────────────────────────────────────── */
 
@@ -130,25 +43,25 @@ function SymbolGlyph({ preset, kind }: { preset: ScopePresetId; kind: "disc" | "
 /* ── Keys ─────────────────────────────────────────────────────────────── */
 
 const KEYS: readonly (readonly [string, string])[] = [
-  ["A–Z 0–9", "Type a callsign or squawk; Enter selects it"],
-  ["DIGIT ENTER", "With an aircraft selected, one digit moves its label: keypad directions, 5 automatic"],
+  ["A–Z 0–9", "Type a callsign or squawk; Enter picks it"],
+  ["DIGIT ENTER", "With an aircraft picked, moves its label: keypad directions, 5 automatic"],
   ["ESC", "Back out"],
   ["SPACE", "Radio"],
   ["− +", "Range"],
   ["[ ]", "Previous or next aircraft"],
-  [", .", "Track line length"],
+  [", .", "Line ahead"],
   ["ARROWS", "Pan"],
   ["HOME", "Recentre"],
-  ["*", "Range and bearing line"],
-  ["/", "Site"],
+  ["*", "Measure"],
+  ["/", "Change airport"],
   ["?", "This help"],
 ];
 
 const POINTER: readonly (readonly [string, string])[] = [
   ["Wheel or pinch", "Range"],
   ["Drag", "Pan"],
-  ["Click", "Select"],
-  ["Drag a data block", "Move its label"],
+  ["Click or tap", "Pick an aircraft"],
+  ["Drag a label", "Move it"],
   ["Double-click", "Recentre"],
 ];
 
@@ -254,7 +167,7 @@ export function HelpSheet({ preset, onClose, returnFocusRef }: HelpSheetProps) {
           aria-labelledby={titleId}
           className="scope-scroll scope-fg-select min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-8 font-sans text-small font-normal"
         >
-          <Heading>DATA BLOCKS</Heading>
+          <Heading>LABELS</Heading>
           <div className="flex flex-wrap gap-x-8 gap-y-3 pb-3">
             {standard ? <ExampleTrack preset={preset} block={standard} /> : null}
             {selected ? <ExampleTrack preset={preset} block={selected} /> : null}
@@ -262,15 +175,14 @@ export function HelpSheet({ preset, onClose, returnFocusRef }: HelpSheetProps) {
           {preset === "terminal" ? (
             <div className="space-y-2">
               <p>
-                Line 1 is the callsign. Line 2 is altitude in hundreds of feet and ground speed in
-                tens of knots: 045 25 means 4,500 ft and 250 kt. H, J or F after the speed marks a
-                heavy, a super or a 757. An arrow after the altitude marks a climb or descent, and
-                the speed gives way to the aircraft type for one second in three.
+                Line 1 is the flight. Line 2 is altitude in hundreds of feet and speed in tens of
+                knots: 045 25 is 4,500 ft at 250 kt. An arrow marks a climb or descent. H, J or F
+                after the speed marks a heavy, a super or a 757, and for one second in three the
+                speed gives way to the aircraft type.
               </p>
               <p>
-                Click an aircraft and its block turns white and adds a line: the squawk, then S240.
-                S240 on a selected block is the altitude the crew has selected on the autopilot, not
-                a clearance.
+                Pick an aircraft and its label turns white and adds a line: the squawk, then S240,
+                the altitude the crew has set on the autopilot. That is not a clearance.
               </p>
               <p className="scope-fg-dim">
                 Aircraft without a callsign show their squawk over their altitude.
@@ -279,15 +191,15 @@ export function HelpSheet({ preset, onClose, returnFocusRef }: HelpSheetProps) {
           ) : (
             <div className="space-y-2">
               <p>
-                Line 1 is the callsign. Line 2 is the level in hundreds of feet, with an arrow while
-                climbing or descending and, when it differs, the level the crew has selected on the
-                autopilot: 230 ↑ 310 is climbing through 23,000 ft for 31,000. That selected level
-                is what the crew dialled in, not a clearance.
+                Line 1 is the flight. Line 2 is altitude in hundreds of feet, an arrow while it
+                climbs or descends and, when it differs, the level the crew has set on the
+                autopilot: 230 ↑ 310 is climbing through 23,000 ft for 31,000. That is not a
+                clearance.
               </p>
               <p>
-                Line 3 is ground speed in tens of knots with the wake category (L light, M medium,
-                H heavy, J super), then the aircraft type: 45H B772 is a heavy 777 at 450 kt. Click
-                an aircraft and its label fills in and adds its squawk.
+                Line 3 is speed in tens of knots with the wake category (L light, M medium, H heavy,
+                J super), then the type: 45H B772 is a heavy 777 at 450 kt. Pick an aircraft and its
+                label fills in and adds its squawk.
               </p>
             </div>
           )}
@@ -307,26 +219,27 @@ export function HelpSheet({ preset, onClose, returnFocusRef }: HelpSheetProps) {
             </li>
             <li className="flex items-center gap-3">
               <span className="scope-text scope-fg-list w-6 shrink-0 text-center text-label">#</span>
-              <span>Coasting: no report for 15 seconds.</span>
+              <span>No report for 15 seconds: the position is a guess.</span>
             </li>
             <li className="flex items-center gap-3">
               <SymbolGlyph preset={preset} kind="history" />
-              <span>History dots: where its earlier reports put it.</span>
+              <span>Trail: where its earlier reports put it.</span>
             </li>
           </ul>
 
           <Heading>WHAT THIS IS</Heading>
           <div className="space-y-2">
             <p>
-              This is public ADS-B data: positions aircraft broadcast themselves, picked up by
-              volunteers&apos; receivers. It reaches you a few seconds late, and aircraft without
-              ADS-B do not appear. It is not radar and not an air traffic control system. Do not use
-              it for navigation or any operational purpose.
+              Positions aircraft broadcast themselves (ADS-B), picked up by volunteers&apos;
+              receivers. They arrive a few seconds late, and aircraft without ADS-B don&apos;t
+              appear. This is not radar and not an air traffic control system: don&apos;t use it for
+              navigation or anything operational.
             </p>
             <p>
-              CA marks two aircraft predicted to pass close together, worked out here from broadcast
-              positions without flight plans or clearances. It is an approximation: it can flag
-              aircraft a controller has safely separated and miss real conflicts.
+              {preset === "terminal" ? "CA" : "STCA"} on two labels means they look set to pass
+              close. It is worked out here from positions alone, without flight plans or
+              clearances, so it can flag aircraft a controller has kept safely apart and miss real
+              conflicts. CONFLICT turns it off.
             </p>
             <p>Radio comes from LiveATC.net volunteers and can lag the picture.</p>
           </div>

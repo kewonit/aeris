@@ -104,11 +104,11 @@ test("a registration or an ICAO address selects the aircraft", () => {
   assert.deepEqual(select("400ABC"), { kind: "select", id: "400abc" });
 });
 
-test("an entry that matches nothing answers ILL TRK", () => {
-  assert.deepEqual(select("SWA9"), { kind: "none", message: "ILL TRK" });
+test("an entry that matches nothing answers NO MATCH", () => {
+  assert.deepEqual(select("SWA9"), { kind: "none", message: "NO MATCH" });
   assert.deepEqual(parsePreviewCommand("DAL123", [], none), {
     kind: "none",
-    message: "ILL TRK",
+    message: "NO MATCH",
   });
 });
 

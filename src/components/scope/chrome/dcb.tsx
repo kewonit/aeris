@@ -113,21 +113,21 @@ const MENU_BUTTON: Record<DcbMenu, DcbButtonKey> = {
 
 const MENU_TITLE: Record<DcbMenu, string> = {
   maps: "MAPS",
-  brite: "BRITE",
-  ldr: "LDR",
-  char: "CHAR SIZE",
-  altfil: "ALT FIL",
-  rbl: "RBL",
+  brite: "BRIGHT",
+  ldr: "LABELS",
+  char: "TEXT SIZE",
+  altfil: "ALTITUDE",
+  rbl: "MEASURE",
   more: "MENU",
 };
 
 const MENU_NAME: Record<DcbMenu, string> = {
   maps: "Maps",
   brite: "Brightness",
-  ldr: "Leader lines",
-  char: "Character size",
-  altfil: "Altitude filter",
-  rbl: "Range and bearing lines",
+  ldr: "Where labels sit",
+  char: "Text size",
+  altfil: "Altitudes shown",
+  rbl: "Measure distance",
   more: "All controls",
 };
 
@@ -139,30 +139,30 @@ const MENU_SPINNERS: Partial<Record<DcbMenu, readonly SpinnerId[]>> = {
 };
 
 const MAP_TOGGLES: readonly { key: keyof ScopeMapToggles; label: string; title: string }[] = [
-  { key: "geo", label: "GEO", title: "Coastlines, lakes and borders" },
-  { key: "rwy", label: "RWY", title: "Runways and extended centrelines" },
-  { key: "fix", label: "FIX", title: "Fixes and waypoints" },
-  { key: "nav", label: "NAV", title: "VOR, DME and NDB beacons" },
-  { key: "awy", label: "AWY", title: "Airways" },
+  { key: "geo", label: "COAST", title: "Coastlines, lakes and borders" },
+  { key: "rwy", label: "RUNWAYS", title: "Runways and extended centrelines" },
+  { key: "fix", label: "FIXES", title: "Waypoints: named points aircraft fly between" },
+  { key: "nav", label: "BEACONS", title: "VOR, DME and NDB radio beacons" },
+  { key: "awy", label: "AIRWAYS", title: "Airways: the routes between waypoints" },
   { key: "airspace", label: "AIRSPACE", title: "Airspace outlines" },
-  { key: "labels", label: "LABELS", title: "Names beside fixes, beacons and airports" },
+  { key: "labels", label: "NAMES", title: "Names beside waypoints, beacons and airports" },
 ];
 
 const SPINNER_TITLE: Record<SpinnerId, string> = {
   range: "Range: wheel, arrows or − and +",
-  rr: "Range rings",
-  history: "History dots",
-  ptl: "Predicted track line, in minutes",
-  jring: "Ring round the selected aircraft, in nautical miles",
+  rr: "Rings round the airport, in nautical miles",
+  history: "Dots where each aircraft has been",
+  ptl: "A line to where each aircraft will be, in minutes",
+  jring: "A ring round the selected aircraft, in nautical miles",
   briteMap: "Map brightness",
   briteData: "Data block brightness",
   briteWx: "Weather brightness",
-  ldrDir: "Leader direction",
-  ldrLen: "Leader length",
-  charData: "Data block size",
-  charList: "List size",
-  altLo: "Altitude filter floor, hundreds of feet (Shift for single steps)",
-  altHi: "Altitude filter ceiling, hundreds of feet (Shift for single steps)",
+  ldrDir: "Which side of the aircraft labels sit",
+  ldrLen: "How far labels sit from the aircraft",
+  charData: "Label text size",
+  charList: "Status text size",
+  altLo: "Hide aircraft below this, in hundreds of feet (Shift for single steps)",
+  altHi: "Hide aircraft above this, in hundreds of feet (Shift for single steps)",
 };
 
 /** Bar position, per width and shift, as classes so it holds before the browser measures. */
@@ -204,7 +204,7 @@ type ButtonProps = ComponentProps<"button"> & {
 
 /**
  * A control's spoken name starts with the words on it, so a voice command
- * that reads the button ("tap RR") finds it (WCAG 2.5.3).
+ * that reads the button ("tap RINGS") finds it (WCAG 2.5.3).
  */
 function nameWithLabel(label: string, name: string): string {
   return name.toLowerCase().includes(label.toLowerCase()) ? name : `${label}, ${name}`;
@@ -618,10 +618,9 @@ export function Dcb(props: DcbProps) {
         return (
           <DcbButton
             key={key}
-            label="OFF"
-            value="CNTR"
+            label="CENTRE"
             title={offCentre ? "Recentre on the airport (Home)" : "Centred on the airport"}
-            aria-label="OFF CNTR: recentre"
+            aria-label="CENTRE: recentre on the airport"
             aria-disabled={offCentre ? undefined : true}
             data-lit={offCentre ? "true" : undefined}
             className={className}
@@ -639,7 +638,7 @@ export function Dcb(props: DcbProps) {
         return (
           <DcbButton
             key={key}
-            label="WX"
+            label="WEATHER"
             value={onOff(settings.wx)}
             quietValue
             title="Weather radar"
@@ -650,19 +649,19 @@ export function Dcb(props: DcbProps) {
           />
         );
       case "brite":
-        return menuButton("brite", "BRITE", undefined, "Brightness");
+        return menuButton("brite", "BRIGHT", undefined, "Brightness");
       case "ldr":
-        return menuButton("ldr", "LDR", leaderValue(settings), "Leader lines");
+        return menuButton("ldr", "LABELS", leaderValue(settings), "Where labels sit beside each aircraft");
       case "char":
-        return menuButton("char", "CHAR", "SIZE", "Character size");
+        return menuButton("char", "TEXT", "SIZE", "Text size");
       case "mode":
         return (
           <DcbButton
             key={key}
-            label="MODE"
+            label="STYLE"
             value={modeValue(preset)}
-            title="Terminal (STARS) or en route (European) look"
-            aria-label={`Mode, ${preset === "terminal" ? "terminal" : "en route"}`}
+            title="A US approach scope (STARS) or a European en-route one"
+            aria-label={`Style, ${preset === "terminal" ? "US approach" : "European en route"}`}
             className={className}
             onClick={() => onPreset(preset === "terminal" ? "enroute" : "terminal")}
             {...item}
@@ -672,10 +671,10 @@ export function Dcb(props: DcbProps) {
         return (
           <DcbButton
             key={key}
-            label="SITE"
+            label="AIRPORT"
             value={siteIata}
             title="Change airport (/)"
-            aria-label={`Site, ${siteIata}`}
+            aria-label={`Airport, ${siteIata}`}
             aria-haspopup="dialog"
             aria-expanded={panel === "site"}
             className={className}
@@ -686,14 +685,14 @@ export function Dcb(props: DcbProps) {
           />
         );
       case "altfil":
-        return menuButton("altfil", "ALT FIL", altFilterValue(settings.altFilter), altFilterText(settings.altFilter));
+        return menuButton("altfil", "ALTITUDE", altFilterValue(settings.altFilter), altFilterText(settings.altFilter));
       case "rbl":
         return (
           <DcbButton
             key={key}
-            label="RBL"
+            label="MEASURE"
             value={rblValue(rbl)}
-            title="Range and bearing lines (*)"
+            title="Measure distance and bearing between two points (*)"
             aria-expanded={bar ? menu === "rbl" : false}
             aria-controls={bar && menu === "rbl" ? subId : undefined}
             data-lit={rbl.armed ? "true" : undefined}
@@ -706,10 +705,10 @@ export function Dcb(props: DcbProps) {
         return (
           <DcbButton
             key={key}
-            label="CA"
+            label="CONFLICT"
             value={onOff(settings.conflictAlert)}
             quietValue
-            title="Conflict alert: aircraft predicted to pass close"
+            title="Warn when two aircraft look set to pass close"
             aria-pressed={settings.conflictAlert}
             className={className}
             onClick={() => onUpdate("conflictAlert", !settings.conflictAlert)}
@@ -720,10 +719,10 @@ export function Dcb(props: DcbProps) {
         return (
           <DcbButton
             key={key}
-            label="COMM"
+            label="RADIO"
             value={comm.label}
             title={comm.available ? "Live radio (Space)" : "No live audio near this airport"}
-            aria-label={`COMM, radio, ${comm.label}`}
+            aria-label={`Radio, ${comm.label}`}
             aria-haspopup="dialog"
             aria-expanded={panel === "comm"}
             aria-disabled={comm.available ? undefined : true}
@@ -751,7 +750,7 @@ export function Dcb(props: DcbProps) {
         return bar ? (
           <DcbButton
             key={key}
-            label="SHIFT"
+            label="MORE"
             title="Swap in the other controls"
             aria-pressed={shiftedState}
             className={className}
@@ -867,7 +866,7 @@ export function Dcb(props: DcbProps) {
         />,
         <DcbButton
           key="clear"
-          label="CLR ALL"
+          label="CLEAR"
           value={rbl.count > 0 ? String(rbl.count) : undefined}
           title="Remove every line"
           aria-disabled={empty ? true : undefined}

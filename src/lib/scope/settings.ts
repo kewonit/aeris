@@ -68,7 +68,8 @@ export const DEFAULT_SCOPE_SETTINGS: Record<ScopePresetId, ScopeSettings> =
       maps: {
         geo: true,
         rwy: true,
-        fix: true,
+        // Thousands of waypoint triangles bury the traffic; MAPS has them.
+        fix: false,
         nav: true,
         awy: false,
         airspace: false,
@@ -92,7 +93,7 @@ export const DEFAULT_SCOPE_SETTINGS: Record<ScopePresetId, ScopeSettings> =
       maps: {
         geo: true,
         rwy: true,
-        fix: true,
+        fix: false,
         nav: true,
         awy: true,
         airspace: false,

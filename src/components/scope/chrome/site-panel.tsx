@@ -45,7 +45,7 @@ function loadSearch(): Promise<SearchAirports> {
 export type SitePanelProps = {
   airport: ScopeAirport;
   featured: { iata: string; city: string }[];
-  /** A one-line answer to the last pick, such as "ILL SITE". */
+  /** A one-line answer to the last pick, such as "NO SCOPE FOR THAT AIRPORT". */
   status: string | null;
   onPick: (iata: string) => void;
   onClose: () => void;
@@ -97,7 +97,7 @@ function SiteRow({
 }
 
 /**
- * SITE: change the airport the scope is centred on. Search every airport
+ * AIRPORT: change the airport the scope is centred on. Search every airport
  * by code, city or name, or pick a nearby or featured one. A side panel on
  * a wide screen, the whole glass on a phone.
  */
@@ -183,7 +183,7 @@ export function SitePanel({ airport, featured, status, onPick, onClose }: SitePa
     body = (
       <>
         <h3 className="scope-fg-dim px-3 pb-1 pt-2">
-          {failed ? "SEARCH NA" : !search ? "SEARCHING" : results.length === 0 ? "NO MATCH" : "AIRPORTS"}
+          {failed ? "SEARCH FAILED" : !search ? "SEARCHING" : results.length === 0 ? "NO MATCH" : "AIRPORTS"}
         </h3>
         <ul>
           {results.map((a) => (
@@ -246,7 +246,7 @@ export function SitePanel({ airport, featured, status, onPick, onClose }: SitePa
     >
       <header className="flex shrink-0 items-center gap-3 border-b py-1 pl-3 pr-1">
         <h2 id={titleId} className="scope-strong text-caption">
-          SITE
+          AIRPORT
         </h2>
         <span className="scope-fg-dim flex-1">{airport.iata}</span>
         <button

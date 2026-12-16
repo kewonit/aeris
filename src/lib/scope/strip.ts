@@ -2,6 +2,7 @@ import { positionSourceLabel } from "@/lib/aircraft-sidebar";
 import { lookupAirline } from "@/lib/airlines";
 import type { FlightState } from "@/lib/opensky-types";
 import { formatAltitude } from "./format";
+import { typeNameForCode } from "./type-names";
 import type { ScopePresetId, ScopeTarget } from "./types";
 
 /*
@@ -77,7 +78,10 @@ export function formatPositionAge(target: Pick<ScopeTarget, "source" | "position
   return label ? `${caps(label)} ${seconds}S` : `AGE ${seconds}S`;
 }
 
-function typeNameOf(flight: FlightState | null): string | null {
+/** The type by name: from the common-type table, else the feed's own description. */
+function typeNameOf(flight: FlightState | null, typeCode: string | null): string | null {
+  const known = typeNameForCode(typeCode);
+  if (known) return known;
   if (!flight) return null;
   const description = flight.typeDescription?.trim();
   if (description) return description;
@@ -138,7 +142,7 @@ export function stripLines(
     motion,
     route: routeText,
     source,
-    typeName: typeNameOf(flight),
+    typeName: typeNameOf(flight, typeCode),
     compact,
     lines,
   };

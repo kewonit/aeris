@@ -7,7 +7,7 @@ import type { LeaderDirection, ScopeTarget } from "./types";
  * a single keypad digit points the leader, four octal digits are a beacon
  * code, and anything else names an aircraft by callsign, flight number,
  * registration or ICAO address. An entry that names nothing answers
- * ILL TRK (illegal track).
+ * NO MATCH, where STARS says ILL TRK.
  */
 
 export type PreviewResult =
@@ -15,7 +15,7 @@ export type PreviewResult =
   | { kind: "leader"; dir: "auto" | LeaderDirection }
   | { kind: "none"; message: string };
 
-export const ILLEGAL_TRACK = "ILL TRK";
+export const ILLEGAL_TRACK = "NO MATCH";
 
 /** Leader directions by numeric keypad position; 5, the middle, is automatic. */
 export const KEYPAD_LEADER: ReadonlyMap<string, "auto" | LeaderDirection> =

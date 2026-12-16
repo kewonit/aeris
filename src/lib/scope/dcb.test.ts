@@ -59,20 +59,20 @@ test("the altitude filter reads as two three-digit levels in hundreds of feet", 
   assert.equal(altFilterValue({ lo: 1, hi: 240 }), "001 240");
   const s = settings({ altFilter: { lo: 1, hi: 240 } });
   assert.equal(spinnerView("altLo", s, "terminal").value, "001");
-  assert.equal(spinnerView("altHi", s, "terminal").valueText, "Altitude filter high, 24,000 feet");
+  assert.equal(spinnerView("altHi", s, "terminal").valueText, "Highest altitude shown, 24,000 feet");
 });
 
 test("a spinner tells assistive technology its value in words", () => {
-  assert.equal(spinnerView("ptl", settings({ ptl: 1 }), "terminal").valueText, "Track lines, 1 minute");
+  assert.equal(spinnerView("ptl", settings({ ptl: 1 }), "terminal").valueText, "Line ahead, 1 minute");
   assert.equal(
     spinnerView("rr", settings({ ringSpacing: 10 }), "terminal").valueText,
     "Range rings, every 10 nautical miles",
   );
   assert.equal(
     spinnerView("ldrDir", settings({ leaderDir: "NE" }), "terminal").valueText,
-    "Leader direction, northeast",
+    "Label side, northeast",
   );
-  assert.equal(spinnerView("history", settings({ history: 1 }), "terminal").valueText, "History, 1 dot");
+  assert.equal(spinnerView("history", settings({ history: 1 }), "terminal").valueText, "Trail, 1 dot");
 });
 
 test("character sizes are counted from one", () => {
@@ -245,12 +245,12 @@ test("the bar lays out the controls in STARS order, label over value", () => {
   assert.match(html, /<span class="scope-dcb-label">RANGE<\/span><span class="scope-dcb-value">40<\/span>/);
   assert.match(html, /aria-valuetext="Range, 40 nautical miles"/);
   assert.match(html, /‹<span class="hidden sm:inline"> AERIS<\/span>/);
-  for (const label of ["OFF", "RR", "MAPS", "WX", "BRITE", "LDR", "CHAR", "MODE", "SITE", "HISTORY",
-    "PTL LNTH", "ALT FIL", "RBL", "J RING", "CA", "COMM", "HELP"]) {
+  for (const label of ["CENTRE", "RINGS", "MAPS", "WEATHER", "BRIGHT", "LABELS", "TEXT", "STYLE", "AIRPORT",
+    "TRAIL", "AHEAD", "ALTITUDE", "MEASURE", "RING", "CONFLICT", "RADIO", "HELP"]) {
     assert.match(html, new RegExp(`class="scope-dcb-label">${label}<`), label);
   }
-  // Centred, OFF CNTR has nothing to do.
-  assert.match(html, /aria-label="OFF CNTR: recentre" aria-disabled="true"/);
+  // Centred, CENTRE has nothing to do.
+  assert.match(html, /aria-label="CENTRE: recentre on the airport" aria-disabled="true"/);
 });
 
 test("an open menu draws its row under the bar and says why a map is missing", () => {
@@ -275,7 +275,7 @@ test("COMM without audio nearby is disabled and says why", () => {
   const html = renderToStaticMarkup(
     createElement(Dcb, dcbProps({ comm: { label: "NA", available: false } })),
   );
-  assert.match(html, /title="No live audio near this airport" aria-label="COMM, radio, NA"[^>]*aria-disabled="true"/);
+  assert.match(html, /title="No live audio near this airport" aria-label="Radio, NA"[^>]*aria-disabled="true"/);
 });
 
 const AIRPORT: ScopeAirport = {
@@ -308,7 +308,7 @@ test("the site panel lists nearby airports, then featured ones, as links to thei
       onClose: () => {},
     }),
   );
-  assert.match(html, />SITE</);
+  assert.match(html, />AIRPORT</);
   assert.match(html, /aria-label="Search airports"/);
   assert.ok(html.indexOf("NEARBY") < html.indexOf("FEATURED"));
   assert.match(html, /href="\/scope\/bos"/);
@@ -325,7 +325,7 @@ test("the help sheet takes a block apart in the scope's own lettering", () => {
   assert.match(terminal, />UAL899</);
   assert.match(terminal, />045↑ 25H</);
   assert.match(terminal, />4521 S240</);
-  assert.match(terminal, /It is not radar and not an air traffic control system/);
+  assert.match(terminal, /This is not radar and not an air traffic control system/);
   assert.match(terminal, /SIL Open Font License/);
 
   const enroute = renderToStaticMarkup(createElement(HelpSheet, { preset: "enroute", onClose: () => {} }));

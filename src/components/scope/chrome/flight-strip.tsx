@@ -2,6 +2,7 @@
 "use client";
 
 import type { FlightState } from "@/lib/opensky-types";
+import { plainSummary } from "@/lib/scope/describe";
 import { fpvHref, stripLines, type StripRoute } from "@/lib/scope/strip";
 import type { ScopePresetId, ScopeTarget } from "@/lib/scope/types";
 
@@ -51,6 +52,7 @@ export function FlightStrip({ preset, target, flight, route, siteIata, onClose, 
           {strip.operator && <span className="scope-strip-operator">{strip.operator}</span>}
           <Close name={strip.name} onClose={onClose} />
         </div>
+        <p className="scope-strip-plain">{plainSummary(target, siteIata, strip.typeName)}</p>
         {strip.identity.length > 0 && (
           <p className="scope-fields" title={strip.typeName ?? undefined}>
             {strip.identity.map((field, i) => (

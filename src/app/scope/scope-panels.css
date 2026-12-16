@@ -156,6 +156,37 @@
   }
 }
 
+/* ── First-visit key: where the strip goes, until an aircraft is picked ── */
+
+.scope-key {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(44ch, calc(100% - 20px));
+  padding: 8px 10px 10px;
+  font-family: var(--font-sans), system-ui, sans-serif;
+  line-height: 1.4;
+  color: var(--scope-select);
+  text-wrap: pretty;
+}
+.scope-key p {
+  margin: 0;
+}
+.scope-key-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2ch;
+}
+.scope-key-head h2 {
+  margin: 0;
+  font-weight: 400;
+}
+
 /* ── Flight strip ────────────────────────────────────────────────────── */
 
 .scope-strip {
@@ -211,6 +242,21 @@
   font: inherit;
   line-height: 1;
   cursor: pointer;
+}
+
+/*
+ * The strip in words, in the app's own type: the codes follow for those
+ * who read them. It wraps at the width the code lines set, never widens it.
+ */
+.scope-strip-plain {
+  width: 0;
+  min-width: 100%;
+  margin: 2px 0 4px;
+  font-family: var(--font-sans), system-ui, sans-serif;
+  letter-spacing: 0;
+  white-space: normal;
+  color: var(--scope-select);
+  text-wrap: pretty;
 }
 
 .scope-fields {
@@ -368,6 +414,7 @@
 /* A phone: the strip and the radio are sheets along the bottom edge. */
 @media (max-width: 639px) {
   .scope-strip.scope-panel,
+  .scope-key.scope-panel,
   .scope-comm.scope-panel {
     left: 0;
     right: 0;

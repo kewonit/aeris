@@ -80,6 +80,23 @@ export function describeTarget(target: ScopeTarget, airportIata: string, typeNam
   return parts.join(", ");
 }
 
+/**
+ * The strip's plain line, for anyone who doesn't read the codes under it:
+ * "Airbus A321neo · 21,400 feet, descending · 427 knots · 34 miles
+ * north-west of JFK". The name is on the strip already.
+ */
+export function plainSummary(target: ScopeTarget, airportIata: string, typeName?: string | null): string {
+  const parts: string[] = [];
+  const type = typeName?.trim();
+  if (type) parts.push(type);
+  parts.push(altitudeWords(target).replace(/ (climbing|descending)$/, ", $1"));
+  if (target.groundSpeedKt !== null && Number.isFinite(target.groundSpeedKt)) {
+    parts.push(`${grouped(target.groundSpeedKt)} knots`);
+  }
+  parts.push(placeWords(target, airportIata));
+  return parts.join(" · ");
+}
+
 /** "143 aircraft within 40 nautical miles of JFK. Type a callsign and press Enter to select one." */
 export function describeScope(count: number, rangeNm: number, airportIata: string): string {
   const range = Number.isInteger(rangeNm) ? String(rangeNm) : rangeNm.toFixed(1);
