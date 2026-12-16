@@ -61,9 +61,12 @@ import {
   pxPerNm,
   symbolRadiusPx,
   targetAlertStates,
+  TOUCH_HIT_SLOP_PX,
   type ScopeFont,
   type ScopeRenderer,
   type ScopeScene,
+  provisionalView,
+  type ScopeView,
 } from "./scope-renderer";
 
 /*
@@ -86,7 +89,7 @@ const MAX_BLOCKS = 300;
  * Lettering over the scope that blocks keep clear of: the status area,
  * preview and alert list, the en-route clock and the flight strip.
  */
-const CHROME_SELECTOR = ".scope-west > *, .scope-ssa-clock, .scope-strip";
+const CHROME_SELECTOR = ".scope-west > *, .scope-ssa-clock, .scope-strip, .scope-credits";
 /** Clear glass kept round each block when blocks are thinned out. */
 const BLOCK_GAP_PX = 1;
 /** Selected, alerting and emergency blocks rank at or above this and are always lettered. */
@@ -141,6 +144,8 @@ type Drag = {
   rectY: number;
   startedAt: number;
   moved: boolean;
+  /** A finger, not a mouse or pen: it hits targets more loosely. */
+  touch: boolean;
 };
 
 type Engine = {
@@ -352,7 +357,7 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
      */
     const build = (now: number, solve: boolean) => {
       const p = propsRef.current;
-      const map = p.map;
+      const map = currentView();
       const blocks = new Map<string, DataBlock>();
       let placements: ReadonlyMap<string, LabelPlacement> = new Map();
       let order: string[] = [];
@@ -551,7 +556,7 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
 
       if (dirty) {
         dirty = false;
-        renderer.draw(p.map);
+        renderer.draw(currentView());
       }
       sleep(now, playbackMs);
     };
@@ -562,6 +567,18 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
     }
 
     /* The camera */
+
+    /**
+     * The map, or until MapLibre has loaded the view it will open on, so
+     * the first aircraft are drawn without waiting for the map library.
+     */
+    const currentView = (): ScopeView | null => {
+      const p = propsRef.current;
+      if (p.map) return p.map;
+      const { width, height } = renderer.size();
+      if (!(width > 0 && height > 0)) return null;
+      return provisionalView(centre(), p.settings.range, width, height);
+    };
 
     let unsubscribeMap: (() => void) | null = null;
     let mapSeen: ScopeMapHandle | null = null;
@@ -634,7 +651,8 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
       const map = propsRef.current.map;
       if (!map) return;
       const { x, y } = local(event);
-      const hit = renderer.targetAt(x, y);
+      const touch = event.pointerType === "touch";
+      const hit = renderer.targetAt(x, y, touch ? TOUCH_HIT_SLOP_PX : undefined);
       const offset = hit?.part === "block" ? renderer.blockOffset(hit.id) : null;
       // A press from another pointer replaces a drag that never ended.
       if (drag?.blockId) map.lockPan(false);
@@ -647,6 +665,7 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
         rectY: offset?.rect.y ?? 0,
         startedAt: performance.now(),
         moved: false,
+        touch,
       };
       // Pointer down runs before MapLibre's own mouse down, so it never starts a pan.
       if (drag.blockId) map.lockPan(true);
@@ -704,7 +723,7 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
         now - lastClick.at <= DOUBLE_MS &&
         Math.hypot(x - lastClick.x, y - lastClick.y) <= DOUBLE_SLOP_PX;
       lastClick = double ? null : { at: now, x, y };
-      const hit = renderer.targetAt(x, y);
+      const hit = renderer.targetAt(x, y, finished.touch ? TOUCH_HIT_SLOP_PX : undefined);
       p.onPick({
         targetId: hit?.id ?? null,
         part: hit?.part ?? null,

@@ -14,7 +14,8 @@ const DEG = Math.PI / 180;
 /** Nautical miles in one degree of a great circle on this sphere. */
 const NM_PER_DEG = EARTH_RADIUS_NM * DEG;
 /** MapLibre's world is 512 px wide at zoom 0. */
-const TILE_PX = 512;
+/** MapLibre's tile size: the world is TILE_PX · 2^zoom pixels across. */
+export const TILE_PX = 512;
 /** Past this MapLibre's Mercator stops, and cos(lat) heads for zero. */
 const MAX_MERCATOR_LAT = 85.051129;
 

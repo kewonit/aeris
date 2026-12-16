@@ -14,15 +14,14 @@ import {
   type CSSProperties,
 } from "react";
 import dynamic from "next/dynamic";
-import { useReducedMotion } from "motion/react";
 import { useFlights } from "@/hooks/use-flights";
 import { useTrailSystem } from "@/hooks/use-trail-system";
 import { useAtcStream } from "@/hooks/use-atc-stream";
 import { useRouteInfo } from "@/hooks/use-route-info";
 import { useScopeSettings } from "@/hooks/use-scope-settings";
 import { useScopeVideoMap } from "@/hooks/use-scope-video-map";
+import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
 import { useMetar } from "@/components/ui/airport-info-card/use-airport-data";
-import { MapAttribution } from "@/components/ui/map-attribution";
 import type { City } from "@/lib/cities";
 import { paletteCssVars, SCOPE_PALETTES, scopePalette } from "@/lib/scope/palette";
 import { scopeKeyAction } from "@/lib/scope/keys";
@@ -55,18 +54,20 @@ import { Ssa } from "./chrome/ssa";
 import { AlertList } from "./chrome/alert-list";
 import { PreviewArea, type PreviewAreaHandle } from "./chrome/preview-area";
 import { FlightStrip } from "./chrome/flight-strip";
-import { CommPanel } from "./chrome/comm-panel";
-import { SitePanel } from "./chrome/site-panel";
-import { HelpSheet } from "./chrome/help-sheet";
 import { LiveRegion } from "./chrome/live-region";
+import { ScopeCredits } from "./chrome/scope-credits";
 
 // MapLibre and the canvas engine only run in the browser.
 const ScopeMap = dynamic(() => import("./scope-map"), { ssr: false });
 const ScopeCanvas = dynamic(() => import("./scope-canvas"), { ssr: false });
+// Panels load when first opened: most visits never open them.
+const CommPanel = dynamic(() => import("./chrome/comm-panel").then((m) => m.CommPanel));
+const SitePanel = dynamic(() => import("./chrome/site-panel").then((m) => m.SitePanel));
+const HelpSheet = dynamic(() => import("./chrome/help-sheet").then((m) => m.HelpSheet));
 
 // The page re-renders on every sweep; these only need to when their own props change.
 const MemoDcb = memo(Dcb);
-const MemoMapAttribution = memo(MapAttribution);
+const MemoScopeCredits = memo(ScopeCredits);
 
 const EMPTY_RBL: ScopeRbl = { lines: [], pending: null, armed: false };
 const METAR_REFRESH_MS = 10 * 60_000;
@@ -114,7 +115,7 @@ export function RadarScope({
 }) {
   const [airport, setAirport] = useState(initialAirport);
   const { preset, settings, update, setPreset } = useScopeSettings();
-  const reducedMotion = useReducedMotion() ?? false;
+  const reducedMotion = usePrefersReducedMotion();
   const online = useSyncExternalStore(
     subscribeOnline,
     () => navigator.onLine,
@@ -626,16 +627,12 @@ export function RadarScope({
           />
         )}
 
-        <div className="pointer-events-auto absolute bottom-2 right-2">
-          <MemoMapAttribution
-            styleId="scope"
-            showAirspace={settings.maps.airspace && airspaceAvailable}
-            showWeatherRadar={settings.wx}
-            flightSource={shownSource}
-            showGeography={settings.maps.geo}
-            startCollapsed
-          />
-        </div>
+        <MemoScopeCredits
+          showAirspace={settings.maps.airspace && airspaceAvailable}
+          showWeatherRadar={settings.wx}
+          flightSource={shownSource ?? null}
+          showGeography={settings.maps.geo}
+        />
 
         {panel === "site" && (
           <SitePanel

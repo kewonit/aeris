@@ -1,5 +1,5 @@
 import { TREND_DOWN, TREND_UP } from "@/lib/scope/format";
-import { bearingDeg, distanceNm } from "@/lib/scope/geo";
+import { bearingDeg, distanceNm, rangeNmToZoom, TILE_PX } from "@/lib/scope/geo";
 import { applyBrightness, SCOPE_PALETTES } from "@/lib/scope/palette";
 import { wrapLngNear } from "./scope-map-style";
 import type {
@@ -77,6 +77,8 @@ const TERMINAL_SYMBOL_NM = 0.18;
 const TERMINAL_SYMBOL_MIN_PX = 4;
 /** A pointer this close to a symbol's edge picks it. */
 const SYMBOL_HIT_SLOP_PX = 4;
+/** A fingertip covers about 40 px: a symbol takes a touch this far from it. */
+export const TOUCH_HIT_SLOP_PX = 16;
 const BLOCK_HIT_SLOP_PX = 2;
 /** Slower than this an end of a range and bearing line is not moving. */
 const MOVING_KT = 1;
@@ -102,6 +104,33 @@ export function mercatorX(lng: number, near?: number): number {
 export function mercatorY(lat: number): number {
   const phi = clampLat(lat) * DEG;
   return (1 - Math.log(Math.tan(Math.PI / 4 + phi / 2)) / Math.PI) / 2;
+}
+
+/** What drawing needs from the map: its projection and the labels in view. */
+export type ScopeView = Pick<ScopeMapHandle, "project" | "getLabelPoints">;
+
+/**
+ * The view MapLibre opens on, worked out without it: north up, the
+ * airport in the middle, `rangeNm` to the nearer edge. The canvas draws
+ * through this until the map library has loaded, so aircraft show first.
+ */
+export function provisionalView(
+  centre: LngLat,
+  rangeNm: number,
+  width: number,
+  height: number,
+): ScopeView {
+  const [lng, lat] = centre;
+  const world = TILE_PX * 2 ** rangeNmToZoom(rangeNm, lat, Math.min(width, height));
+  const cx = mercatorX(lng);
+  const cy = mercatorY(lat);
+  return {
+    project: (pointLng, pointLat) => ({
+      x: (mercatorX(pointLng, lng) - cx) * world + width / 2,
+      y: (mercatorY(pointLat) - cy) * world + height / 2,
+    }),
+    getLabelPoints: () => [],
+  };
 }
 
 /** Screen pixels from Mercator units: x = ax·mx + bx, y = ay·my + by. */
@@ -527,9 +556,10 @@ export type ScopeHit = { id: string; part: "block" | "symbol" };
 export type ScopeRenderer = {
   setScene(scene: ScopeScene): void;
   resize(cssW: number, cssH: number, dpr: number): void;
-  draw(map: ScopeMapHandle | null): void;
+  /** Draws the scene as the view projects it; nothing but the compass without one. */
+  draw(view: ScopeView | null): void;
   /** What a CSS-pixel point is over in the last frame drawn: symbols first, then blocks top down. */
-  targetAt(x: number, y: number): ScopeHit | null;
+  targetAt(x: number, y: number, slopPx?: number): ScopeHit | null;
   /** A drawn block's rectangle relative to its target, and the target's screen point. */
   blockOffset(
     id: string,
@@ -1143,7 +1173,7 @@ export function createScopeRenderer(
       if (canvas.height !== backingH) canvas.height = backingH;
     },
 
-    draw(map) {
+    draw(view) {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       drawnBlocks = [];
@@ -1151,9 +1181,9 @@ export function createScopeRenderer(
       if (!(cssW > 0 && cssH > 0)) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       drawCompass();
-      const affine = map ? affineFromMap(map, scene.centre) : null;
-      if (!map || !affine) return;
-      if (scene.settings.maps.labels) drawMapLabels(map.getLabelPoints(), affine);
+      const affine = view ? affineFromMap(view, scene.centre) : null;
+      if (!view || !affine) return;
+      if (scene.settings.maps.labels) drawMapLabels(view.getLabelPoints(), affine);
       if (!scene.ready) return;
       project(affine);
       drawJRing(affine);
@@ -1165,13 +1195,13 @@ export function createScopeRenderer(
       drawAlerts();
     },
 
-    targetAt(x, y) {
+    targetAt(x, y, slopPx = SYMBOL_HIT_SLOP_PX) {
       let best = -1;
       let bestDistance = Number.POSITIVE_INFINITY;
       for (let i = 0; i < shown.length; i += 1) {
         if (!shown[i]) continue;
         const d = Math.hypot(xs[i] - x, ys[i] - y);
-        if (d <= Math.max(rs[i], 5) + SYMBOL_HIT_SLOP_PX && d < bestDistance) {
+        if (d <= Math.max(rs[i], 5) + slopPx && d < bestDistance) {
           best = i;
           bestDistance = d;
         }

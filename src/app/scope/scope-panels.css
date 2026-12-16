@@ -54,6 +54,29 @@
   margin: 0;
 }
 
+/* Map credits: one quiet line at the bottom right, under everything but the glass. */
+.scope-credits {
+  position: absolute;
+  right: 10px;
+  bottom: 6px;
+  z-index: 5;
+  max-width: min(60%, 32rem);
+  margin: 0;
+  font-family: var(--font-scope), var(--font-mono), monospace;
+  line-height: 1.3;
+  text-align: right;
+  color: var(--scope-list-dim);
+}
+.scope-credits a {
+  color: inherit;
+  text-decoration: none;
+}
+.scope-credits a:hover,
+.scope-credits a:focus-visible {
+  color: var(--scope-list);
+  text-decoration: underline;
+}
+
 /* ── System status area ──────────────────────────────────────────────── */
 
 .scope-ssa-line {
