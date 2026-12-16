@@ -81,8 +81,22 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        source: "/api/((?!routes(?:/|$)).*)",
+        // Route lookups and scope airports set their own caching.
+        source: "/api/((?!(?:routes|scope)(?:/|$)).*)",
         headers: [{ key: "Cache-Control", value: "no-store, max-age=0" }],
+      },
+      {
+        source: "/data/scope/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=604800" }],
+      },
+      {
+        // The index names the data's build, which every cell's address
+        // carries: it must be fresh, so a rebuild reaches visitors at once.
+        // Listed after the rule above, which it overrides.
+        source: "/data/scope/index.json",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=300, stale-while-revalidate=86400" },
+        ],
       },
       {
         source: "/models/:path*",

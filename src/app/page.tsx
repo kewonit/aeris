@@ -55,6 +55,7 @@ const jsonLd = {
         "3D aircraft models",
         "City-based airspace views",
         "Live ATC audio streaming",
+        "ATC-style radar scope with live ATC audio",
         "Flight trail visualization",
         "Aircraft photo lookup",
         "Dark mode interface",

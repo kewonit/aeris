@@ -1,0 +1,523 @@
+import type {
+  FilterSpecification,
+  LayerSpecification,
+  LineLayerSpecification,
+  StyleSpecification,
+  SymbolLayerSpecification,
+} from "maplibre-gl";
+import { UNDISPUTED_BORDERS } from "@/components/atc/tower-map-style";
+import { SCOPE_PALETTES } from "@/lib/scope/palette";
+import { RANGE_MIN } from "@/lib/scope/settings";
+import type {
+  ScopeColorKey,
+  ScopeLabelPoint,
+  ScopeMapToggles,
+  ScopePalette,
+  ScopeSymbolKind,
+} from "@/lib/scope/types";
+
+// The scope's video map as MapLibre layers: what each one draws, from
+// which source, in which palette colour, and in what order. MapLibre paint
+// can't read CSS variables, so colours come in from the palette.
+
+/* ── Limits ────────────────────────────────────────────────────────────── */
+
+/** The longest range the map zooms out to. */
+export const SCOPE_MAX_RANGE_NM = 250;
+/** The shortest range a wheel or pinch can reach: the RANGE control's own floor. */
+export const SCOPE_MIN_RANGE_NM = RANGE_MIN;
+/** How far the centre can be dragged from the airport. */
+export const SCOPE_PAN_LIMIT_NM = 300;
+/** Range rings stop here. */
+export const SCOPE_RING_MAX_NM = 250;
+/** A range prop this close to the map's own range is the same range. */
+export const SCOPE_RANGE_TOLERANCE = 0.005;
+
+/* ── Sources ───────────────────────────────────────────────────────────── */
+
+export const SCOPE_SOURCES = {
+  /** CARTO's OpenStreetMap vector tiles: coastline, lakes, borders. */
+  carto: "scope-carto",
+  /** India's borders and the world's disputed lines (see tower-map-style.ts). */
+  bordersIn: "scope-borders-in",
+  /** OpenAIP airspace through /api/airspace-tiles. */
+  airspace: "scope-airspace",
+  /** RainViewer precipitation through /api/weather-tiles. */
+  wx: "scope-wx",
+  airways: "scope-airways",
+  rings: "scope-rings",
+  centrelines: "scope-centrelines",
+  runways: "scope-runways",
+  points: "scope-points",
+} as const;
+
+export type ScopeSourceId = (typeof SCOPE_SOURCES)[keyof typeof SCOPE_SOURCES];
+
+/** The GeoJSON sources filled from the video map, added empty on load. */
+export const SCOPE_DATA_SOURCES: readonly ScopeSourceId[] = [
+  SCOPE_SOURCES.airways,
+  SCOPE_SOURCES.rings,
+  SCOPE_SOURCES.centrelines,
+  SCOPE_SOURCES.runways,
+  SCOPE_SOURCES.points,
+];
+
+/** CARTO's dark style, read only for the address of its vector tiles. */
+export const SCOPE_CARTO_STYLE_URL =
+  "https://basemaps.cartocdn.com/gl/dark-matter-nolabels-gl-style/style.json";
+/** Coastlines need no finer tiles than this; MapLibre over-zooms them. */
+export const SCOPE_CARTO_MAX_ZOOM = 10;
+
+export const SCOPE_AIRSPACE_MIN_ZOOM = 4;
+export const SCOPE_AIRSPACE_MAX_ZOOM = 14;
+
+/* ── The empty style ───────────────────────────────────────────────────── */
+
+/**
+ * Black glass and nothing else: no glyphs or sprite to fetch. The glass
+ * colour is a placeholder the palette overwrites on load.
+ */
+export const SCOPE_BLANK_STYLE: StyleSpecification = {
+  version: 8,
+  projection: { type: "mercator" },
+  sources: {},
+  layers: [
+    {
+      id: "scope-glass",
+      type: "background",
+      paint: { "background-color": SCOPE_PALETTES.terminal.background },
+    },
+  ],
+};
+
+/* ── Symbols ───────────────────────────────────────────────────────────── */
+
+const SYMBOL_GROUP: Record<ScopeSymbolKind, "navaid" | "fix" | "airport"> = {
+  vor: "navaid",
+  vordme: "navaid",
+  vortac: "navaid",
+  tacan: "navaid",
+  ndb: "navaid",
+  ndbdme: "navaid",
+  dme: "navaid",
+  fix: "fix",
+  rnav: "fix",
+  airport: "airport",
+};
+
+/** Every symbol the video map draws, one SDF icon each. */
+export const SCOPE_SYMBOL_KINDS = Object.keys(SYMBOL_GROUP) as ScopeSymbolKind[];
+const NAVAID_KINDS = SCOPE_SYMBOL_KINDS.filter((k) => SYMBOL_GROUP[k] === "navaid");
+const FIX_KINDS = SCOPE_SYMBOL_KINDS.filter((k) => SYMBOL_GROUP[k] === "fix");
+
+/* ── Layers, bottom to top ─────────────────────────────────────────────── */
+
+export const SCOPE_LAYER_IDS = [
+  "scope-glass",
+  "scope-wx",
+  "scope-coast",
+  "scope-water",
+  "scope-border",
+  "scope-border-in",
+  "scope-airspace-sua",
+  "scope-airspace",
+  "scope-airways",
+  "scope-rings",
+  "scope-centrelines",
+  "scope-runways-other",
+  "scope-runways",
+  "scope-airports",
+  "scope-fixes",
+  "scope-navaids",
+] as const;
+
+export type ScopeLayerId = (typeof SCOPE_LAYER_IDS)[number];
+
+type LineDef = {
+  type: "line";
+  source: ScopeSourceId;
+  sourceLayer?: string;
+  filter?: FilterSpecification;
+  minzoom?: number;
+  color: ScopeColorKey;
+  width: number;
+  dash?: number[];
+  cap?: "butt";
+};
+type SymbolDef = {
+  type: "symbol";
+  source: ScopeSourceId;
+  filter: FilterSpecification;
+  minzoom?: number;
+  color: ScopeColorKey;
+};
+type LayerDef =
+  | { type: "background"; color: ScopeColorKey }
+  | { type: "raster"; source: ScopeSourceId }
+  | LineDef
+  | SymbolDef;
+
+const POLYGONS: FilterSpecification = ["==", ["geometry-type"], "Polygon"];
+const BORDER_DASH = [8, 3, 2, 3];
+
+/** The highest fix tier shown at a range: approach fixes only close in. */
+export function fixTierForRange(rangeNm: number): 0 | 1 | 2 {
+  if (rangeNm > 60) return 0;
+  if (rangeNm > 20) return 1;
+  return 2;
+}
+
+export function scopeFixFilter(maxTier: number): FilterSpecification {
+  return [
+    "all",
+    ["in", ["get", "kind"], ["literal", FIX_KINDS]],
+    ["<=", ["get", "tier"], maxTier],
+  ];
+}
+
+const LAYERS: Record<ScopeLayerId, LayerDef> = {
+  "scope-glass": { type: "background", color: "background" },
+  "scope-wx": { type: "raster", source: SCOPE_SOURCES.wx },
+  "scope-coast": {
+    type: "line",
+    source: SCOPE_SOURCES.carto,
+    sourceLayer: "earth",
+    filter: POLYGONS,
+    minzoom: 0,
+    color: "mapDim",
+    width: 1,
+  },
+  "scope-water": {
+    type: "line",
+    source: SCOPE_SOURCES.carto,
+    sourceLayer: "water",
+    // Lakes and reservoirs; the sea is the coastline already.
+    filter: [
+      "all",
+      ["==", ["geometry-type"], "Polygon"],
+      ["in", ["get", "kind"], ["literal", ["lake", "water"]]],
+      [
+        "!",
+        [
+          "in",
+          ["coalesce", ["get", "kind_detail"], ""],
+          ["literal", ["stream", "canal", "drain", "ditch"]],
+        ],
+      ],
+    ],
+    minzoom: 7,
+    color: "mapDim",
+    width: 0.75,
+  },
+  "scope-border": {
+    type: "line",
+    source: SCOPE_SOURCES.carto,
+    sourceLayer: "boundaries",
+    // Countries only, with the same border policy as /atc.
+    filter: ["all", ["==", ["get", "kind_detail"], 2], UNDISPUTED_BORDERS],
+    minzoom: 0,
+    color: "mapDim",
+    width: 1,
+    dash: BORDER_DASH,
+  },
+  "scope-border-in": {
+    type: "line",
+    source: SCOPE_SOURCES.bordersIn,
+    minzoom: 0,
+    color: "mapDim",
+    width: 1,
+    dash: BORDER_DASH,
+  },
+  "scope-airspace-sua": {
+    type: "line",
+    source: SCOPE_SOURCES.airspace,
+    sourceLayer: "airspaces",
+    filter: ["match", ["get", "type"], ["restricted", "danger", "prohibited"], true, false],
+    minzoom: 5,
+    color: "mapDim",
+    width: 1,
+  },
+  "scope-airspace": {
+    type: "line",
+    source: SCOPE_SOURCES.airspace,
+    sourceLayer: "airspaces",
+    filter: [
+      "any",
+      ["match", ["get", "type"], ["ctr", "tma", "cta"], true, false],
+      [
+        "all",
+        ["==", ["get", "type"], "other"],
+        ["match", ["get", "icao_class"], ["a", "b", "c", "d"], true, false],
+      ],
+    ],
+    minzoom: 5,
+    color: "map",
+    width: 1,
+    dash: [6, 3],
+  },
+  // High and low airways draw alike.
+  "scope-airways": { type: "line", source: SCOPE_SOURCES.airways, color: "airway", width: 1 },
+  "scope-rings": { type: "line", source: SCOPE_SOURCES.rings, color: "ring", width: 1 },
+  "scope-centrelines": { type: "line", source: SCOPE_SOURCES.centrelines, color: "map", width: 1 },
+  "scope-runways-other": {
+    type: "line",
+    source: SCOPE_SOURCES.runways,
+    filter: ["!=", ["get", "home"], true],
+    minzoom: 7,
+    color: "map",
+    width: 1.5,
+  },
+  "scope-runways": {
+    type: "line",
+    source: SCOPE_SOURCES.runways,
+    filter: ["==", ["get", "home"], true],
+    color: "map",
+    width: 2,
+    cap: "butt",
+  },
+  "scope-airports": {
+    type: "symbol",
+    source: SCOPE_SOURCES.points,
+    filter: ["==", ["get", "kind"], "airport"],
+    minzoom: 6,
+    color: "symbol",
+  },
+  // The tier part of this filter follows the range (scopeFixFilter).
+  "scope-fixes": {
+    type: "symbol",
+    source: SCOPE_SOURCES.points,
+    filter: scopeFixFilter(2),
+    color: "symbol",
+  },
+  "scope-navaids": {
+    type: "symbol",
+    source: SCOPE_SOURCES.points,
+    filter: ["in", ["get", "kind"], ["literal", NAVAID_KINDS]],
+    color: "symbol",
+  },
+};
+
+/** Airport symbols, and so their labels, appear from this zoom. */
+export const SCOPE_AIRPORT_MIN_ZOOM = 6;
+
+/** The source a layer draws from; the glass has none. */
+export function scopeLayerSource(id: ScopeLayerId): ScopeSourceId | null {
+  const def = LAYERS[id];
+  return "source" in def ? def.source : null;
+}
+
+export function scopeLayersForSource(source: ScopeSourceId): ScopeLayerId[] {
+  return SCOPE_LAYER_IDS.filter((id) => scopeLayerSource(id) === source);
+}
+
+/** The layer a late-added one goes under: the next one up that is on the map. */
+export function scopeBeforeId(
+  id: ScopeLayerId,
+  has: (layerId: string) => boolean,
+): ScopeLayerId | undefined {
+  const start = SCOPE_LAYER_IDS.indexOf(id);
+  return SCOPE_LAYER_IDS.slice(start + 1).find((next) => has(next));
+}
+
+/* ── Toggles ───────────────────────────────────────────────────────────── */
+
+export type ScopeLayerToggles = Pick<
+  ScopeMapToggles,
+  "geo" | "rwy" | "fix" | "nav" | "awy" | "airspace"
+> & {
+  /** Range rings: spacing above zero. */
+  rings: boolean;
+  wx: boolean;
+};
+
+/** The layers each MAPS toggle shows and hides. */
+export const SCOPE_LAYER_GROUPS: Readonly<Record<keyof ScopeLayerToggles, readonly ScopeLayerId[]>> = {
+  geo: ["scope-coast", "scope-water", "scope-border", "scope-border-in"],
+  rwy: ["scope-runways", "scope-runways-other", "scope-centrelines", "scope-airports"],
+  fix: ["scope-fixes"],
+  nav: ["scope-navaids"],
+  awy: ["scope-airways"],
+  airspace: ["scope-airspace-sua", "scope-airspace"],
+  rings: ["scope-rings"],
+  wx: ["scope-wx"],
+};
+
+/** Whether each layer is shown; the glass always is. */
+export function scopeLayerVisibility(toggles: ScopeLayerToggles): Record<ScopeLayerId, boolean> {
+  const out = Object.fromEntries(SCOPE_LAYER_IDS.map((id) => [id, true])) as Record<
+    ScopeLayerId,
+    boolean
+  >;
+  for (const [group, ids] of Object.entries(SCOPE_LAYER_GROUPS)) {
+    for (const id of ids) out[id] = toggles[group as keyof ScopeLayerToggles];
+  }
+  return out;
+}
+
+/* ── Specs and paint ───────────────────────────────────────────────────── */
+
+export type ScopeLayerContext = {
+  palette: ScopePalette;
+  toggles: ScopeLayerToggles;
+  /** Weather brightness, 0–1. */
+  wxOpacity: number;
+  /** Highest fix tier shown now. */
+  maxTier: number;
+};
+
+/** A layer's full spec, in the palette, shown or hidden as the toggles say. */
+export function scopeLayer(id: ScopeLayerId, ctx: ScopeLayerContext): LayerSpecification {
+  const def = LAYERS[id];
+  const visibility = scopeLayerVisibility(ctx.toggles)[id] ? "visible" : "none";
+
+  switch (def.type) {
+    case "background":
+      return { id, type: "background", paint: { "background-color": ctx.palette[def.color] } };
+    case "raster":
+      return {
+        id,
+        type: "raster",
+        source: def.source,
+        layout: { visibility },
+        paint: {
+          "raster-opacity": Math.min(1, Math.max(0, ctx.wxOpacity)),
+          // Muted and darkened, so returns sit under the map, as on a scope.
+          "raster-saturation": -0.7,
+          "raster-brightness-max": 0.7,
+          // RainViewer's intensity bins stay crisp blocks when over-zoomed.
+          "raster-resampling": "nearest",
+          "raster-fade-duration": 0,
+        },
+      };
+    case "line": {
+      const spec: LineLayerSpecification = {
+        id,
+        type: "line",
+        source: def.source,
+        layout: def.cap ? { visibility, "line-cap": def.cap } : { visibility },
+        paint: {
+          "line-color": ctx.palette[def.color],
+          "line-width": def.width,
+          ...(def.dash ? { "line-dasharray": def.dash } : {}),
+        },
+      };
+      if (def.sourceLayer) spec["source-layer"] = def.sourceLayer;
+      if (def.filter) spec.filter = def.filter;
+      if (def.minzoom !== undefined) spec.minzoom = def.minzoom;
+      return spec;
+    }
+    case "symbol": {
+      const spec: SymbolLayerSpecification = {
+        id,
+        type: "symbol",
+        source: def.source,
+        filter: id === "scope-fixes" ? scopeFixFilter(ctx.maxTier) : def.filter,
+        layout: {
+          visibility,
+          "icon-image": ["get", "icon"],
+          "icon-size": 1,
+          "icon-allow-overlap": true,
+          "icon-ignore-placement": true,
+          "icon-padding": 0,
+        },
+        paint: { "icon-color": ctx.palette[def.color] },
+      };
+      if (def.minzoom !== undefined) spec.minzoom = def.minzoom;
+      return spec;
+    }
+  }
+}
+
+const COLOR_PROPERTY = {
+  background: "background-color",
+  line: "line-color",
+  symbol: "icon-color",
+} as const;
+
+export type ScopeColorProperty = (typeof COLOR_PROPERTY)[keyof typeof COLOR_PROPERTY];
+
+/** Every colour on the map, as [layer, paint property, colour], for a new palette. */
+export function scopePaintUpdates(
+  palette: ScopePalette,
+): Array<[layerId: ScopeLayerId, property: ScopeColorProperty, value: string]> {
+  const updates: Array<[ScopeLayerId, ScopeColorProperty, string]> = [];
+  for (const id of SCOPE_LAYER_IDS) {
+    const def = LAYERS[id];
+    if (def.type === "raster") continue;
+    updates.push([id, COLOR_PROPERTY[def.type], palette[def.color]]);
+  }
+  return updates;
+}
+
+/* ── CARTO's tiles ─────────────────────────────────────────────────────── */
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The vector tiles behind a MapLibre style.json: the first vector source
+ * with inline https tile URLs. CARTO moves its tiles to a new dated path
+ * now and then, so the scope reads them from the style instead of pinning one.
+ */
+export function pickVectorSource(
+  styleJson: unknown,
+): { tiles: string[]; minzoom: number; maxzoom: number } | null {
+  if (!isRecord(styleJson) || !isRecord(styleJson.sources)) return null;
+  for (const source of Object.values(styleJson.sources)) {
+    if (!isRecord(source) || source.type !== "vector" || !Array.isArray(source.tiles)) continue;
+    const tiles = source.tiles.filter(
+      (tile): tile is string => typeof tile === "string" && tile.startsWith("https://"),
+    );
+    if (tiles.length === 0) continue;
+    const minzoom = typeof source.minzoom === "number" && Number.isFinite(source.minzoom) ? source.minzoom : 0;
+    const maxzoom = typeof source.maxzoom === "number" && Number.isFinite(source.maxzoom) ? source.maxzoom : 14;
+    return { tiles, minzoom: Math.max(0, minzoom), maxzoom: Math.max(minzoom, maxzoom) };
+  }
+  return null;
+}
+
+/* ── Camera and view helpers ───────────────────────────────────────────── */
+
+/** A longitude moved by whole turns to lie within 180° of another. */
+export function wrapLngNear(lng: number, refLng: number): number {
+  return refLng + ((((lng - refLng) % 360) + 540) % 360) - 180;
+}
+
+/** Whether a centre this far from the airport counts as moved off it. */
+export function scopeOffCentre(distanceNm: number, rangeNm: number): boolean {
+  return distanceNm > 0.02 * rangeNm || distanceNm > 0.5;
+}
+
+export type ScopeViewBox = { west: number; south: number; east: number; north: number };
+
+export type ScopeMapPoint = ScopeLabelPoint & { tier: number };
+
+export type ScopeLabelFilter = {
+  nav: boolean;
+  fix: boolean;
+  airports: boolean;
+  maxTier: number;
+  view: ScopeViewBox;
+  /** Extra room around the view, as a fraction of its size. */
+  margin: number;
+};
+
+/** The points whose symbols are drawn and fall in (or near) the view. */
+export function labelPointsInView<P extends ScopeMapPoint>(
+  points: readonly P[],
+  filter: ScopeLabelFilter,
+): P[] {
+  const { view, margin } = filter;
+  const midLng = (view.west + view.east) / 2;
+  const halfLng = ((view.east - view.west) / 2) * (1 + 2 * margin);
+  const latPad = (view.north - view.south) * margin;
+  return points.filter((p) => {
+    const group = SYMBOL_GROUP[p.kind];
+    if (group === "navaid" && !filter.nav) return false;
+    if (group === "airport" && !filter.airports) return false;
+    if (group === "fix" && (!filter.fix || p.tier > filter.maxTier)) return false;
+    if (p.lat < view.south - latPad || p.lat > view.north + latPad) return false;
+    return Math.abs(wrapLngNear(p.lng, midLng) - midLng) <= halfLng;
+  });
+}
