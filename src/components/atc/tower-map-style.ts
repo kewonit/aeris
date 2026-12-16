@@ -57,8 +57,18 @@ export function tuneTowerMap(map: maplibregl.Map, dark: boolean): void {
  * Natural Earth's codes for the Kashmir, Aksai Chin and Arunachal lines that
  * the basemap draws as they stand on the ground.
  */
-const KASHMIR = ["B00", "B01", "B02", "B03", "B04", "B05", "B06", "B07", "B08", "B09", "B45"];
+export const KASHMIR = ["B00", "B01", "B02", "B03", "B04", "B05", "B06", "B07", "B08", "B09", "B45"];
 const BORDER_LAYERS = ["boundary_country_outline", "boundary_country_inner", "boundary_state"];
+
+/** The basemap's borders this policy keeps: none disputed, none in KASHMIR. */
+export const UNDISPUTED_BORDERS: maplibregl.ExpressionSpecification = [
+  "all",
+  ["!=", ["get", "disputed"], true],
+  ["!", ["in", ["coalesce", ["get", "brk_a3"], ""], ["literal", KASHMIR]]],
+];
+
+/** India's borders and every other disputed line, drawn in place of the basemap's. */
+export const INDIA_BORDERS_PATH = "/data/atc-borders.json";
 
 /**
  * India as the Survey of India draws it: all of Jammu and Kashmir and Ladakh,
@@ -69,21 +79,18 @@ const BORDER_LAYERS = ["boundary_country_outline", "boundary_country_inner", "bo
  */
 function drawIndiasBorders(map: maplibregl.Map): void {
   const layers = map.getStyle().layers ?? [];
-  const keep: maplibregl.ExpressionSpecification = [
-    "all",
-    ["!=", ["get", "disputed"], true],
-    ["!", ["in", ["coalesce", ["get", "brk_a3"], ""], ["literal", KASHMIR]]],
-  ];
   for (const layer of layers) {
     if (!BORDER_LAYERS.includes(layer.id) || !("filter" in layer)) continue;
     map.setFilter(
       layer.id,
-      layer.filter ? ["all", layer.filter as maplibregl.ExpressionSpecification, keep] : keep,
+      layer.filter
+        ? ["all", layer.filter as maplibregl.ExpressionSpecification, UNDISPUTED_BORDERS]
+        : UNDISPUTED_BORDERS,
     );
   }
 
   const labels = layers.find((layer) => layer.type === "symbol")?.id;
-  map.addSource("india-borders", { type: "geojson", data: "/data/atc-borders.json" });
+  map.addSource("india-borders", { type: "geojson", data: INDIA_BORDERS_PATH });
   const base = layers.find((layer) => layer.id === "boundary_country_inner");
   if (base?.type !== "line") return;
   map.addLayer(
