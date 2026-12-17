@@ -320,6 +320,7 @@ test("the site panel lists nearby airports, then featured ones, as links to thei
       status: "ILL SITE",
       onPick: () => {},
       onClose: () => {},
+      variant: "controller",
     }),
   );
   assert.match(html, />AIRPORT</);

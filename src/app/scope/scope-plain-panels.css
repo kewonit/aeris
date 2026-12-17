@@ -1,0 +1,644 @@
+/* The plain view's airport search and radio: the two panels it shares with the controller view. */
+
+/*
+ * The same surface as the flight panel: the app's sans on a solid card,
+ * a hairline edge, --scope-panel-radius, with the scope's mono face kept
+ * for codes and frequencies. The airport search hangs under the place
+ * name it opens from and the radio under its button; on a phone the
+ * search takes the whole glass and the radio is a sheet along the bottom.
+ * Both enter once, briefly, and not at all with reduced motion. The
+ * controller view's panels are styled in scope.css and scope-panels.css.
+ */
+@layer theme, base, components, utilities;
+
+@layer components {
+  .scope-root[data-preset="plain"] .scope-plain-site,
+  .scope-root[data-preset="plain"] .scope-plain-comm {
+    --scope-plain-pad: 20px;
+    position: absolute;
+    top: 12px;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    width: 340px;
+    max-width: calc(100% - 24px);
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--scope-panel-radius);
+    outline: none;
+    animation: scope-plain-drop-in 200ms var(--scope-ease) both;
+  }
+
+  @keyframes scope-plain-drop-in {
+    from {
+      opacity: 0;
+      transform: translateY(-6px);
+    }
+  }
+
+  @keyframes scope-plain-rise-in {
+    from {
+      opacity: 0;
+      transform: translateY(24px);
+    }
+  }
+
+  @keyframes scope-plain-fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  /* Both stop above the controls at the foot, as the flight panel does. */
+  .scope-root[data-preset="plain"] .scope-plain-site {
+    left: max(12px, env(safe-area-inset-left));
+    bottom: calc(
+      var(--scope-plain-foot-gap, 24px) + var(--scope-plain-foot-h, 36px) + 12px + env(safe-area-inset-bottom)
+    );
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm {
+    right: max(12px, env(safe-area-inset-right));
+    max-height: calc(
+      100% - 24px - var(--scope-plain-foot-gap, 24px) - var(--scope-plain-foot-h, 36px) - env(safe-area-inset-bottom)
+    );
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-site-head,
+  .scope-root[data-preset="plain"] .scope-plain-comm-head {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 10px 0 var(--scope-plain-pad);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-site-head h2,
+  .scope-root[data-preset="plain"] .scope-plain-comm-head h2 {
+    min-width: 0;
+    margin: 0;
+  }
+
+  /* ── Airport search ──────────────────────────────────────────────── */
+
+  .scope-root[data-preset="plain"] .scope-plain-site-head label {
+    cursor: inherit;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-site-field {
+    position: relative;
+    flex-shrink: 0;
+    margin: 10px var(--scope-plain-pad) 0;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-site-glass {
+    position: absolute;
+    top: 50%;
+    left: 12px;
+    color: var(--muted-foreground);
+    transform: translateY(-50%);
+    pointer-events: none;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-site-input {
+    display: block;
+    width: 100%;
+    height: 40px;
+    padding: 0 12px 0 34px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--scope-bg);
+    color: var(--foreground);
+    caret-color: var(--foreground);
+    outline: none;
+    transition: border-color 150ms var(--scope-ease);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-site-input::placeholder {
+    color: var(--subtle);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-site-input:focus-visible {
+    border-color: var(--scope-highlight);
+    outline: 1px solid var(--scope-highlight);
+    outline-offset: 0;
+  }
+
+  /* The answer to a pick, between the field and the list; nothing at all until there is one. */
+  .scope-root[data-preset="plain"] .scope-plain-site-status {
+    flex-shrink: 0;
+    margin: 0;
+    padding: 10px var(--scope-plain-pad) 0;
+    color: var(--muted-foreground);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-site-status:empty {
+    padding: 0;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-site-status[data-tone="error"] {
+    color: var(--foreground);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-site-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 4px 8px 12px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-site-heading {
+    margin: 0;
+    padding: 14px 12px 4px;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-site-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-site-body > .scope-plain-site-list {
+    padding-top: 8px;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-site-note {
+    margin: 0;
+    padding: 14px 12px;
+  }
+
+  /* City and code on one line, the line that tells it apart beneath. */
+  .scope-root[data-preset="plain"] .scope-plain-site-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: center;
+    align-items: baseline;
+    column-gap: 12px;
+    min-height: 44px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    color: var(--foreground);
+    text-decoration: none;
+    outline: none;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 120ms var(--scope-ease);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-site-city {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-site-here {
+    flex: none;
+    color: var(--muted-foreground);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-site-code {
+    text-align: right;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-site-row[aria-current="page"] .scope-plain-site-code {
+    color: var(--foreground);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-site-detail {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-site-row:focus-visible {
+    background: var(--accent);
+    outline: 2px solid var(--scope-highlight);
+    outline-offset: -2px;
+  }
+
+  /* ── Radio ───────────────────────────────────────────────────────── */
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-none {
+    margin: 0;
+    padding: 12px var(--scope-plain-pad) 4px;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-feeds {
+    flex: 0 1 auto;
+    min-height: 0;
+    margin: 0;
+    padding: 10px 8px 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    list-style: none;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  /* The level bars in their own column, the words lined up beside them. */
+  .scope-root[data-preset="plain"] .scope-plain-comm-feed {
+    display: grid;
+    grid-template-columns: 12px minmax(0, 1fr);
+    align-content: center;
+    column-gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    margin: 0;
+    padding: 7px 12px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--foreground);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 120ms var(--scope-ease);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-feed[aria-pressed="true"] {
+    background: var(--accent);
+    cursor: default;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-mark {
+    display: grid;
+    grid-row: 1;
+    align-self: center;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-kind {
+    grid-column: 2;
+    min-width: 0;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-detail,
+  .scope-root[data-preset="plain"] .scope-plain-comm-does {
+    grid-column: 2;
+    min-width: 0;
+    overflow-wrap: break-word;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-does {
+    margin-top: 4px;
+    text-wrap: pretty;
+  }
+
+  /* Flat while the feed is only picked; standing, still, while it is on air. */
+  .scope-root[data-preset="plain"] .scope-plain-comm-level {
+    color: var(--muted-foreground);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-level rect {
+    fill: currentColor;
+    transform: scaleY(0.25);
+    transform-box: fill-box;
+    transform-origin: 50% 100%;
+    transition: transform 180ms var(--scope-ease);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-feed[data-on-air] .scope-plain-comm-level {
+    color: var(--foreground);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-feed[data-on-air] .scope-plain-comm-level rect:nth-child(1) {
+    transform: scaleY(0.55);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-feed[data-on-air] .scope-plain-comm-level rect:nth-child(2) {
+    transform: scaleY(1);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-feed[data-on-air] .scope-plain-comm-level rect:nth-child(3) {
+    transform: scaleY(0.75);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-controls {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 14px;
+    min-height: 44px;
+    padding: 14px var(--scope-plain-pad) 0;
+  }
+
+  /* The panel's one solid button; Stop steps down to an outline while the radio plays. */
+  .scope-root[data-preset="plain"] .scope-plain-comm-listen {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-width: 104px;
+    height: 40px;
+    padding: 0 16px;
+    border: 1px solid var(--foreground);
+    border-radius: var(--radius-sm);
+    background: var(--foreground);
+    color: var(--card);
+    font-weight: var(--font-weight-medium);
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      background-color 150ms var(--scope-ease),
+      border-color 150ms var(--scope-ease),
+      color 150ms var(--scope-ease);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-listen[data-on] {
+    border-color: var(--border);
+    background: var(--accent);
+    color: var(--foreground);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-state {
+    flex: none;
+    margin: 0;
+    color: var(--muted-foreground);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-state:is(
+      [data-status="playing"],
+      [data-status="blocked"],
+      [data-status="error"]
+    ) {
+    color: var(--foreground);
+  }
+
+  /* The voice on frequency, as a quiet line in what room is left. */
+  .scope-root[data-preset="plain"] .scope-plain-comm-wave {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 24px;
+    --tint: var(--muted-foreground);
+    --subtle: var(--border);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-volume {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 14px;
+    min-height: 44px;
+    padding: 6px var(--scope-plain-pad) 4px;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-volume label {
+    flex: none;
+    min-width: 104px;
+  }
+
+  /*
+   * A plain track with the level drawn on it, and the browser's own range
+   * on top with only its knob showing, so the keys and a screen reader
+   * work as they always do. The fill ends under the knob's centre.
+   */
+  .scope-root[data-preset="plain"] .scope-plain-comm-slider {
+    --scope-plain-knob: 16px;
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    min-width: 0;
+    height: 32px;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-track {
+    position: absolute;
+    right: 0;
+    left: 0;
+    height: 4px;
+    border-radius: 9999px;
+    background: var(--border);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-track::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: calc(
+      var(--scope-plain-knob) / 2 + (100% - var(--scope-plain-knob)) * var(--scope-plain-volume, 0)
+    );
+    border-radius: inherit;
+    background: var(--muted-foreground);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-slider input {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    background: transparent;
+    cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-slider input::-webkit-slider-runnable-track {
+    height: 100%;
+    background: transparent;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-slider input::-moz-range-track {
+    background: transparent;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-slider input::-webkit-slider-thumb {
+    width: var(--scope-plain-knob);
+    height: var(--scope-plain-knob);
+    margin-top: calc((32px - var(--scope-plain-knob)) / 2);
+    border: 0;
+    border-radius: 50%;
+    background: var(--foreground);
+    appearance: none;
+    -webkit-appearance: none;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-slider input::-moz-range-thumb {
+    width: var(--scope-plain-knob);
+    height: var(--scope-plain-knob);
+    border: 0;
+    border-radius: 50%;
+    background: var(--foreground);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-slider input:focus-visible {
+    outline: none;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-slider input:focus-visible::-webkit-slider-thumb {
+    outline: 2px solid var(--scope-highlight);
+    outline-offset: 2px;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-slider input:focus-visible::-moz-range-thumb {
+    outline: 2px solid var(--scope-highlight);
+    outline-offset: 2px;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-foot {
+    display: flex;
+    flex-shrink: 0;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 14px;
+    padding: 12px var(--scope-plain-pad) 4px;
+    border-top: 1px solid var(--border);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-foot p {
+    margin: 0;
+    text-wrap: pretty;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-link {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 40px;
+    color: var(--foreground);
+    text-decoration: none;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-onward {
+    flex: none;
+    color: var(--subtle);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-link:focus-visible,
+  .scope-root[data-preset="plain"] .scope-plain-comm-feed:focus-visible,
+  .scope-root[data-preset="plain"] .scope-plain-comm-listen:focus-visible {
+    outline: 2px solid var(--scope-highlight);
+    outline-offset: 2px;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-comm-feed:focus-visible {
+    outline-offset: -2px;
+  }
+
+  /* ── Hover, touch, phones, reduced motion ────────────────────────── */
+
+  @media (hover: hover) {
+    .scope-root[data-preset="plain"] .scope-plain-site-row:hover,
+    .scope-root[data-preset="plain"] .scope-plain-comm-feed:hover {
+      background: var(--accent);
+    }
+
+    .scope-root[data-preset="plain"] .scope-plain-comm-listen:hover:not([data-on]) {
+      background: var(--muted-foreground);
+      border-color: var(--muted-foreground);
+    }
+
+    .scope-root[data-preset="plain"] .scope-plain-comm-listen[data-on]:hover {
+      border-color: var(--muted-foreground);
+    }
+
+    .scope-root[data-preset="plain"] .scope-plain-comm-link:hover {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+  }
+
+  /* A finger needs 44 px; iOS zooms into a field lettered under 16 px. */
+  @media (pointer: coarse) {
+    .scope-root[data-preset="plain"] .scope-plain-site {
+      bottom: calc(
+        var(--scope-plain-foot-gap, 24px) + var(--scope-plain-foot-h, 44px) + 12px + env(safe-area-inset-bottom)
+      );
+    }
+
+    .scope-root[data-preset="plain"] .scope-plain-comm {
+      max-height: calc(
+        100% - 24px - var(--scope-plain-foot-gap, 24px) - var(--scope-plain-foot-h, 44px) - env(safe-area-inset-bottom)
+      );
+    }
+
+    .scope-root[data-preset="plain"] .scope-plain-site-input {
+      height: 44px;
+      font-size: 16px;
+    }
+
+    .scope-root[data-preset="plain"] .scope-plain-comm-listen {
+      height: 44px;
+    }
+
+    .scope-root[data-preset="plain"] .scope-plain-comm-link {
+      min-height: 44px;
+    }
+
+    .scope-root[data-preset="plain"] .scope-plain-comm-slider {
+      --scope-plain-knob: 22px;
+      height: 44px;
+    }
+
+    .scope-root[data-preset="plain"] .scope-plain-comm-slider input::-webkit-slider-thumb {
+      margin-top: calc((44px - var(--scope-plain-knob)) / 2);
+    }
+  }
+
+  /*
+   * A phone: the search takes the glass under the top bar, the list running
+   * to the bottom edge; the radio is a sheet along the bottom, short enough
+   * that the glass stays in sight above it.
+   */
+  @media (max-width: 639px) {
+    .scope-root[data-preset="plain"] .scope-plain-site,
+    .scope-root[data-preset="plain"] .scope-plain-comm {
+      --scope-plain-pad: 16px;
+      right: 0;
+      left: 0;
+      width: auto;
+      max-width: none;
+    }
+
+    .scope-root[data-preset="plain"] .scope-plain-site {
+      top: 0;
+      bottom: 0;
+      border: 0;
+      border-radius: 0;
+      animation-name: scope-plain-fade-in;
+      animation-duration: 160ms;
+    }
+
+    .scope-root[data-preset="plain"] .scope-plain-site-body {
+      padding-bottom: calc(12px + env(safe-area-inset-bottom));
+    }
+
+    .scope-root[data-preset="plain"] .scope-plain-comm {
+      top: auto;
+      bottom: 0;
+      max-height: 85vh;
+      max-height: 85dvh;
+      border-width: 1px 0 0;
+      border-radius: var(--scope-panel-radius) var(--scope-panel-radius) 0 0;
+      padding-bottom: env(safe-area-inset-bottom);
+      animation-name: scope-plain-rise-in;
+      animation-duration: 240ms;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .scope-root[data-preset="plain"] .scope-plain-site,
+    .scope-root[data-preset="plain"] .scope-plain-comm {
+      animation: none;
+    }
+
+    .scope-root[data-preset="plain"] .scope-plain-site-input,
+    .scope-root[data-preset="plain"] .scope-plain-site-row,
+    .scope-root[data-preset="plain"] .scope-plain-comm-feed,
+    .scope-root[data-preset="plain"] .scope-plain-comm-level rect,
+    .scope-root[data-preset="plain"] .scope-plain-comm-listen {
+      transition: none;
+    }
+  }
+}
