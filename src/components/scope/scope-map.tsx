@@ -19,6 +19,7 @@ import type {
   ScopeAirportRef,
   ScopeMapHandle,
   ScopePalette,
+  ScopePresetId,
   ScopeSettings,
   ScopeVideoMapData,
 } from "@/lib/scope/types";
@@ -62,6 +63,7 @@ import {
   scopeLayer,
   scopeLayersForSource,
   scopeLayerVisibility,
+  scopeLineWidths,
   scopeOffCentre,
   scopePaintUpdates,
   wrapLngNear,
@@ -71,6 +73,8 @@ import {
 
 export type ScopeMapProps = {
   airport: { lat: number; lng: number; icao: string; iata: string };
+  /** The plain view draws a quieter map. */
+  preset: ScopePresetId;
   /** Reads range, ringSpacing, maps, wx and brite.wx. */
   settings: ScopeSettings;
   /** Brightness already applied (scopePalette()). */
@@ -121,8 +125,10 @@ function layerContext(
   settings: ScopeSettings,
   palette: ScopePalette,
   maxTier: number,
+  preset: ScopePresetId,
 ): ScopeLayerContext {
   return {
+    preset,
     palette,
     toggles: {
       ...settings.maps,
@@ -164,6 +170,15 @@ function isHomeAirport(airport: ScopeAirportRef, home: { icao: string; iata: str
   return Boolean(iata && airport.iata && airport.iata.toUpperCase() === iata);
 }
 
+/**
+ * The airports the plain view draws: its own, and the large and medium
+ * ones round it. Small strips, heliports and seaplane bases are noise to
+ * a visitor, however many of them a city has.
+ */
+function isPlainAirport(airport: ScopeAirportRef, home: { icao: string; iata: string }): boolean {
+  return airport.size <= 1 || isHomeAirport(airport, home);
+}
+
 /** The centre pulled back onto the circle the scope may be dragged within, if it strayed past it. */
 function clampCentre(home: Home, center: maplibregl.LngLat): maplibregl.LngLat | null {
   if (distanceNm(home.lat, home.lng, center.lat, center.lng) <= SCOPE_PAN_LIMIT_NM) return null;
@@ -179,6 +194,7 @@ function clampCentre(home: Home, center: maplibregl.LngLat): maplibregl.LngLat |
  */
 export default function ScopeMap({
   airport,
+  preset,
   settings,
   palette,
   data,
@@ -195,6 +211,7 @@ export default function ScopeMap({
   const airportRef = useRef<Home>(airport);
   const settingsRef = useRef(settings);
   const paletteRef = useRef(palette);
+  const presetRef = useRef(preset);
   const callbacksRef = useRef({ onReady, onRangeChange, onOffCentreChange });
   const pointsRef = useRef<readonly ScopePoint[]>([]);
   const tierRef = useRef<number>(fixTierForRange(settings.range));
@@ -209,6 +226,7 @@ export default function ScopeMap({
   const { geo, rwy, fix, nav, awy, airspace } = settings.maps;
   const wxBrite = settings.brite.wx;
   const nearRange = range <= NEAR_RANGE_NM;
+  const plain = preset === "plain";
 
   useEffect(() => {
     callbacksRef.current = { onReady, onRangeChange, onOffCentreChange };
@@ -219,6 +237,9 @@ export default function ScopeMap({
   useEffect(() => {
     paletteRef.current = palette;
   }, [palette]);
+  useEffect(() => {
+    presetRef.current = preset;
+  }, [preset]);
 
   // ── The map, made once ─────────────────────────────────────────────
   useEffect(() => {
@@ -271,7 +292,7 @@ export default function ScopeMap({
         : settingsRef.current.range;
     };
     const currentContext = () =>
-      layerContext(settingsRef.current, paletteRef.current, tierRef.current);
+      layerContext(settingsRef.current, paletteRef.current, tierRef.current, presetRef.current);
 
     const geography = new AbortController();
     const loadGeography = async () => {
@@ -459,13 +480,16 @@ export default function ScopeMap({
     const map = mapRef.current;
     if (!ready || !map) return;
     const home = { icao, iata };
-    setData(map, SCOPE_SOURCES.runways, buildRunways(data.airports, home));
+    const airports = plain ? data.airports.filter((a) => isPlainAirport(a, home)) : data.airports;
+    setData(map, SCOPE_SOURCES.runways, buildRunways(airports, home));
     // The home field's centrelines always; its neighbours' only close in.
-    const runways = data.airports
-      .filter((a) => nearRange || isHomeAirport(a, home))
-      .flatMap((a) => a.runways);
+    // The plain view has none: their ticks read as stray dashes to anyone
+    // who has not been taught them, and the arrivals draw the line anyway.
+    const runways = plain
+      ? []
+      : airports.filter((a) => nearRange || isHomeAirport(a, home)).flatMap((a) => a.runways);
     setData(map, SCOPE_SOURCES.centrelines, buildExtendedCentrelines(runways));
-  }, [ready, data.airports, icao, iata, nearRange]);
+  }, [ready, data.airports, icao, iata, nearRange, plain]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -476,10 +500,12 @@ export default function ScopeMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!ready || !map) return;
-    const points = buildScopePoints(data, { icao, iata });
+    const home = { icao, iata };
+    const shown = plain ? { ...data, airports: data.airports.filter((a) => isPlainAirport(a, home)) } : data;
+    const points = buildScopePoints(shown, home);
     pointsRef.current = points;
     setData(map, SCOPE_SOURCES.points, scopePointsToGeoJson(points));
-  }, [ready, data, icao, iata]);
+  }, [ready, data, icao, iata, plain]);
 
   // ── MAPS toggles ───────────────────────────────────────────────────
   useEffect(() => {
@@ -501,14 +527,22 @@ export default function ScopeMap({
     }
   }, [ready, geo, rwy, fix, nav, awy, airspace, ringSpacing, wx]);
 
-  // ── Palette and brightness ─────────────────────────────────────────
+  // ── Palette, brightness and look ───────────────────────────────────
   useEffect(() => {
     const map = mapRef.current;
     if (!ready || !map) return;
-    for (const [id, property, value] of scopePaintUpdates(palette)) {
+    for (const [id, property, value] of scopePaintUpdates(palette, preset)) {
       if (map.getLayer(id)) map.setPaintProperty(id, property, value);
     }
-  }, [ready, palette]);
+  }, [ready, palette, preset]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    for (const [id, width] of scopeLineWidths(preset)) {
+      if (map.getLayer(id)) map.setPaintProperty(id, "line-width", width);
+    }
+  }, [ready, preset]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -555,7 +589,7 @@ export default function ScopeMap({
     addSourceLayers(
       map,
       SCOPE_SOURCES.airspace,
-      layerContext(settingsRef.current, paletteRef.current, tierRef.current),
+      layerContext(settingsRef.current, paletteRef.current, tierRef.current, presetRef.current),
     );
     airspaceKeyRef.current = key;
   }, [ready, airspace, airspaceAvailable, lat, lng]);
@@ -586,7 +620,7 @@ export default function ScopeMap({
         addSourceLayers(
           map,
           SCOPE_SOURCES.wx,
-          layerContext(settingsRef.current, paletteRef.current, tierRef.current),
+          layerContext(settingsRef.current, paletteRef.current, tierRef.current, presetRef.current),
         );
       } catch {
         // Aborted, or RainViewer unreachable: the next refresh tries again.

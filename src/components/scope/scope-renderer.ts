@@ -1,8 +1,28 @@
+import type { Activity, ActivityKind, RunwayEnd } from "@/lib/scope/activity";
 import { TREND_DOWN, TREND_UP } from "@/lib/scope/format";
-import { bearingDeg, distanceNm, rangeNmToZoom, TILE_PX } from "@/lib/scope/geo";
-import { applyBrightness, SCOPE_PALETTES } from "@/lib/scope/palette";
-import { wrapLngNear } from "./scope-map-style";
+import { bearingDeg, destinationPoint, distanceNm, rangeNmToZoom, TILE_PX } from "@/lib/scope/geo";
+import {
+  framePace,
+  glides,
+  GLIDE_MAX_AHEAD,
+  mercatorVelocity,
+  SETTLE_MAX_NM,
+  SETTLE_MS,
+  settleRemaining,
+} from "@/lib/scope/glide";
+import {
+  MARK_DISC_PX,
+  MARK_SIZES,
+  markRadiusPx,
+  planeOutline,
+  ROTOR_MARK,
+  type MarkSize,
+} from "@/lib/scope/marks";
+import { applyBrightness, historyShades, SCOPE_PALETTES } from "@/lib/scope/palette";
+import { markSize } from "@/lib/scope/wake";
+import { SCOPE_RING_MAX_NM, wrapLngNear } from "./scope-map-style";
 import type {
+  BlockLineStyle,
   BlockSegment,
   DataBlock,
   LngLat,
@@ -82,6 +102,43 @@ export const TOUCH_HIT_SLOP_PX = 16;
 const BLOCK_HIT_SLOP_PX = 2;
 /** Slower than this an end of a range and bearing line is not moving. */
 const MOVING_KT = 1;
+
+/*
+ * The plain view. Its labels are a bold name over a lighter line, each
+ * with a 2 px halo; a picked or pointed-at label sits on a plate of the
+ * glass colour with a hairline edge, squared like the rest of the scope.
+ */
+const PLAIN_HALO_PX = 4;
+const PLAIN_SPRITE_PAD_PX = 3;
+const PLATE_PAD_X_PX = 5;
+const PLATE_PAD_Y_PX = 3;
+/** The name line is this much larger than the line under it; a step less on a phone. */
+const PLAIN_LEAD_STEP_PX = 2;
+const PLAIN_LEAD_STEP_NARROW_PX = 1;
+/** Narrower than this, the canvas is a phone's. */
+export const PLAIN_NARROW_PX = 480;
+/** The compass letters' centres sit this far in from the edge. */
+const PLAIN_COMPASS_INSET_PX = 12;
+/** Runway numbers show at this range and closer. */
+export const RUNWAY_NUMBERS_MAX_NM = 12;
+/**
+ * Ring distances are lettered where the ring crosses the first of these
+ * bearings that is clear: off the diagonals first, then near north and
+ * south, where a phone's narrow screen still shows the ring.
+ */
+export const RING_LABEL_BEARINGS: readonly number[] = [60, 120, 300, 240, 20, 160, 340, 200];
+/** A dimmed mark: coasting, or hidden behind a filter. */
+const COAST_PERCENT = 50;
+const FILTERED_PERCENT = 26;
+/** Passing traffic is the quiet majority: its trail starts fainter. */
+const PASSING_TRAIL_PERCENT = 75;
+/** Leaders sit under the lettering they lead to, so many of them never read as a web. */
+const LEADER_PERCENT = 50;
+/** Rings round a mark: picked, explained by the key, or in difficulty. */
+const MARK_RING_GAP_PX = 4;
+const EXAMPLE_PULSE_MS = 2_400;
+/** Under this the example ring's pulse is drawn often enough to look smooth. */
+export const EXAMPLE_PULSE_FRAME_MS = 66;
 
 /* ── Projection ─────────────────────────────────────────────────────── */
 
@@ -188,6 +245,15 @@ export function charSizePx(step: number): number {
 export function symbolRadiusPx(preset: ScopePresetId, pxPerNmValue: number): number {
   if (preset === "enroute") return ENROUTE_SYMBOL_PX;
   return Math.max(TERMINAL_SYMBOL_MIN_PX, TERMINAL_SYMBOL_NM * pxPerNmValue);
+}
+
+/** A target's reach on screen: the plain view's mark by its size, else the look's symbol. */
+export function targetRadiusPx(
+  preset: ScopePresetId,
+  t: Pick<ScopeTarget, "wake" | "rotorcraft">,
+  pxPerNmValue: number,
+): number {
+  return preset === "plain" ? markRadiusPx(markSize(t)) : symbolRadiusPx(preset, pxPerNmValue);
 }
 
 /** ADS-B (or an unnamed source) draws filled; MLAT, TIS-B and the rest as a ring. */
@@ -303,6 +369,86 @@ export function compassLayout(
     labels.push({ text: label, x, y, w: bw, h: bh });
   }
   return { ticks, labels };
+}
+
+/**
+ * The plain view's compass: N, E, S and W at the middle of each edge,
+ * and nothing else. A letter that would sit under the lettering over the
+ * scope moves inward, clear of it.
+ */
+export function plainCompassLayout(
+  w: number,
+  h: number,
+  text: { charW: number; lineH: number },
+  avoid: readonly Box[] = [],
+): CompassLabel[] {
+  if (!(w > 0 && h > 0)) return [];
+  const bw = text.charW;
+  const bh = text.lineH;
+  const inset = PLAIN_COMPASS_INSET_PX;
+  const sides: { text: string; x: number; y: number; dx: number; dy: number }[] = [
+    { text: "N", x: w / 2 - bw / 2, y: inset - bh / 2, dx: 0, dy: 1 },
+    { text: "E", x: w - inset - bw / 2, y: h / 2 - bh / 2, dx: -1, dy: 0 },
+    { text: "S", x: w / 2 - bw / 2, y: h - inset - bh / 2, dx: 0, dy: -1 },
+    { text: "W", x: inset - bw / 2, y: h / 2 - bh / 2, dx: 1, dy: 0 },
+  ];
+  return sides.map((side) => {
+    const box = { x: side.x, y: side.y, w: bw, h: bh };
+    // A few passes: stepping past one box can land on another.
+    for (let pass = 0; pass < 4; pass += 1) {
+      const hit = avoid.find((other) => overlaps(other, box));
+      if (!hit) break;
+      if (side.dy > 0) box.y = hit.y + hit.h + COMPASS_LABEL_GAP_PX;
+      else if (side.dy < 0) box.y = hit.y - COMPASS_LABEL_GAP_PX - bh;
+      else if (side.dx > 0) box.x = hit.x + hit.w + COMPASS_LABEL_GAP_PX;
+      else box.x = hit.x - COMPASS_LABEL_GAP_PX - bw;
+    }
+    return { text: side.text, ...box };
+  });
+}
+
+/**
+ * Where a runway end's number sits: just short of its threshold on the
+ * side aircraft land from, far enough out that the box clears the end.
+ */
+export function runwayLabelCentre(
+  threshold: { x: number; y: number },
+  headingDeg: number,
+  box: { w: number; h: number },
+  gapPx = 4,
+): { x: number; y: number } {
+  const dx = Math.sin(headingDeg * DEG);
+  const dy = -Math.cos(headingDeg * DEG);
+  const reach = gapPx + (Math.abs(dx) * box.w + Math.abs(dy) * box.h) / 2;
+  return { x: threshold.x - dx * reach, y: threshold.y - dy * reach };
+}
+
+/** "10 nmi": a range ring's distance, whole miles where it is whole. */
+export function ringLabelText(nm: number): string {
+  return `${Number.isInteger(nm) ? nm : nm.toFixed(1)} nmi`;
+}
+
+/**
+ * The first of some candidate centres whose w × h box sits wholly on a
+ * view × view screen, `marginPx` in from its edges, clear of every box in
+ * `avoid`; null when none does.
+ */
+export function firstClearBox(
+  centres: readonly { x: number; y: number }[],
+  w: number,
+  h: number,
+  view: { w: number; h: number },
+  avoid: readonly Box[],
+  marginPx = 2,
+): Box | null {
+  for (const c of centres) {
+    const box = { x: c.x - w / 2, y: c.y - h / 2, w, h };
+    if (box.x < marginPx || box.y < marginPx) continue;
+    if (box.x + w > view.w - marginPx || box.y + h > view.h - marginPx) continue;
+    if (avoid.some((other) => overlaps(other, box))) continue;
+    return box;
+  }
+  return null;
 }
 
 /* ── Decluttering ───────────────────────────────────────────────────── */
@@ -445,6 +591,94 @@ export function splitArrows(text: string): ArrowRun[] {
   return runs;
 }
 
+/** How one line of a block is lettered: its size, weight and cell. */
+export type LineLettering = {
+  sizePx: number;
+  weight: 400 | 700;
+  charW: number;
+  lineH: number;
+  arrows: boolean;
+};
+
+/** A `lead` line in the plain view's bold name size; every other line as the block's lettering. */
+export function lineLettering(
+  font: Pick<
+    ScopeFont,
+    "sizePx" | "charW" | "lineH" | "arrows" | "leadSizePx" | "leadCharW" | "leadLineH" | "leadArrows"
+  >,
+  style: BlockLineStyle,
+): LineLettering {
+  return style === "lead"
+    ? { sizePx: font.leadSizePx, weight: 700, charW: font.leadCharW, lineH: font.leadLineH, arrows: font.leadArrows }
+    : { sizePx: font.sizePx, weight: 400, charW: font.charW, lineH: font.lineH, arrows: font.arrows };
+}
+
+export type BlockLineMetrics = { style: BlockLineStyle; w: number; y: number; h: number };
+/** A block's box, and each line's own width, top and height within it. */
+export type BlockMetrics = { w: number; h: number; lines: BlockLineMetrics[] };
+
+/**
+ * Every line measured in its own lettering, so a short bold name over a
+ * longer light line is sized, aligned, picked and placed as drawn.
+ */
+export function blockMetrics(
+  block: DataBlock,
+  font: Parameters<typeof lineLettering>[0],
+): BlockMetrics {
+  let w = 0;
+  let y = 0;
+  const lines = block.lines.map((line, row): BlockLineMetrics => {
+    const style = block.styles?.[row] ?? "body";
+    const lettering = lineLettering(font, style);
+    let cols = 0;
+    for (const segment of line) cols += segment.text.length;
+    const metrics = { style, w: cols * lettering.charW, y, h: lettering.lineH };
+    y += lettering.lineH;
+    w = Math.max(w, metrics.w);
+    return metrics;
+  });
+  return { w, h: y, lines };
+}
+
+export type PlainAlign = "left" | "right" | "center";
+
+/**
+ * Which edge a plain label's lines keep to: the one its leader meets, so
+ * a shorter line never leaves the leader pointing at empty glass; over or
+ * under the mark, centred.
+ */
+export function plainAlign(place: Pick<BlockPlacement, "leaderEnd" | "rect">): PlainAlign {
+  const { leaderEnd: end, rect } = place;
+  if (end.x <= rect.x + 0.5) return "left";
+  if (end.x >= rect.x + rect.w - 0.5) return "right";
+  return "center";
+}
+
+/** A line's left edge inside its block's box. */
+export function lineOffset(align: PlainAlign, boxW: number, lineW: number): number {
+  if (align === "right") return boxW - lineW;
+  if (align === "center") return (boxW - lineW) / 2;
+  return 0;
+}
+
+/** Whether a point is on one of a block's lines, as they are drawn, not just inside its box. */
+export function hitsLine(
+  block: { x: number; y: number; w: number; align: PlainAlign },
+  metrics: BlockMetrics,
+  x: number,
+  y: number,
+  slopPx = 2,
+): boolean {
+  for (const line of metrics.lines) {
+    const left = block.x + lineOffset(block.align, block.w, line.w);
+    const top = block.y + line.y;
+    if (x >= left - slopPx && x <= left + line.w + slopPx && y >= top - slopPx && y <= top + line.h + slopPx) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Which block wins a crowded spot: selected, then alerting, then emergency, then nearest. */
 export function labelPriority(t: ScopeTarget, selected: boolean, alerting: boolean): number {
   if (selected) return 4;
@@ -486,10 +720,20 @@ export type ScopeFont = {
   /** Video map names. */
   labelSizePx: number;
   labelCharW: number;
+  /** The plain view's name line: bold, a step above the data block lettering. */
+  leadSizePx: number;
+  leadCharW: number;
+  leadLineH: number;
+  leadArrows: boolean;
 };
 
-export function fontSpec(sizePx: number, family: string): string {
-  return `400 ${sizePx}px ${family}`;
+export function fontSpec(sizePx: number, family: string, weight: 400 | 700 = 400): string {
+  return `${weight} ${sizePx}px ${family}`;
+}
+
+/** The plain view's name size over a body of `sizePx`, on a canvas `widthPx` wide. */
+export function plainLeadSizePx(sizePx: number, widthPx: number): number {
+  return sizePx + (widthPx < PLAIN_NARROW_PX ? PLAIN_LEAD_STEP_NARROW_PX : PLAIN_LEAD_STEP_PX);
 }
 
 /** Cell metrics of a monospaced face at a size, from a text measurer. */
@@ -497,10 +741,14 @@ export function measureScopeFont(
   measure: (spec: string, text: string) => number,
   family: string,
   sizePx: number,
+  leadSizePx = sizePx + PLAIN_LEAD_STEP_PX,
 ): ScopeFont {
   const spec = fontSpec(sizePx, family);
   const charW = measure(spec, "0");
   const fits = (glyph: string) => Math.abs(measure(spec, glyph) - charW) < 0.5;
+  const leadSpec = fontSpec(leadSizePx, family, 700);
+  const leadCharW = measure(leadSpec, "0");
+  const leadFits = (glyph: string) => Math.abs(measure(leadSpec, glyph) - leadCharW) < 0.5;
   return {
     family,
     sizePx,
@@ -512,6 +760,10 @@ export function measureScopeFont(
     toolsLineH: Math.ceil(1.15 * TOOLS_SIZE_PX),
     labelSizePx: LABEL_SIZE_PX,
     labelCharW: measure(fontSpec(LABEL_SIZE_PX, family), "0"),
+    leadSizePx,
+    leadCharW,
+    leadLineH: Math.ceil(1.2 * leadSizePx),
+    leadArrows: leadFits(TREND_UP) && leadFits(TREND_DOWN),
   };
 }
 
@@ -549,6 +801,21 @@ export type ScopeScene = {
   /** The 1 Hz blink's phase; true throughout under reduced motion. */
   blinkOn: boolean;
   reducedMotion: boolean;
+  /** The sweep the targets are placed at, on the playback clock, and the look's period. */
+  sweepAtMs: number;
+  sweepMs: number;
+  /** What each target is doing: the plain view's colours. */
+  activities: ReadonlyMap<string, Activity>;
+  /** Emergencies that have held long enough to show: a steady ring in the plain view. */
+  heldEmergencies: ReadonlySet<string>;
+  /** The plain view draws aircraft doing anything else faint. */
+  activityFilter: ActivityKind | null;
+  /** The aircraft the plain view's key is explaining: a dashed ring. */
+  exampleId: string | null;
+  /** The scope's own runway ends, numbered close in. */
+  runwayEnds: readonly RunwayEnd[];
+  /** Lettering over the scope, in canvas pixels, that the plain view's furniture keeps clear of. */
+  chrome: readonly Box[];
 };
 
 export type ScopeHit = { id: string; part: "block" | "symbol" };
@@ -556,15 +823,25 @@ export type ScopeHit = { id: string; part: "block" | "symbol" };
 export type ScopeRenderer = {
   setScene(scene: ScopeScene): void;
   resize(cssW: number, cssH: number, dpr: number): void;
-  /** Draws the scene as the view projects it; nothing but the compass without one. */
-  draw(view: ScopeView | null): void;
+  /**
+   * Draws the scene as the view projects it; nothing but the compass
+   * without one. `playbackMs`, the playback clock now, lets the plain
+   * view's marks glide between sweeps.
+   */
+  draw(view: ScopeView | null, playbackMs?: number): void;
+  /**
+   * The pace the last frame's gliding marks need frames at, in CSS pixels
+   * a millisecond (glide.ts framePace); 0 when nothing glides and the next
+   * sweep can wait.
+   */
+  motion(): number;
   /** What a CSS-pixel point is over in the last frame drawn: symbols first, then blocks top down. */
   targetAt(x: number, y: number, slopPx?: number): ScopeHit | null;
   /** A drawn block's rectangle relative to its target, and the target's screen point. */
   blockOffset(
     id: string,
   ): { target: { x: number; y: number }; rect: { x: number; y: number; w: number; h: number } } | null;
-  measureFont(family: string, sizePx: number): ScopeFont;
+  measureFont(family: string, sizePx: number, leadSizePx?: number): ScopeFont;
   size(): { width: number; height: number; dpr: number };
   clearSprites(): void;
   destroy(): void;
@@ -579,6 +856,95 @@ export type ScopeRendererOptions = {
 type Sprite = { canvas: HTMLCanvasElement };
 
 type ResolvedEnd = { x: number; y: number; lng: number; lat: number; gs: number | null };
+
+type DrawnBlock = {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** A plain label without a plate is picked by its lines, not its box. */
+  lines: BlockMetrics | null;
+  align: PlainAlign;
+};
+
+/** What an aircraft is doing, as an index: the plain view's colour tables follow this order. */
+const KINDS: readonly ActivityKind[] = ["arriving", "departing", "passing"];
+const KIND_INDEX: Readonly<Record<ActivityKind, number>> = { arriving: 0, departing: 1, passing: 2 };
+/** How a mark is drawn: live, dimmed for coasting or height, or faint behind a filter. */
+const LIVE = 0;
+const DIM = 1;
+const FAINT = 2;
+
+/** The plain view's inks for one palette, worked out once. */
+type PlainInks = {
+  /** [kind × 3 + state]. */
+  marks: string[];
+  /** [kind × 2 + (faint ? 1 : 0)]: five history shades each. */
+  trails: (readonly string[])[];
+  leader: string;
+};
+
+function plainInks(palette: ScopePalette): PlainInks {
+  const marks: string[] = [];
+  const trails: (readonly string[])[] = [];
+  for (const kind of KINDS) {
+    const ink = palette[kind];
+    marks.push(ink, applyBrightness(ink, COAST_PERCENT, palette.background), applyBrightness(ink, FILTERED_PERCENT, palette.background));
+    const trail = kind === "passing" ? applyBrightness(ink, PASSING_TRAIL_PERCENT, palette.background) : ink;
+    trails.push(historyShades(trail, palette.background), historyShades(applyBrightness(ink, FILTERED_PERCENT, palette.background), palette.background));
+  }
+  return { marks, trails, leader: applyBrightness(palette.dataDim, LEADER_PERCENT, palette.background) };
+}
+
+/** Each mark's shape as paths, built once and placed with a transform. */
+type MarkPaths = {
+  /** By MARK_SIZES index: filled for ADS-B, stroked for the rest. */
+  fill: Path2D[];
+  outline: Path2D[];
+  /** With no track. */
+  disc: Path2D[];
+};
+
+function buildMarkPaths(): MarkPaths {
+  const fill: Path2D[] = [];
+  const outline: Path2D[] = [];
+  const disc: Path2D[] = [];
+  for (const size of MARK_SIZES) {
+    const d = new Path2D();
+    d.arc(0, 0, MARK_DISC_PX[size], 0, Math.PI * 2);
+    disc.push(d);
+    if (size === "rotor") {
+      const { disc: rotor, body, boom, tailRotor } = ROTOR_MARK;
+      const f = new Path2D();
+      f.arc(0, rotor.cy, rotor.r, 0, Math.PI * 2, false);
+      f.arc(0, rotor.cy, rotor.r - rotor.ring, 0, Math.PI * 2, true);
+      f.closePath();
+      f.ellipse(0, body.cy, body.rx, body.ry, 0, 0, Math.PI * 2);
+      f.rect(-boom.halfW, boom.y0, boom.halfW * 2, boom.y1 - boom.y0);
+      f.rect(-tailRotor.halfW, tailRotor.y0, tailRotor.halfW * 2, tailRotor.y1 - tailRotor.y0);
+      fill.push(f);
+      const o = new Path2D();
+      o.arc(0, rotor.cy, rotor.r - rotor.ring / 2, 0, Math.PI * 2);
+      o.moveTo(body.rx, body.cy);
+      o.ellipse(0, body.cy, body.rx, body.ry, 0, 0, Math.PI * 2);
+      o.moveTo(0, body.cy + body.ry);
+      o.lineTo(0, boom.y1);
+      o.moveTo(-tailRotor.halfW, boom.y1);
+      o.lineTo(tailRotor.halfW, boom.y1);
+      outline.push(o);
+      continue;
+    }
+    const p = new Path2D();
+    planeOutline(size).forEach(([x, y], k) => (k === 0 ? p.moveTo(x, y) : p.lineTo(x, y)));
+    p.closePath();
+    fill.push(p);
+    outline.push(p);
+  }
+  return { fill, outline, disc };
+}
+
+const SIZE_INDEX: Readonly<Record<MarkSize, number>> = { small: 0, medium: 1, large: 2, rotor: 3 };
 
 export function createScopeRenderer(
   canvas: HTMLCanvasElement,
@@ -613,13 +979,52 @@ export function createScopeRenderer(
   let ys = new Float64Array(0);
   let rs = new Float64Array(0);
   let shown = new Uint8Array(0);
-  let drawnBlocks: { id: string; x: number; y: number; w: number; h: number }[] = [];
+  let drawnBlocks: DrawnBlock[] = [];
   let compass: { key: string; layout: ReturnType<typeof compassLayout> } | null = null;
+
+  // The plain view, worked out once a sweep: each mark's shape and what
+  // it is doing, how it flies on between sweeps (Mercator units a
+  // millisecond) and the correction the sweep brought, still being eased.
+  let sizes = new Uint8Array(0);
+  let kinds = new Uint8Array(0);
+  let vmx = new Float64Array(0);
+  let vmy = new Float64Array(0);
+  let emx = new Float64Array(0);
+  let emy = new Float64Array(0);
+  /** Each frame: live, dimmed or faint. */
+  let states = new Uint8Array(0);
+  let sweepAtMs = Number.NaN;
+  /** Marks glided in the last frame drawn. */
+  let gliding = false;
+  let lastMotion = 0;
+  let markPaths: MarkPaths | null = null;
+  let inks: { palette: ScopePalette; inks: PlainInks } | null = null;
+  const metricsCache = new Map<string, BlockMetrics>();
+  let plainCompass: { key: string; chrome: readonly Box[]; labels: CompassLabel[] } | null = null;
+  let ringSpots: { key: string; rings: { text: string; nm: number; points: LngLat[] }[] } | null = null;
+  // Where this frame's labels sit, reused frame to frame: furniture under one gives way.
+  const labelBoxes: Box[] = [];
+  let labelBoxCount = 0;
 
   function cacheTargets() {
     const targets = scene.targets;
     const near = scene.centre[0];
     const n = targets.length;
+    // Where each mark was being drawn, to ease the new sweep in from there.
+    const was = {
+      index,
+      mxs,
+      mys,
+      vmx,
+      vmy,
+      emx,
+      emy,
+      atMs: sweepAtMs,
+      gliding,
+    };
+    const atMs = scene.sweepAtMs;
+    const since = Math.min(Math.max(0, atMs - was.atMs), GLIDE_MAX_AHEAD * scene.sweepMs);
+    const remaining = settleRemaining(atMs - was.atMs);
     index = new Map();
     mxs = new Float64Array(n);
     mys = new Float64Array(n);
@@ -628,6 +1033,13 @@ export function createScopeRenderer(
     ys = new Float64Array(n);
     rs = new Float64Array(n);
     shown = new Uint8Array(n);
+    sizes = new Uint8Array(n);
+    kinds = new Uint8Array(n);
+    vmx = new Float64Array(n);
+    vmy = new Float64Array(n);
+    emx = new Float64Array(n);
+    emy = new Float64Array(n);
+    states = new Uint8Array(n);
     drawnBlocks = [];
     for (let i = 0; i < n; i += 1) {
       const t = targets[i];
@@ -640,6 +1052,30 @@ export function createScopeRenderer(
         dots[k * 2 + 1] = mercatorY(lat);
       });
       history[i] = dots;
+      sizes[i] = SIZE_INDEX[markSize(t)];
+      // A new track is held at its first report, so it does not fly on.
+      const v = t.status === "new" ? null : mercatorVelocity(t.groundSpeedKt, t.trackDeg, t.lat);
+      vmx[i] = v?.vx ?? 0;
+      vmy[i] = v?.vy ?? 0;
+      const j = was.index.get(t.id);
+      if (!was.gliding || j === undefined || !Number.isFinite(since)) continue;
+      // Where the last sweep's glide had it now, less where this sweep puts it.
+      const ex = was.mxs[j] + was.vmx[j] * since + was.emx[j] * remaining - mxs[i];
+      const ey = was.mys[j] + was.vmy[j] * since + was.emy[j] * remaining - mys[i];
+      const nm = Math.hypot(ex, ey) * NM_PER_TURN * Math.cos(clampLat(t.lat) * DEG);
+      if (nm <= SETTLE_MAX_NM) {
+        emx[i] = ex;
+        emy[i] = ey;
+      }
+    }
+    sweepAtMs = atMs;
+    cacheKinds();
+  }
+
+  function cacheKinds() {
+    const { targets, activities } = scene;
+    for (let i = 0; i < targets.length; i += 1) {
+      kinds[i] = KIND_INDEX[activities.get(targets[i].id)?.kind ?? "passing"];
     }
   }
   cacheTargets();
@@ -665,8 +1101,8 @@ export function createScopeRenderer(
     return Math.round(v * dpr) / dpr;
   }
 
-  function haloText(text: string, x: number, y: number, ink: string) {
-    ctx.lineWidth = HALO_PX;
+  function haloText(text: string, x: number, y: number, ink: string, halo = HALO_PX) {
+    ctx.lineWidth = halo;
     ctx.lineJoin = "round";
     ctx.strokeStyle = scene.palette.background;
     ctx.strokeText(text, x, y);
@@ -735,8 +1171,14 @@ export function createScopeRenderer(
     });
   }
 
-  function project(affine: Affine) {
+  function project(affine: Affine, playbackMs: number) {
     const { targets, selectedId, preset } = scene;
+    if (preset === "plain") {
+      projectPlain(affine, playbackMs);
+      return;
+    }
+    gliding = false;
+    lastMotion = 0;
     for (let i = 0; i < targets.length; i += 1) {
       const x = affine.ax * mxs[i] + affine.bx;
       const y = affine.ay * mys[i] + affine.by;
@@ -746,6 +1188,56 @@ export function createScopeRenderer(
       shown[i] =
         targets[i].id === selectedId || !offScreen(x, y, cssW, cssH, CULL_MARGIN_PX) ? 1 : 0;
     }
+  }
+
+  /**
+   * The plain view's marks, flown on from the sweep when stepping would
+   * show at this scale (never under reduced motion), and each one's state.
+   */
+  function projectPlain(affine: Affine, playbackMs: number) {
+    const { targets, selectedId, activityFilter } = scene;
+    const glide =
+      !scene.reducedMotion &&
+      Number.isFinite(playbackMs) &&
+      Number.isFinite(sweepAtMs) &&
+      glides(pxPerNm(affine, scene.centre[1]), scene.sweepMs);
+    const elapsed = glide ? Math.min(Math.max(0, playbackMs - sweepAtMs), GLIDE_MAX_AHEAD * scene.sweepMs) : 0;
+    const remaining = glide ? settleRemaining(playbackMs - sweepAtMs) : 0;
+    const scale = Math.abs(affine.ax);
+    let fastest = 0;
+    let settling = 0;
+    for (let i = 0; i < targets.length; i += 1) {
+      let mx = mxs[i];
+      let my = mys[i];
+      if (glide) {
+        mx += vmx[i] * elapsed + emx[i] * remaining;
+        my += vmy[i] * elapsed + emy[i] * remaining;
+      }
+      const x = affine.ax * mx + affine.bx;
+      const y = affine.ay * my + affine.by;
+      xs[i] = x;
+      ys[i] = y;
+      const t = targets[i];
+      rs[i] = markRadiusPx(MARK_SIZES[sizes[i]]);
+      const selected = t.id === selectedId;
+      shown[i] = selected || !offScreen(x, y, cssW, cssH, CULL_MARGIN_PX) ? 1 : 0;
+      states[i] =
+        activityFilter && !selected && KINDS[kinds[i]] !== activityFilter
+          ? FAINT
+          : t.status === "coast" || t.filtered
+            ? DIM
+            : LIVE;
+      if (!glide || !shown[i]) continue;
+      // Fast enough to need frames: its own speed, or the easing still under way.
+      const speed = Math.hypot(vmx[i], vmy[i]) * scale;
+      if (speed > fastest) fastest = speed;
+      if (remaining > 0) {
+        const easing = (Math.hypot(emx[i], emy[i]) * scale) / SETTLE_MS;
+        if (easing > settling) settling = easing;
+      }
+    }
+    gliding = glide;
+    lastMotion = glide ? framePace(fastest, settling) : 0;
   }
 
   function drawJRing(affine: Affine) {
@@ -1065,7 +1557,7 @@ export function createScopeRenderer(
         sprite.canvas.width / dpr,
         sprite.canvas.height / dpr,
       );
-      drawnBlocks.push({ id, x: bx, y: by, w: place.rect.w, h: place.rect.h });
+      drawnBlocks.push({ id, x: bx, y: by, w: place.rect.w, h: place.rect.h, lines: null, align: "left" });
     }
   }
 
@@ -1151,6 +1643,370 @@ export function createScopeRenderer(
     }
   }
 
+  /* The plain view */
+
+  function inksNow(): PlainInks {
+    if (!inks || inks.palette !== scene.palette) inks = { palette: scene.palette, inks: plainInks(scene.palette) };
+    return inks.inks;
+  }
+
+  function metricsOf(block: DataBlock): BlockMetrics | null {
+    const font = scene.font;
+    if (!font) return null;
+    let metrics = metricsCache.get(block.key);
+    if (!metrics) {
+      if (metricsCache.size >= MAX_SPRITES) metricsCache.clear();
+      metrics = blockMetrics(block, font);
+      metricsCache.set(block.key, metrics);
+    }
+    return metrics;
+  }
+
+  function drawPlainCompass() {
+    const font = scene.font;
+    if (!font) return;
+    const key = `${cssW}x${cssH}:${font.toolsCharW}`;
+    if (!plainCompass || plainCompass.key !== key || plainCompass.chrome !== scene.chrome) {
+      plainCompass = {
+        key,
+        chrome: scene.chrome,
+        labels: plainCompassLayout(cssW, cssH, { charW: font.toolsCharW, lineH: font.toolsLineH }, scene.chrome),
+      };
+    }
+    ctx.font = fontSpec(font.toolsSizePx, font.family);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const label of plainCompass.labels) {
+      if (underLabel(label)) continue;
+      haloText(label.text, label.x + label.w / 2, label.y + label.h / 2, scene.palette.compass, PLAIN_HALO_PX);
+    }
+  }
+
+  /** Each range ring's distance, once, where it crosses a fixed bearing from the airport. */
+  function drawRingLabels(affine: Affine) {
+    const font = scene.font;
+    const spacing = scene.settings.ringSpacing;
+    if (!font || !(spacing > 0)) return;
+    const [lng, lat] = scene.centre;
+    const key = `${lng},${lat},${spacing}`;
+    if (!ringSpots || ringSpots.key !== key) {
+      const rings: { text: string; nm: number; points: LngLat[] }[] = [];
+      for (let nm = spacing; nm <= SCOPE_RING_MAX_NM + 1e-9; nm += spacing) {
+        rings.push({
+          text: ringLabelText(nm),
+          nm,
+          points: RING_LABEL_BEARINGS.map((bearing) => destinationPoint(lat, lng, bearing, nm)),
+        });
+      }
+      ringSpots = { key, rings };
+    }
+    const cx = affine.ax * mercatorX(lng) + affine.bx;
+    const cy = affine.ay * mercatorY(lat) + affine.by;
+    const ppn = pxPerNm(affine, lat);
+    // The farthest corner: a ring wider than this is wholly off screen.
+    const reach = Math.hypot(Math.max(cx, cssW - cx), Math.max(cy, cssH - cy));
+    const h = font.labelSizePx + 2;
+    const view = { w: cssW, h: cssH };
+    const placed: Box[] = [];
+    ctx.font = fontSpec(font.labelSizePx, font.family);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const ring of ringSpots.rings) {
+      const radius = ring.nm * ppn;
+      if (radius > reach) break;
+      const w = ring.text.length * font.labelCharW + 4;
+      // Lettering needs room: a ring this tight round the airport is left plain.
+      if (radius < w) continue;
+      const centres = ring.points.map(([plng, plat]) => ({
+        x: affine.ax * mercatorX(plng, lng) + affine.bx,
+        y: affine.ay * mercatorY(plat) + affine.by,
+      }));
+      const box = firstClearBox(centres, w, h, view, scene.chrome);
+      // Rings packed close at long range: every other one says its distance.
+      if (!box || placed.some((other) => overlaps(other, box))) continue;
+      placed.push(box);
+      // An aircraft's label passing over says more than the ring does.
+      if (underLabel(box)) continue;
+      haloText(ring.text, box.x + w / 2, box.y + h / 2, scene.palette.compass, PLAIN_HALO_PX);
+    }
+  }
+
+  /** The scope's runway ends, numbered just short of each threshold, close in. */
+  function drawRunwayNumbers(affine: Affine) {
+    const font = scene.font;
+    const ends = scene.runwayEnds;
+    if (!font || ends.length === 0 || !scene.settings.maps.rwy) return;
+    const rangeNm = Math.min(cssW, cssH) / 2 / pxPerNm(affine, scene.centre[1]);
+    if (!(rangeNm <= RUNWAY_NUMBERS_MAX_NM * 1.02)) return;
+    const h = font.labelSizePx + 2;
+    const placed: Box[] = [];
+    ctx.font = fontSpec(font.labelSizePx, font.family);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const end of ends) {
+      const w = end.ident.length * font.labelCharW + 2;
+      const threshold = {
+        x: affine.ax * mercatorX(end.lng, scene.centre[0]) + affine.bx,
+        y: affine.ay * mercatorY(end.lat) + affine.by,
+      };
+      const c = runwayLabelCentre(threshold, end.headingDeg, { w, h });
+      const box = { x: c.x - w / 2, y: c.y - h / 2, w, h };
+      if (offScreen(c.x, c.y, cssW, cssH, -h)) continue;
+      if (placed.some((other) => overlaps(other, box)) || scene.chrome.some((other) => overlaps(other, box))) continue;
+      placed.push(box);
+      if (underLabel(box)) continue;
+      haloText(end.ident, c.x, c.y, scene.palette.dataDim, PLAIN_HALO_PX);
+    }
+  }
+
+  /** Gathers where each label will be drawn this frame, before anything under it is. */
+  function collectLabelBoxes() {
+    labelBoxCount = 0;
+    for (const id of scene.order) {
+      const i = index.get(id);
+      const place = scene.placements.get(id);
+      if (i === undefined || !place || !shown[i] || !scene.blocks.has(id)) continue;
+      const box = (labelBoxes[labelBoxCount] ??= { x: 0, y: 0, w: 0, h: 0 });
+      box.x = xs[i] + place.rect.x;
+      box.y = ys[i] + place.rect.y;
+      box.w = place.rect.w;
+      box.h = place.rect.h;
+      labelBoxCount += 1;
+    }
+  }
+
+  function underLabel(box: Box): boolean {
+    for (let k = 0; k < labelBoxCount; k += 1) {
+      if (overlaps(labelBoxes[k], box)) return true;
+    }
+    return false;
+  }
+
+  /** History dots in each aircraft's own colour, one per real report. */
+  function drawPlainHistory(affine: Affine) {
+    const count = Math.max(0, Math.min(10, Math.floor(scene.settings.history)));
+    if (count === 0) return;
+    const r = HISTORY_RADIUS_PX.plain;
+    const { trails } = inksNow();
+    const shadeCount = trails[0].length;
+    const paths: (Path2D | null)[] = new Array<Path2D | null>(trails.length * shadeCount).fill(null);
+    for (let i = 0; i < history.length; i += 1) {
+      const dots = history[i];
+      const n = Math.min(count, dots.length / 2);
+      if (n === 0) continue;
+      const set = kinds[i] * 2 + (states[i] === FAINT ? 1 : 0);
+      for (let k = 0; k < n; k += 1) {
+        const x = affine.ax * dots[k * 2] + affine.bx;
+        const y = affine.ay * dots[k * 2 + 1] + affine.by;
+        if (offScreen(x, y, cssW, cssH, r + 1)) continue;
+        const slot = set * shadeCount + Math.min(k, shadeCount - 1);
+        const path = (paths[slot] ??= new Path2D());
+        path.moveTo(x + r, y);
+        path.arc(x, y, r, 0, Math.PI * 2);
+      }
+    }
+    // Oldest shade first, faint trails under the rest, so newer dots sit on top.
+    for (let shade = shadeCount - 1; shade >= 0; shade -= 1) {
+      for (let set = trails.length - 1; set >= 0; set -= 1) {
+        const path = paths[set * shadeCount + shade];
+        if (!path) continue;
+        ctx.fillStyle = trails[set][shade];
+        ctx.fill(path);
+      }
+    }
+  }
+
+  /** One plain label to its own canvas: a bold name over a lighter line, haloed or on a plate. */
+  function renderPlainSprite(block: DataBlock, align: PlainAlign, plate: boolean): Sprite | null {
+    const font = scene.font;
+    const metrics = metricsOf(block);
+    if (!font || !metrics || !(metrics.w > 0) || metrics.lines.length === 0) return null;
+    const padX = plate ? PLATE_PAD_X_PX : PLAIN_SPRITE_PAD_PX;
+    const padY = plate ? PLATE_PAD_Y_PX : PLAIN_SPRITE_PAD_PX;
+    const w = metrics.w + padX * 2;
+    const h = metrics.h + padY * 2;
+    const sprite = document.createElement("canvas");
+    sprite.width = Math.max(1, Math.ceil(w * dpr));
+    sprite.height = Math.max(1, Math.ceil(h * dpr));
+    const g = sprite.getContext("2d");
+    if (!g) return null;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.textAlign = "left";
+    g.textBaseline = "middle";
+    g.lineJoin = "round";
+
+    const background = scene.palette.background;
+    if (plate) {
+      g.fillStyle = background;
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = scene.palette.map;
+      g.lineWidth = 1;
+      g.strokeRect(0.5, 0.5, w - 1, h - 1);
+    }
+    for (const pass of plate ? ["ink"] : ["halo", "ink"]) {
+      block.lines.forEach((line, row) => {
+        const lm = metrics.lines[row];
+        const lettering = lineLettering(font, lm.style);
+        g.font = fontSpec(lettering.sizePx, font.family, lettering.weight);
+        const left = Math.round((padX + lineOffset(align, metrics.w, lm.w)) * dpr) / dpr;
+        const mid = padY + lm.y + lm.h / 2;
+        const arrowWidth = Math.max(1, lettering.sizePx / 10);
+        let col = 0;
+        for (const segment of line) {
+          const ink = colour(segment.color, plate);
+          const runs: ArrowRun[] = lettering.arrows
+            ? [{ col: 0, text: segment.text, arrow: null }]
+            : splitArrows(segment.text);
+          for (const run of runs) {
+            const x = left + (col + run.col) * lettering.charW;
+            if (run.arrow) {
+              const cx = x + lettering.charW / 2;
+              if (pass === "halo") strokeArrow(g, cx, mid, run.arrow, lettering.sizePx, background, arrowWidth + PLAIN_HALO_PX - 1);
+              else strokeArrow(g, cx, mid, run.arrow, lettering.sizePx, ink, arrowWidth);
+            } else if (run.text.trim()) {
+              if (pass === "halo") {
+                g.lineWidth = PLAIN_HALO_PX;
+                g.strokeStyle = background;
+                g.strokeText(run.text, x, mid);
+              } else {
+                g.fillStyle = ink;
+                g.fillText(run.text, x, mid);
+              }
+            }
+          }
+          col += segment.text.length;
+        }
+      });
+    }
+    return { canvas: sprite };
+  }
+
+  function plainSpriteFor(block: DataBlock, align: PlainAlign, plate: boolean): Sprite | null {
+    const key = `plain\u001b${block.key}\u001b${align}${plate ? "P" : "-"}`;
+    const cached = sprites.get(key);
+    if (cached) return cached;
+    const sprite = renderPlainSprite(block, align, plate);
+    if (sprite) sprites.set(key, sprite, sprite.canvas.width * sprite.canvas.height);
+    return sprite;
+  }
+
+  function drawPlainBlocks() {
+    if (!scene.font) return;
+    for (const id of scene.order) {
+      const i = index.get(id);
+      const block = scene.blocks.get(id);
+      const place = scene.placements.get(id);
+      if (i === undefined || !block || !place || !shown[i]) continue;
+      const metrics = metricsOf(block);
+      if (!metrics) continue;
+      const tx = xs[i];
+      const ty = ys[i];
+      const plate = id === scene.selectedId || id === scene.hoverId;
+      const align = plainAlign(place);
+      const { leaderStart: from, leaderEnd: to } = place;
+      if (Math.hypot(to.x - from.x, to.y - from.y) >= 1) {
+        ctx.strokeStyle = plate ? scene.palette.dataDim : inksNow().leader;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(tx + from.x, ty + from.y);
+        ctx.lineTo(tx + to.x, ty + to.y);
+        ctx.stroke();
+      }
+      const sprite = plainSpriteFor(block, align, plate);
+      if (!sprite) continue;
+      const bx = tx + place.rect.x;
+      const by = ty + place.rect.y;
+      ctx.drawImage(
+        sprite.canvas,
+        snap(bx - (plate ? PLATE_PAD_X_PX : PLAIN_SPRITE_PAD_PX)),
+        snap(by - (plate ? PLATE_PAD_Y_PX : PLAIN_SPRITE_PAD_PX)),
+        sprite.canvas.width / dpr,
+        sprite.canvas.height / dpr,
+      );
+      drawnBlocks.push({ id, x: bx, y: by, w: place.rect.w, h: place.rect.h, lines: plate ? null : metrics, align });
+    }
+  }
+
+  /**
+   * Every mark, turned to its track: faint ones first, then passing,
+   * departing and arriving, so the traffic that matters sits on top.
+   */
+  function drawMarks() {
+    const paths = (markPaths ??= buildMarkPaths());
+    const { marks } = inksNow();
+    const { targets } = scene;
+    ctx.lineWidth = 1.2;
+    ctx.lineJoin = "round";
+    for (let state = FAINT; state >= LIVE; state -= 1) {
+      for (let kind = KINDS.length - 1; kind >= 0; kind -= 1) {
+        const ink = marks[kind * 3 + state];
+        ctx.fillStyle = ink;
+        ctx.strokeStyle = ink;
+        for (let i = 0; i < targets.length; i += 1) {
+          if (!shown[i] || states[i] !== state || kinds[i] !== kind) continue;
+          const t = targets[i];
+          const track = t.trackDeg;
+          let path: Path2D;
+          const filled = hasAdsbPosition(t.source);
+          if (track !== null && Number.isFinite(track)) {
+            const c = Math.cos(track * DEG) * dpr;
+            const s = Math.sin(track * DEG) * dpr;
+            ctx.setTransform(c, s, -s, c, xs[i] * dpr, ys[i] * dpr);
+            path = filled ? paths.fill[sizes[i]] : paths.outline[sizes[i]];
+          } else {
+            ctx.setTransform(dpr, 0, 0, dpr, xs[i] * dpr, ys[i] * dpr);
+            path = paths.disc[sizes[i]];
+          }
+          if (filled) ctx.fill(path);
+          else ctx.stroke(path);
+        }
+      }
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  /** A steady ring for an emergency, a thin one for the pick, a dashed one for the key's example. */
+  function drawMarkRings() {
+    const { selectedId, exampleId, heldEmergencies, palette } = scene;
+    const ring = (i: number, extra: number) => {
+      const r = rs[i] + MARK_RING_GAP_PX + extra;
+      ctx.moveTo(xs[i] + r, ys[i]);
+      ctx.arc(xs[i], ys[i], r, 0, Math.PI * 2);
+    };
+    if (heldEmergencies.size > 0) {
+      ctx.beginPath();
+      for (const id of heldEmergencies) {
+        const i = index.get(id);
+        if (i !== undefined && shown[i]) ring(i, 0);
+      }
+      ctx.strokeStyle = palette.alert;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    const selected = selectedId ? index.get(selectedId) : undefined;
+    if (selected !== undefined && shown[selected]) {
+      ctx.beginPath();
+      ring(selected, heldEmergencies.has(selectedId ?? "") ? 3 : 0);
+      ctx.strokeStyle = palette.highlight;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    const example = exampleId ? index.get(exampleId) : undefined;
+    if (example !== undefined && shown[example]) {
+      // A slow breath of the ring, so the eye finds it; steady under reduced motion.
+      const phase = (Date.now() % EXAMPLE_PULSE_MS) / EXAMPLE_PULSE_MS;
+      ctx.globalAlpha = scene.reducedMotion ? 1 : 0.65 + 0.35 * (0.5 + 0.5 * Math.cos(phase * Math.PI * 2));
+      ctx.beginPath();
+      ring(example, example === selected ? 6 : 3);
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = palette.highlight;
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    }
+  }
+
   return {
     setScene(next) {
       const prev = scene;
@@ -1158,7 +2014,12 @@ export function createScopeRenderer(
       if (next.palette !== prev.palette || next.font !== prev.font || next.preset !== prev.preset) {
         sprites.clear();
       }
+      if (next.font !== prev.font) {
+        metricsCache.clear();
+        plainCompass = null;
+      }
       if (next.targets !== prev.targets || next.centre[0] !== prev.centre[0]) cacheTargets();
+      else if (next.activities !== prev.activities) cacheKinds();
     },
 
     resize(width, height, ratio) {
@@ -1173,26 +2034,50 @@ export function createScopeRenderer(
       if (canvas.height !== backingH) canvas.height = backingH;
     },
 
-    draw(view) {
+    draw(view, playbackMs = Number.NaN) {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       drawnBlocks = [];
       shown.fill(0);
+      lastMotion = 0;
       if (!(cssW > 0 && cssH > 0)) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      drawCompass();
+      const plain = scene.preset === "plain";
       const affine = view ? affineFromMap(view, scene.centre) : null;
+      labelBoxCount = 0;
+      if (plain) {
+        // Furniture gives way to labels, so where they fall is known first.
+        if (affine && scene.ready) {
+          project(affine, playbackMs);
+          collectLabelBoxes();
+        }
+        drawPlainCompass();
+      } else drawCompass();
       if (!view || !affine) return;
       if (scene.settings.maps.labels) drawMapLabels(view.getLabelPoints(), affine);
+      if (plain) {
+        drawRingLabels(affine);
+        drawRunwayNumbers(affine);
+      } else if (scene.ready) project(affine, playbackMs);
       if (!scene.ready) return;
-      project(affine);
       drawJRing(affine);
-      drawHistory(affine);
+      if (plain) drawPlainHistory(affine);
+      else drawHistory(affine);
       drawPtl(affine);
       drawRbl(affine);
+      if (plain) {
+        drawPlainBlocks();
+        drawMarks();
+        drawMarkRings();
+        return;
+      }
       drawBlocks();
       drawSymbols();
       drawAlerts();
+    },
+
+    motion() {
+      return lastMotion;
     },
 
     targetAt(x, y, slopPx = SYMBOL_HIT_SLOP_PX) {
@@ -1215,7 +2100,7 @@ export function createScopeRenderer(
           y >= b.y - BLOCK_HIT_SLOP_PX &&
           y <= b.y + b.h + BLOCK_HIT_SLOP_PX
         ) {
-          return { id: b.id, part: "block" };
+          if (!b.lines || hitsLine(b, b.lines, x, y)) return { id: b.id, part: "block" };
         }
       }
       return null;
@@ -1228,7 +2113,7 @@ export function createScopeRenderer(
       return { target: { x: xs[i], y: ys[i] }, rect: { ...place.rect } };
     },
 
-    measureFont(family, sizePx) {
+    measureFont(family, sizePx, leadSizePx) {
       return measureScopeFont(
         (spec, text) => {
           ctx.font = spec;
@@ -1236,6 +2121,7 @@ export function createScopeRenderer(
         },
         family,
         sizePx,
+        leadSizePx,
       );
     },
 
@@ -1245,12 +2131,18 @@ export function createScopeRenderer(
 
     clearSprites() {
       sprites.clear();
+      metricsCache.clear();
       compass = null;
+      plainCompass = null;
+      ringSpots = null;
     },
 
     destroy() {
       sprites.clear();
+      metricsCache.clear();
       compass = null;
+      plainCompass = null;
+      ringSpots = null;
     },
   };
 }

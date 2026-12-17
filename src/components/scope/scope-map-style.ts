@@ -13,6 +13,7 @@ import type {
   ScopeLabelPoint,
   ScopeMapToggles,
   ScopePalette,
+  ScopePresetId,
   ScopeSymbolKind,
 } from "@/lib/scope/types";
 
@@ -297,6 +298,32 @@ const LAYERS: Record<ScopeLayerId, LayerDef> = {
   },
 };
 
+/**
+ * The plain view's quieter map. A visitor needs the home field's runways
+ * and little else: they are drawn heavier than anything, and other
+ * airports, navaids, fixes, airways and airspace step down to the dimmest
+ * map colour. Only what differs from the layer's own look is given.
+ */
+const PLAIN_LOOK: Partial<Record<ScopeLayerId, { color?: ScopeColorKey; width?: number }>> = {
+  "scope-runways": { width: 3 },
+  "scope-runways-other": { color: "mapDim", width: 1.5 },
+  "scope-airports": { color: "mapDim" },
+  "scope-fixes": { color: "mapDim" },
+  "scope-navaids": { color: "mapDim" },
+  "scope-airways": { color: "mapDim" },
+  "scope-airspace": { color: "mapDim" },
+};
+
+function layerColor(id: ScopeLayerId, preset: ScopePresetId | undefined): ScopeColorKey | null {
+  const def = LAYERS[id];
+  if (def.type === "raster") return null;
+  return (preset === "plain" ? PLAIN_LOOK[id]?.color : undefined) ?? def.color;
+}
+
+function lineWidth(id: ScopeLayerId, def: LineDef, preset: ScopePresetId | undefined): number {
+  return (preset === "plain" ? PLAIN_LOOK[id]?.width : undefined) ?? def.width;
+}
+
 /** Airport symbols, and so their labels, appear from this zoom. */
 export const SCOPE_AIRPORT_MIN_ZOOM = 6;
 
@@ -363,16 +390,19 @@ export type ScopeLayerContext = {
   wxOpacity: number;
   /** Highest fix tier shown now. */
   maxTier: number;
+  /** The plain view draws a quieter map; the controller looks as they are. */
+  preset?: ScopePresetId;
 };
 
 /** A layer's full spec, in the palette, shown or hidden as the toggles say. */
 export function scopeLayer(id: ScopeLayerId, ctx: ScopeLayerContext): LayerSpecification {
   const def = LAYERS[id];
   const visibility = scopeLayerVisibility(ctx.toggles)[id] ? "visible" : "none";
+  const color = ctx.palette[layerColor(id, ctx.preset) ?? "map"];
 
   switch (def.type) {
     case "background":
-      return { id, type: "background", paint: { "background-color": ctx.palette[def.color] } };
+      return { id, type: "background", paint: { "background-color": color } };
     case "raster":
       return {
         id,
@@ -396,8 +426,8 @@ export function scopeLayer(id: ScopeLayerId, ctx: ScopeLayerContext): LayerSpeci
         source: def.source,
         layout: def.cap ? { visibility, "line-cap": def.cap } : { visibility },
         paint: {
-          "line-color": ctx.palette[def.color],
-          "line-width": def.width,
+          "line-color": color,
+          "line-width": lineWidth(id, def, ctx.preset),
           ...(def.dash ? { "line-dasharray": def.dash } : {}),
         },
       };
@@ -420,7 +450,7 @@ export function scopeLayer(id: ScopeLayerId, ctx: ScopeLayerContext): LayerSpeci
           "icon-ignore-placement": true,
           "icon-padding": 0,
         },
-        paint: { "icon-color": ctx.palette[def.color] },
+        paint: { "icon-color": color },
       };
       if (def.minzoom !== undefined) spec.minzoom = def.minzoom;
       return spec;
@@ -436,17 +466,29 @@ const COLOR_PROPERTY = {
 
 export type ScopeColorProperty = (typeof COLOR_PROPERTY)[keyof typeof COLOR_PROPERTY];
 
-/** Every colour on the map, as [layer, paint property, colour], for a new palette. */
+/** Every colour on the map, as [layer, paint property, colour], for a new palette or look. */
 export function scopePaintUpdates(
   palette: ScopePalette,
+  preset?: ScopePresetId,
 ): Array<[layerId: ScopeLayerId, property: ScopeColorProperty, value: string]> {
   const updates: Array<[ScopeLayerId, ScopeColorProperty, string]> = [];
   for (const id of SCOPE_LAYER_IDS) {
     const def = LAYERS[id];
-    if (def.type === "raster") continue;
-    updates.push([id, COLOR_PROPERTY[def.type], palette[def.color]]);
+    const key = layerColor(id, preset);
+    if (def.type === "raster" || key === null) continue;
+    updates.push([id, COLOR_PROPERTY[def.type], palette[key]]);
   }
   return updates;
+}
+
+/** Every line layer's width in a look, as [layer, width], for when the look changes. */
+export function scopeLineWidths(preset?: ScopePresetId): Array<[layerId: ScopeLayerId, width: number]> {
+  const widths: Array<[ScopeLayerId, number]> = [];
+  for (const id of SCOPE_LAYER_IDS) {
+    const def = LAYERS[id];
+    if (def.type === "line") widths.push([id, lineWidth(id, def, preset)]);
+  }
+  return widths;
 }
 
 /* ── CARTO's tiles ─────────────────────────────────────────────────────── */

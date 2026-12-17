@@ -39,9 +39,11 @@ import { bearingDeg, distanceNm } from "@/lib/scope/geo";
 import { commLabel, toAtcFeed } from "@/lib/scope/comm";
 import { typeNameForCode } from "@/lib/scope/type-names";
 import { emergencyAlertId } from "@/lib/scope/ssa";
+import { runwayEnds as endsOfRunways, type RunwayEnd } from "@/lib/scope/activity";
 import type {
   RblEnd,
   ScopeAirport,
+  ScopeAirportRef,
   ScopeMapHandle,
   ScopePick,
   ScopeRbl,
@@ -73,6 +75,15 @@ const MemoScopeCredits = memo(ScopeCredits);
 
 const EMPTY_RBL: ScopeRbl = { lines: [], pending: null, armed: false };
 const METAR_REFRESH_MS = 10 * 60_000;
+const NO_RUNWAY_ENDS: readonly RunwayEnd[] = [];
+
+/** The video map's entry for the scope's own airport, by ICAO or IATA code. */
+function isScopeAirport(ref: ScopeAirportRef, airport: Pick<ScopeAirport, "icao" | "iata">): boolean {
+  const icao = airport.icao.trim().toUpperCase();
+  const iata = airport.iata.trim().toUpperCase();
+  if (icao && ref.ident.toUpperCase() === icao) return true;
+  return Boolean(iata && ref.iata && ref.iata.toUpperCase() === iata);
+}
 
 type ScopeLeaderCommand = { id: string; dir: "auto" | LeaderDirection; seq: number };
 
@@ -172,6 +183,16 @@ export function RadarScope({
     () => ({ lat: airport.lat, lng: airport.lng, icao: airport.icao, iata: airport.iata }),
     [airport.lat, airport.lng, airport.icao, airport.iata],
   );
+  // Runway ends arrive with the video map: the scope's own, and those of
+  // the large and medium airports round it.
+  const homeRunwayEnds = useMemo(() => {
+    const home = videoMap.airports.find((ref) => isScopeAirport(ref, airport));
+    return home ? endsOfRunways(home.runways) : NO_RUNWAY_ENDS;
+  }, [videoMap.airports, airport]);
+  const otherRunwayEnds = useMemo(() => {
+    const others = videoMap.airports.filter((ref) => ref.size <= 1 && !isScopeAirport(ref, airport));
+    return others.length > 0 ? others.flatMap((ref) => endsOfRunways(ref.runways)) : NO_RUNWAY_ENDS;
+  }, [videoMap.airports, airport]);
   const availability = useMemo(
     () => ({
       fix: videoMap.fixes.length > 0,
@@ -561,6 +582,7 @@ export function RadarScope({
       <div className="relative min-h-0 flex-1">
         <ScopeMap
           airport={mapAirport}
+          preset={preset}
           settings={settings}
           palette={palette}
           data={videoMap}
@@ -578,6 +600,11 @@ export function RadarScope({
           settings={settings}
           palette={palette}
           airport={canvasAirport}
+          runwayEnds={homeRunwayEnds}
+          otherRunwayEnds={otherRunwayEnds}
+          qnhHpa={metar?.altim ?? null}
+          activityFilter={null}
+          exampleId={null}
           selectedId={selectedId}
           rbl={rbl}
           ackedAlertIds={acked}

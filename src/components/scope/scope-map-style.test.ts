@@ -17,6 +17,7 @@ import {
   scopeLayerSource,
   scopeLayersForSource,
   scopeLayerVisibility,
+  scopeLineWidths,
   scopeOffCentre,
   scopePaintUpdates,
   wrapLngNear,
@@ -246,4 +247,34 @@ test("label points follow the toggles, the fix tier and the view", () => {
     ),
     ["NAN", "NFFN"],
   );
+});
+
+test("the plain view quiets everything but the home runways, which it draws heaviest", () => {
+  const palette = SCOPE_PALETTES.plain;
+  const colour = (preset?: "plain" | "terminal") =>
+    new Map(scopePaintUpdates(palette, preset).map(([id, , value]) => [id, value]));
+  const plain = colour("plain");
+  for (const id of ["scope-airports", "scope-navaids", "scope-fixes", "scope-airways", "scope-airspace", "scope-runways-other"] as const) {
+    assert.equal(plain.get(id), palette.mapDim, id);
+  }
+  assert.equal(plain.get("scope-runways"), colour().get("scope-runways"));
+
+  const widths = new Map(scopeLineWidths("plain"));
+  const heaviest = Math.max(...widths.values());
+  assert.equal(widths.get("scope-runways"), heaviest);
+  assert.ok((widths.get("scope-runways-other") ?? heaviest) < heaviest);
+  // What scopeLayer builds agrees with the updates sent when the look changes.
+  const spec = scopeLayer("scope-runways", { palette, toggles: ALL_ON, wxOpacity: 1, maxTier: 2, preset: "plain" });
+  assert.equal((spec.paint as Record<string, unknown>)["line-width"], widths.get("scope-runways"));
+});
+
+test("the controller looks keep their map exactly", () => {
+  for (const preset of ["terminal", "enroute"] as const) {
+    assert.deepEqual(scopePaintUpdates(SCOPE_PALETTES[preset], preset), scopePaintUpdates(SCOPE_PALETTES[preset]));
+    assert.deepEqual(scopeLineWidths(preset), scopeLineWidths());
+    for (const id of SCOPE_LAYER_IDS) {
+      const ctx = { palette: SCOPE_PALETTES[preset], toggles: ALL_ON, wxOpacity: 0.3, maxTier: 2 };
+      assert.deepEqual(scopeLayer(id, { ...ctx, preset }), scopeLayer(id, ctx), `${preset} ${id}`);
+    }
+  }
 });

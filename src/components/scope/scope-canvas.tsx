@@ -17,8 +17,21 @@ import {
   SWEEP_MS,
   type SweepState,
 } from "@/lib/scope/tracks";
+import {
+  createActivityState,
+  landingQueue,
+  updateActivities,
+  type Activity,
+  type ActivityContext,
+  type ActivityKind,
+  type QueuePlace,
+  type RunwayEnd,
+} from "@/lib/scope/activity";
 import { createStcaState, detectConflicts } from "@/lib/scope/conflicts";
+import { labelBudget, STICKY_FULL_BONUS } from "@/lib/scope/declutter";
+import { createEmergencyHold, heldEmergencies } from "@/lib/scope/emergency-hold";
 import { blinkOn, formatBlock, timeSharePhase, TIME_SHARE_PERIOD_MS } from "@/lib/scope/format";
+import { glideFrameMs } from "@/lib/scope/glide";
 import {
   nearestPlacement,
   pin,
@@ -29,6 +42,14 @@ import {
   type LabelPlacement,
   type LabelState,
 } from "@/lib/scope/labels";
+import {
+  forcedFull,
+  letteredTier,
+  plainLabelable,
+  plainPriorityOf,
+  plainTiers,
+  type PlainLabelContext,
+} from "@/lib/scope/plain-labels";
 import { queryRadiusNm } from "@/lib/scope/settings";
 import { emergencyAlertId } from "@/lib/scope/ssa";
 import {
@@ -36,6 +57,7 @@ import {
   type DataBlock,
   type LeaderDirection,
   type LngLat,
+  type PlainTier,
   type ScopeAlert,
   type ScopeMapHandle,
   type ScopePalette,
@@ -50,18 +72,23 @@ import {
   affineFromMap,
   blockBlinks,
   blockColumns,
+  blockMetrics,
   charSizePx,
   createScopeRenderer,
   CULL_MARGIN_PX,
+  EXAMPLE_PULSE_FRAME_MS,
   fontSpec,
   labelPriority,
   mercatorX,
   mercatorY,
   offScreen,
+  plainLeadSizePx,
   pxPerNm,
   symbolRadiusPx,
   targetAlertStates,
+  targetRadiusPx,
   TOUCH_HIT_SLOP_PX,
+  type Affine,
   type ScopeFont,
   type ScopeRenderer,
   type ScopeScene,
@@ -78,6 +105,11 @@ import {
  * frame is drawn only when one of them does: an idle scope wakes a few
  * times a second, not sixty.
  *
+ * The plain view also works out what each aircraft is doing, deals out a
+ * small budget of labels once a sweep, and, zoomed in far enough that a
+ * once-a-second step would show, keeps drawing while its marks glide.
+ * Zoomed out it sleeps between sweeps like the others.
+ *
  * The canvas takes no pointer events; MapLibre under it keeps panning and
  * zooming. Clicks and block drags are read from the map's own events as
  * they pass up through the parent.
@@ -87,9 +119,12 @@ import {
 const MAX_BLOCKS = 300;
 /**
  * Lettering over the scope that blocks keep clear of: the status area,
- * preview and alert list, the en-route clock and the flight strip.
+ * preview and alert list, the en-route clock and the flight strip, and
+ * anything else over the glass that marks itself with data-scope-chrome.
  */
-const CHROME_SELECTOR = ".scope-west > *, .scope-ssa-clock, .scope-strip, .scope-key, .scope-credits";
+const CHROME_SELECTOR =
+  ".scope-west > *, .scope-ssa-clock, .scope-strip, .scope-key, .scope-credits, [data-scope-chrome]";
+const NO_RECTS: readonly Rect[] = [];
 /** Clear glass kept round each block when blocks are thinned out. */
 const BLOCK_GAP_PX = 1;
 /** Selected, alerting and emergency blocks rank at or above this and are always lettered. */
@@ -115,6 +150,16 @@ export type ScopeCanvasProps = {
   settings: ScopeSettings;
   palette: ScopePalette;
   airport: { lat: number; lng: number; elevationFt: number | null; runwayHeadings: readonly number[] };
+  /** The scope's own runway ends: what lining up means, and the numbers drawn close in. */
+  runwayEnds: readonly RunwayEnd[];
+  /** Neighbouring airports' runway ends: an aircraft lined up with one is not landing here. */
+  otherRunwayEnds: readonly RunwayEnd[];
+  /** The airport's sea-level pressure in hPa, when its weather report gives one. */
+  qnhHpa: number | null;
+  /** The plain view draws aircraft doing anything else faint and unlabelled. */
+  activityFilter: ActivityKind | null;
+  /** The aircraft the plain view's key is explaining: ringed and lettered in full. */
+  exampleId: string | null;
   selectedId: string | null;
   rbl: ScopeRbl;
   ackedAlertIds: ReadonlySet<string>;
@@ -155,6 +200,8 @@ type Engine = {
   invalidate: () => void;
   /** Build targets afresh on the next frame, at the current sweep instant. */
   resweep: () => void;
+  /** Deal the plain view's labels afresh on the next frame, not at the next sweep. */
+  retier: () => void;
   ingest: (flights: FlightState[]) => void;
   /** Fixes one label's leader where a keypad digit points it, or frees it. */
   pointLeader: (id: string, dir: "auto" | LeaderDirection) => void;
@@ -208,11 +255,21 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
     const clock = createPlaybackClock();
     let stca = createStcaState();
     const labelState = new Map<string, LabelState>();
+    let activityState = createActivityState();
+    let emergencyHold = createEmergencyHold();
 
     let sweepState: SweepState | null = null;
     let ready = false;
     let targets: readonly ScopeTarget[] = [];
     let alerts: readonly ScopeAlert[] = [];
+    let activities: ReadonlyMap<string, Activity> = new Map();
+    let queue: ReadonlyMap<string, QueuePlace> = new Map();
+    let held: ReadonlySet<string> = new Set();
+    /** The sweep instant the targets stand at, on the playback clock. */
+    let sweepAtMs = Number.NaN;
+    /** The plain view's labels as last dealt, and whether to deal them again. */
+    let tiers: ReadonlyMap<string, PlainTier> | null = null;
+    let needsTiers = true;
     let labelInputs = new Map<string, LabelInput>();
     /** Blocks lettered last time: they keep their place ahead of newcomers. */
     let lettered = new Set<string>();
@@ -264,6 +321,14 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
         rbl: p.rbl,
         blinkOn: p.reducedMotion ? true : blinkOn(Date.now()),
         reducedMotion: p.reducedMotion,
+        sweepAtMs,
+        sweepMs: SWEEP_MS[p.preset],
+        activities,
+        heldEmergencies: held,
+        activityFilter: p.activityFilter,
+        exampleId: p.exampleId,
+        runwayEnds: p.runwayEnds,
+        chrome: chrome ?? NO_RECTS,
       };
     };
 
@@ -273,18 +338,22 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
     /* Lettering */
 
     const loadFont = () => {
-      const { fontFamily, settings } = propsRef.current;
+      const { fontFamily, settings, preset } = propsRef.current;
       const sizePx = charSizePx(settings.charSize);
-      const key = `${fontFamily}|${sizePx}`;
+      // The plain view's bold name line, a step smaller on a phone.
+      const plain = preset === "plain";
+      const leadPx = plainLeadSizePx(sizePx, renderer.size().width || canvas.clientWidth);
+      const key = `${fontFamily}|${sizePx}|${plain ? leadPx : ""}`;
       if (key === fontKey) return;
       fontKey = key;
-      const sizes = new Set([sizePx, 11, 12]);
-      void Promise.all([...sizes].map((size) => document.fonts.load(fontSpec(size, fontFamily))))
+      const specs = [...new Set([sizePx, 11, 12])].map((size) => fontSpec(size, fontFamily));
+      if (plain) specs.push(fontSpec(leadPx, fontFamily, 700));
+      void Promise.all(specs.map((spec) => document.fonts.load(spec)))
         .catch(() => undefined)
         .then(() => {
           // A newer size was asked for while this one loaded.
           if (destroyed || fontKey !== key) return;
-          font = renderer.measureFont(fontFamily, sizePx);
+          font = renderer.measureFont(fontFamily, sizePx, leadPx);
           needsSolve = true;
           requestFrame();
         });
@@ -308,14 +377,34 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
             runwayHeadings: p.airport.runwayHeadings,
           }, atMs)
         : [];
+      activities = updateActivities(activityState, targets, fieldContext(), atMs);
+      queue = landingQueue(targets, activities);
+      held = heldEmergencies(emergencyHold, targets, atMs);
+      sweepAtMs = atMs;
       const offset = clockOffsetMs(clock);
       p.onSweep({
         atMs,
         lagMs: offset === null ? 0 : Math.max(0, Date.now() - offset - atMs),
         targets,
         alerts,
+        activities,
+        queue,
+        heldEmergencies: held,
       });
       needsSolve = true;
+      needsTiers = true;
+    };
+
+    /** The airport as the activity rules need it. */
+    const fieldContext = (): ActivityContext => {
+      const p = propsRef.current;
+      return {
+        origin: centre(),
+        fieldElevationFt: p.airport.elevationFt ?? 0,
+        runwayEnds: p.runwayEnds,
+        otherRunwayEnds: p.otherRunwayEnds,
+        qnhHpa: p.qnhHpa,
+      };
     };
 
     /* Blocks and their places */
@@ -349,6 +438,122 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
 
     type Candidate = { t: ScopeTarget; block: DataBlock; x: number; y: number; priority: number };
 
+    const plainContext = (): PlainLabelContext => {
+      const p = propsRef.current;
+      return {
+        activities,
+        queue,
+        held,
+        selectedId: p.selectedId,
+        hoverId,
+        exampleId: p.exampleId,
+        field: fieldContext(),
+      };
+    };
+
+    /**
+     * The plain view's labels. The budget is dealt once a sweep; the
+     * aircraft picked, pointed at or explained by the key is lettered in
+     * full on top of that at once. Then every label is placed, and one
+     * that would still cover another, the lettering over the scope or the
+     * screen's edge is left out, its mark kept.
+     */
+    const buildPlain = (
+      now: number,
+      affine: Affine,
+      cfg: LabelConfig,
+      lettering: ScopeFont,
+      blocks: Map<string, DataBlock>,
+    ): { placements: ReadonlyMap<string, LabelPlacement>; order: string[] } => {
+      const p = propsRef.current;
+      const { width, height } = renderer.size();
+      const ctx = plainContext();
+      const screenX = (t: ScopeTarget) => affine.ax * mercatorX(t.lng, p.airport.lng) + affine.bx;
+      const screenY = (t: ScopeTarget) => affine.ay * mercatorY(t.lat) + affine.by;
+
+      if (needsTiers || !tiers) {
+        // Dealt as if nothing were picked or pointed at, so pointing at one
+        // aircraft never takes another's label away.
+        tiers = plainTiers(
+          targets,
+          (t) => !offScreen(screenX(t), screenY(t), width, height, 0),
+          { ...ctx, selectedId: null, hoverId: null, exampleId: null },
+          labelBudget(width, height),
+          { previous: tiers ?? undefined, filter: p.activityFilter },
+        ).tiers;
+        needsTiers = false;
+      }
+
+      const candidates: (Candidate & { forced: boolean })[] = [];
+      for (const t of targets) {
+        const selected = t.id === p.selectedId;
+        const tier = letteredTier(t.id, tiers, ctx);
+        if (!tier || !plainLabelable(t, selected)) continue;
+        const x = screenX(t);
+        const y = screenY(t);
+        if (!selected && offScreen(x, y, width, height, CULL_MARGIN_PX)) continue;
+        const block = formatBlock(t, {
+          preset: "plain",
+          selected,
+          nowMs: now,
+          reducedMotion: p.reducedMotion,
+          alert: "none",
+          plainTier: tier,
+          emergencyShown: held.has(t.id),
+        });
+        if (!block) continue;
+        candidates.push({ t, block, x, y, priority: plainPriorityOf(t, ctx), forced: forcedFull(t.id, ctx) });
+      }
+
+      labelInputs = new Map();
+      const inputs = candidates.map(({ t, block, x, y, priority }): LabelInput => {
+        const size = blockMetrics(block, lettering);
+        const input: LabelInput = {
+          id: t.id,
+          x,
+          y,
+          w: size.w,
+          h: size.h,
+          trackDeg: t.trackDeg,
+          priority,
+          symbolRadius: targetRadiusPx("plain", t, 0),
+        };
+        labelInputs.set(t.id, input);
+        return input;
+      });
+      const placements = solveLabels(inputs, labelState, cfg);
+      solved = { placements, priorities: new Map(candidates.map((c) => [c.t.id, c.priority])) };
+
+      chrome = chromeRects();
+      const taken: Rect[] = [...chrome];
+      const kept = new Set<string>();
+      const rank = (c: (typeof candidates)[number]) =>
+        (c.forced ? 10_000 : 0) + c.priority + (lettered.has(c.t.id) ? STICKY_FULL_BONUS : 0);
+      const ranked = [...candidates].sort((a, b) => rank(b) - rank(a) || (a.t.id < b.t.id ? -1 : 1));
+      for (const c of ranked) {
+        const place = placements.get(c.t.id);
+        if (!place) continue;
+        const box = {
+          x: c.x + place.rect.x - BLOCK_GAP_PX,
+          y: c.y + place.rect.y - BLOCK_GAP_PX,
+          w: place.rect.w + 2 * BLOCK_GAP_PX,
+          h: place.rect.h + 2 * BLOCK_GAP_PX,
+        };
+        const clipped = box.x < 0 || box.y < 0 || box.x + box.w > width || box.y + box.h > height;
+        if (!c.forced && (clipped || taken.some((other) => overlaps(other, box)))) continue;
+        taken.push(box);
+        kept.add(c.t.id);
+        blocks.set(c.t.id, c.block);
+      }
+      lettered = kept;
+      // Lowest first, so the most important label is drawn on top.
+      const order = ranked
+        .filter((c) => kept.has(c.t.id))
+        .map((c) => c.t.id)
+        .reverse();
+      return { placements, order };
+    };
+
     /**
      * Formats the blocks and, with `solve`, places them afresh. Without it
      * (a time-share flip, a hover) the last places are kept: both halves of
@@ -365,7 +570,9 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
 
       const affine = map ? affineFromMap(map, centre()) : null;
       const cfg = labelConfig(now);
-      if (ready && font && affine && cfg) {
+      if (ready && font && affine && cfg && p.preset === "plain") {
+        ({ placements, order } = buildPlain(now, affine, cfg, font, blocks));
+      } else if (ready && font && affine && cfg) {
         const { charW, lineH } = font;
         const { width, height } = renderer.size();
         const states = targetAlertStates(alerts, p.ackedAlertIds);
@@ -475,7 +682,10 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
           .filter((id) => shown.has(id))
           .reverse();
       }
-      if (alerts.some((alert) => !p.ackedAlertIds.has(alert.id))) anyBlinking = true;
+      // The plain view draws no conflict alerts, so it has none to blink.
+      if (p.preset !== "plain" && alerts.some((alert) => !p.ackedAlertIds.has(alert.id))) {
+        anyBlinking = true;
+      }
 
       current = { ...scene(), blocks, placements, order };
       renderer.setScene(current);
@@ -492,25 +702,50 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
       if (size.width === width && size.height === height && size.dpr === dpr) return;
       renderer.resize(width, height, dpr);
       needsSolve = true;
+      needsTiers = true;
+      // Crossing a phone's width changes the plain view's name size.
+      loadFont();
+    };
+
+    /**
+     * Whether the plain view needs frames between sweeps: marks gliding
+     * fast enough to see, or the key's example ring breathing.
+     */
+    const animating = (): boolean => {
+      const p = propsRef.current;
+      if (p.preset !== "plain" || p.reducedMotion) return false;
+      if (renderer.motion() > 0) return true;
+      return p.exampleId !== null && targets.some((t) => t.id === p.exampleId);
     };
 
     const sleep = (now: number, playbackMs: number) => {
       const p = propsRef.current;
       const period = SWEEP_MS[p.preset];
       let next = period - (((playbackMs % period) + period) % period);
+      let frameMs = Number.POSITIVE_INFINITY;
       if (!p.reducedMotion) {
         if (anyBlinking) next = Math.min(next, BLINK_HALF_MS - (now % BLINK_HALF_MS));
         if (p.preset === "terminal" && current.blocks.size > 0) {
           next = Math.min(next, untilTimeShareEdge(now));
         }
+        if (animating()) {
+          frameMs = glideFrameMs(renderer.motion());
+          if (p.exampleId !== null) frameMs = Math.min(frameMs, EXAMPLE_PULSE_FRAME_MS);
+        }
       }
       if (wake) clearTimeout(wake);
+      wake = null;
+      // Marks moving a fraction of a pixel a frame: draw every frame.
+      if (frameMs <= MIN_SLEEP_MS) {
+        requestFrame();
+        return;
+      }
       wake = setTimeout(
         () => {
           wake = null;
           requestFrame();
         },
-        Math.max(MIN_SLEEP_MS, Math.min(period, next + 2)),
+        Math.max(MIN_SLEEP_MS, Math.min(period, next + 2, frameMs)),
       );
     };
 
@@ -554,9 +789,9 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
         }
       }
 
-      if (dirty) {
+      if (dirty || animating()) {
         dirty = false;
-        renderer.draw(currentView());
+        renderer.draw(currentView(), playbackMs);
       }
       sleep(now, playbackMs);
     };
@@ -596,12 +831,14 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
         // frame requested here would draw a frame behind it.
         if (destroyed || document.visibilityState === "hidden") return;
         ensureSize();
-        renderer.draw(map);
+        renderer.draw(map, playbackTime(clock, Date.now()));
         dirty = false;
         if (needsSolve || needsLetter) requestFrame();
       });
       const offEnd = map.onMoveEnd(() => {
         needsSolve = true;
+        // What is on screen changed: the plain view deals its labels again.
+        needsTiers = true;
         requestFrame();
       });
       unsubscribeMap = () => {
@@ -641,8 +878,10 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
     const setHover = (id: string | null) => {
       if (id === hoverId) return;
       hoverId = id;
-      // A block left out for clutter shows while its target is under the pointer.
-      needsLetter = true;
+      // A block left out for clutter shows while its target is under the
+      // pointer. The plain view letters it at once, so it is placed too.
+      if (propsRef.current.preset === "plain") needsSolve = true;
+      else needsLetter = true;
       requestFrame();
     };
 
@@ -777,6 +1016,11 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
         needsSweep = true;
         requestFrame();
       },
+      retier() {
+        needsTiers = true;
+        needsSolve = true;
+        requestFrame();
+      },
       ingest(flights) {
         ingestPoll(table, flights);
         observePoll(clock, flights, Date.now());
@@ -800,6 +1044,8 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
       reset() {
         table.tracks.clear();
         stca = createStcaState();
+        activityState = createActivityState();
+        emergencyHold = createEmergencyHold();
         labelState.clear();
         lettered = new Set();
         solved = null;
@@ -808,6 +1054,12 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
         ready = false;
         targets = [];
         alerts = [];
+        activities = new Map();
+        queue = new Map();
+        held = new Set();
+        sweepAtMs = Number.NaN;
+        tiers = null;
+        needsTiers = true;
         hoverId = null;
         if (drag?.blockId) propsRef.current.map?.lockPan(false);
         drag = null;
@@ -874,9 +1126,15 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
   }, [settings.altFilter, settings.history, settings.range, settings.conflictAlert, preset, airport]);
 
   // What only changes how they are lettered and drawn.
+  const { runwayEnds, activityFilter, exampleId } = props;
   useEffect(() => {
     engineRef.current?.invalidate();
-  }, [map, preset, settings, palette, selectedId, rbl, ackedAlertIds, fontFamily, reducedMotion]);
+  }, [map, preset, settings, palette, selectedId, rbl, ackedAlertIds, fontFamily, reducedMotion, exampleId, runwayEnds]);
+
+  // A filter changes who competes for the plain view's labels: dealt again now.
+  useEffect(() => {
+    engineRef.current?.retier();
+  }, [activityFilter]);
 
   return (
     <canvas
