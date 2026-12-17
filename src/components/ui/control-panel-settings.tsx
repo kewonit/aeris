@@ -683,7 +683,7 @@ export const CHANGELOG: {
       {
         title: "Radar scope",
         description:
-          "Watch any airport the way an approach controller does, at /scope: black glass with range rings, runways and their extended centrelines, navaids, and every aircraft as a target with history dots and a data block of callsign, altitude and speed. Switch between a US terminal scope and a European en-route display, select a flight by clicking it or typing its callsign, measure range and bearing, and listen to the airport's controllers while you watch. It is public ADS-B data a few seconds behind, not radar, so it is not for navigation.",
+          "Watch any airport's traffic on a radar scope at /scope. Each aircraft is a small plane coloured by whether it is landing, leaving or passing over, and as many as the screen has room for are labelled with a name, height and speed. Pick one for its photo, its route and a sentence about what it is doing, and listen to the airport's controllers while you watch. On a first visit a key explains one real aircraft. Controller view shows the same traffic as a US approach scope or a European en-route display, with the codes controllers read. It is public ADS-B data a few seconds behind, not radar, so it is not for navigation.",
       },
       {
         title: "Live ATC radio",
@@ -1180,7 +1180,7 @@ export function AboutContent() {
             <Link href="/scope" className="text-muted-foreground underline decoration-foreground/20 underline-offset-2 hover:text-foreground transition-colors">
               radar scope
             </Link>{" "}
-            shows any airport&apos;s traffic the way a controller sees it.
+            shows any airport&apos;s traffic on a live radar scope.
           </p>
         </div>
 

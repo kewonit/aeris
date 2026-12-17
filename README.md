@@ -136,7 +136,9 @@ A workflow rebuilds the snapshot every Monday and opens a draft PR when it chang
 
 ## Radar Scope
 
-`/scope/<iata>` shows an airport's live traffic the way a controller's radar scope does, in a US approach style after STARS or a European en-route one. Pick an aircraft for its details in plain words. It is drawn from public ADS-B data a few seconds behind real time: it is not radar and not for navigation.
+`/scope/<iata>` shows an airport's live traffic on a radar scope, and opens on a plain view for people who are not controllers. Each aircraft is a small plane pointing the way it flies, coloured by whether it is landing here, leaving or passing over; the counts at the top are the colour key and filter the picture. As many aircraft as the screen can carry are labelled with a name over height and speed (`JetBlue 309` over `↓ 3,000 ft  160 kt`). Pick one for its photo, its route and a sentence about what it is doing. On a first visit a key explains one real aircraft on the screen.
+
+**Controller view** shows the same traffic as a US approach scope after STARS or a European en-route display, with coded labels; `?mode=trml` and `?mode=enrt` open those directly. The scope is drawn from public ADS-B data a few seconds behind real time: it is not radar and not for navigation.
 
 The video map comes from `public/data/scope`, built from [OurAirports](https://ourairports.com/data/) runways and navaids worldwide and FAA NASR fixes and airways (United States only), both public domain. Data is split into 4° cells, so a scope loads a few small files.
 
