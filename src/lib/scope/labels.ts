@@ -18,8 +18,12 @@
 
 import type { ScopePresetId } from "./types";
 
-/** Leader lengths in CSS px per length step (STARS steps follow vice). */
+/**
+ * Leader lengths in CSS px per length step (STARS steps follow vice). The
+ * plain view's are a little longer than en route's, for its larger name line.
+ */
 export const LEADER_LENGTHS_PX: Record<ScopePresetId, readonly number[]> = {
+  plain: [0, 26, 38, 50, 62, 76, 92, 110],
   terminal: [0, 17, 32, 47, 62, 77, 114, 152],
   enroute: [0, 24, 36, 48, 60, 72, 84, 96],
 };
@@ -72,7 +76,7 @@ export type LabelConfig = {
   viewport: { w: number; h: number };
   /** Preferred leader length step. */
   leaderLen: number;
-  /** Preferred direction, or automatic: N on a terminal scope, behind the aircraft en route. */
+  /** Preferred direction, or automatic: N on a terminal scope, behind the aircraft en route and in the plain view. */
   prefDir: number | "auto";
   /** Data block line height, CSS px. */
   lineH: number;
@@ -109,6 +113,11 @@ const PREF_WOBBLE_DEG = 30;
 
 /* ── Geometry ──────────────────────────────────────────────────────────── */
 
+/** The plain view hangs and places its labels as en route does: trailing the aircraft. */
+function likeEnroute(preset: ScopePresetId): boolean {
+  return preset === "enroute" || preset === "plain";
+}
+
 /** One placement at a given direction and length step, without solving. */
 export function placeAt(input: LabelInput, dir: number, len: number, cfg: LabelConfig): LabelPlacement {
   const table = LEADER_LENGTHS_PX[cfg.preset];
@@ -122,7 +131,7 @@ export function placeAt(input: LabelInput, dir: number, len: number, cfg: LabelC
   const leaderEnd = { x: Math.round(ux * reach), y: Math.round(uy * reach) };
   const { w, h } = input;
 
-  if (cfg.preset === "terminal") {
+  if (!likeEnroute(cfg.preset)) {
     // Line 1 centred on the leader end; blocks on the west side end at it.
     const right = d >= 5;
     return {
@@ -432,7 +441,7 @@ function trial(s: Subject, dir: number, len: number, env: Env): Trial {
 
   cost += W_DIR * dirSteps(p.dir, s.st.pref) + W_LEN * Math.abs(p.len - env.base);
   // En route the label trails: never within 90 degrees of the speed vector.
-  if (cfg.preset === "enroute" && input.trackDeg !== null && angleDiff(p.dir * 45, input.trackDeg) < 90) {
+  if (likeEnroute(cfg.preset) && input.trackDeg !== null && angleDiff(p.dir * 45, input.trackDeg) < 90) {
     cost += W_AHEAD;
   }
   if (rx < 0 || ry < 0 || rx + p.rect.w > cfg.viewport.w || ry + p.rect.h > cfg.viewport.h) {
@@ -444,7 +453,7 @@ function trial(s: Subject, dir: number, len: number, env: Env): Trial {
 
 function preferredDir(input: LabelInput, cfg: LabelConfig, prev: number | null): number {
   if (typeof cfg.prefDir === "number") return mod8(Math.round(cfg.prefDir));
-  if (cfg.preset === "terminal") return 0;
+  if (!likeEnroute(cfg.preset)) return 0;
   const track = input.trackDeg;
   if (track === null || !Number.isFinite(track)) return prev ?? 1;
   // Behind and to the side of the aircraft (EEC Note 21/00: 135 degrees from the speed vector).

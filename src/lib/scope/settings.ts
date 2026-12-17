@@ -11,10 +11,10 @@ import {
 } from "./types";
 
 /*
- * The scope's display settings: the two looks' defaults, the limits every
+ * The scope's display settings: each look's defaults, the limits every
  * control steps within, how they are saved, and the address that shares
  * them. Each look keeps its own set, so switching between them never
- * carries one look's range or tools into the other.
+ * carries one look's range or tools into another.
  */
 
 /** Range steps for the RANGE control and the +/- keys, in nm. */
@@ -29,6 +29,7 @@ export const JRING_STEPS: readonly JRingNm[] = [0, 2.5, 3, 5, 10];
 
 /** Predicted track line lengths in minutes; 0 is off. */
 export const PTL_STEPS: Record<ScopePresetId, readonly number[]> = {
+  plain: [0, 1, 2],
   terminal: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5],
   enroute: [0, 1, 2, 3, 5],
 };
@@ -51,7 +52,8 @@ export const LIST_SIZE_MAX = 2;
 export const ALT_FILTER_MAX = 999;
 
 export const SCOPE_STORAGE_KEY = "aeris:scope";
-export const SCOPE_STORAGE_VERSION = 1;
+/** Version 2 added the plain look; older saves are dropped so everyone starts on it. */
+export const SCOPE_STORAGE_VERSION = 2;
 
 function freezeSettings(settings: ScopeSettings): ScopeSettings {
   Object.freeze(settings.maps);
@@ -62,6 +64,33 @@ function freezeSettings(settings: ScopeSettings): ScopeSettings {
 
 export const DEFAULT_SCOPE_SETTINGS: Record<ScopePresetId, ScopeSettings> =
   Object.freeze({
+    plain: freezeSettings({
+      range: 40,
+      ringSpacing: 10,
+      maps: {
+        geo: true,
+        rwy: true,
+        fix: false,
+        nav: false,
+        awy: false,
+        airspace: false,
+        labels: false,
+      },
+      wx: false,
+      // The plain palette is drawn at its final brightness.
+      brite: { map: 100, data: 100, wx: 30 },
+      history: 5,
+      ptl: 0,
+      leaderDir: "auto",
+      leaderLen: 2,
+      charSize: 1,
+      listSize: 1,
+      // No height filter: overflights stay, in a quieter colour.
+      altFilter: { lo: 0, hi: ALT_FILTER_MAX },
+      jRing: 0,
+      // Without clearances an alert is a guess, and a visitor reads it as drama.
+      conflictAlert: false,
+    }),
     terminal: freezeSettings({
       range: 40,
       ringSpacing: 10,
@@ -114,7 +143,7 @@ export const DEFAULT_SCOPE_SETTINGS: Record<ScopePresetId, ScopeSettings> =
   });
 
 export const DEFAULT_SCOPE_STATE: ScopeState = Object.freeze({
-  preset: "terminal",
+  preset: "plain",
   sets: DEFAULT_SCOPE_SETTINGS,
 });
 
@@ -245,9 +274,9 @@ export function normalizeScopeSettings(
 /* ── Storage ──────────────────────────────────────────────────────────── */
 
 /**
- * The saved state from localStorage's raw text. Anything unreadable gives
- * the defaults; an envelope from another version keeps whatever still fits
- * (version 1 is the first, so there is nothing to migrate yet).
+ * The saved state from localStorage's raw text. Anything unreadable, and
+ * anything saved before the plain look existed, gives the defaults; an
+ * envelope from this version or a later one keeps whatever still fits.
  */
 export function parseStoredScope(raw: string | null): ScopeState {
   if (!raw) return DEFAULT_SCOPE_STATE;
@@ -260,11 +289,16 @@ export function parseStoredScope(raw: string | null): ScopeState {
   if (!isRecord(envelope) || !isRecord(envelope.data)) {
     return DEFAULT_SCOPE_STATE;
   }
+  const version = envelope.v;
+  if (typeof version !== "number" || version < SCOPE_STORAGE_VERSION) {
+    return DEFAULT_SCOPE_STATE;
+  }
   const data = envelope.data;
   const sets = isRecord(data.sets) ? data.sets : {};
   return {
     preset: isScopePreset(data.preset) ? data.preset : DEFAULT_SCOPE_STATE.preset,
     sets: {
+      plain: normalizeScopeSettings(sets.plain, "plain"),
       terminal: normalizeScopeSettings(sets.terminal, "terminal"),
       enroute: normalizeScopeSettings(sets.enroute, "enroute"),
     },
@@ -302,7 +336,7 @@ export function updateScopeSetting<K extends keyof ScopeSettings>(
   );
 }
 
-/** The look on screen back to its defaults; the other look is left alone. */
+/** The look on screen back to its defaults; the other looks are left alone. */
 export function resetScopeSet(state: ScopeState): ScopeState {
   return withActiveSet(state, DEFAULT_SCOPE_SETTINGS[state.preset]);
 }
@@ -357,12 +391,20 @@ export function queryRadiusNm(range: number): number {
 
 export type ScopeQuery = { range?: number; preset?: ScopePresetId };
 
+/** The plain look is the default, so only the controller looks name a mode. */
+const PRESET_TO_MODE: Record<ScopePresetId, string | null> = {
+  plain: null,
+  terminal: "trml",
+  enroute: "enrt",
+};
+
 const MODE_TO_PRESET: ReadonlyMap<string, ScopePresetId> = new Map([
+  ["plain", "plain"],
   ["trml", "terminal"],
   ["enrt", "enroute"],
 ]);
 
-/** `?range=<whole nm>&mode=trml|enrt`; anything malformed is ignored. */
+/** `?range=<whole nm>&mode=plain|trml|enrt`; anything malformed is ignored. */
 export function parseScopeQuery(search: string): ScopeQuery {
   const query: ScopeQuery = {};
   let params: URLSearchParams;
@@ -383,15 +425,17 @@ export function parseScopeQuery(search: string): ScopeQuery {
 }
 
 /**
- * The address's query for a state: "" when the look and its range are the
- * defaults, else e.g. "?range=60&mode=enrt". The range goes in whole miles.
+ * The address's query for a state: "" when the look is the plain one at
+ * its default range, else e.g. "?range=60&mode=enrt". The range goes in
+ * whole miles.
  */
 export function formatScopeQuery(state: ScopeState): string {
   const preset = state.preset;
   const range = Math.round(state.sets[preset].range);
   const parts: string[] = [];
   if (range !== DEFAULT_SCOPE_SETTINGS[preset].range) parts.push(`range=${range}`);
-  if (preset === "enroute") parts.push("mode=enrt");
+  const mode = PRESET_TO_MODE[preset];
+  if (mode) parts.push(`mode=${mode}`);
   return parts.length > 0 ? `?${parts.join("&")}` : "";
 }
 

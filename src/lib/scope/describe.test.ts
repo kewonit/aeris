@@ -1,15 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { Activity, QueuePlace } from "./activity";
 import {
+  activitySentence,
   compassWords,
+  countsWords,
   describeAlert,
   describeEmergency,
   describeScope,
   describeTarget,
+  emergencyPlainWords,
+  knotsAsMph,
+  nmiAsMiles,
+  ordinal,
   plainSummary,
+  sizeWords,
   spokenName,
 } from "./describe";
-import type { ScopeAlert, ScopeTarget } from "./types";
+import type { EmergencyKind, ScopeAlert, ScopeTarget } from "./types";
 
 function target(overrides: Partial<ScopeTarget> = {}): ScopeTarget {
   return {
@@ -109,7 +117,180 @@ test("the strip's plain line gives type, altitude, speed and place without the n
   const t = target({ altitudeFt: 21_420, trend: -1, groundSpeedKt: 427, distanceNm: 34.2, bearingDeg: 315 });
   assert.equal(
     plainSummary(t, "JFK", "Airbus A321neo"),
-    "Airbus A321neo · 21,400 feet, descending · 427 knots · 34 miles north-west of JFK",
+    "Airbus A321neo, 21,400 feet, descending, 427 knots, 34 miles north-west of JFK",
   );
-  assert.equal(plainSummary({ ...t, trend: 0, groundSpeedKt: null }, "JFK"), "21,400 feet · 34 miles north-west of JFK");
+  assert.equal(plainSummary({ ...t, trend: 0, groundSpeedKt: null }, "JFK"), "21,400 feet, 34 miles north-west of JFK");
+  assert.doesNotMatch(plainSummary(t, "JFK", "Airbus A321neo"), /·/);
+});
+
+const arriving = (runway: string | null = null): Activity => ({
+  kind: "arriving",
+  runway,
+  toThresholdNm: runway ? 6 : null,
+});
+const departing: Activity = { kind: "departing", runway: null, toThresholdNm: null };
+const passing: Activity = { kind: "passing", runway: null, toThresholdNm: null };
+const queue = (place: number, minutes: number | null, runway = "22L"): QueuePlace => ({
+  runway,
+  place,
+  of: Math.max(place, 3),
+  minutes,
+});
+
+test("an arrival lined up with a runway says its place in the queue and how far out", () => {
+  const t = target();
+  assert.equal(
+    activitySentence(t, arriving("22L"), queue(1, 2), "JFK"),
+    "Lined up for runway 22L, next to land, about 2 minutes out.",
+  );
+  assert.equal(
+    activitySentence(t, arriving("22L"), queue(3, 6), "JFK"),
+    "Lined up for runway 22L, 3rd to land, about 6 minutes out.",
+  );
+  assert.equal(
+    activitySentence(t, arriving("22L"), queue(1, 1), "JFK"),
+    "Lined up for runway 22L, next to land, about 1 minute out.",
+  );
+  // Minutes unknown: left out.
+  assert.equal(activitySentence(t, arriving("22L"), queue(2, null), "JFK"), "Lined up for runway 22L, 2nd to land.");
+  // No place, or a place in another runway's queue: the runway alone.
+  assert.equal(activitySentence(t, arriving("22L"), null, "JFK"), "Lined up for runway 22L.");
+  assert.equal(activitySentence(t, arriving("22L"), queue(1, 2, "22R"), "JFK"), "Lined up for runway 22L.");
+});
+
+test("an arrival not yet lined up is heading in, from a distance and direction", () => {
+  assert.equal(
+    activitySentence(target({ distanceNm: 18.4, bearingDeg: 47 }), arriving(), null, "JFK"),
+    "Heading in to JFK, 18 nautical miles to the north-east.",
+  );
+  assert.equal(
+    activitySentence(target({ distanceNm: 1.2, bearingDeg: 270 }), arriving(), null, "JFK"),
+    "Heading in to JFK, 1 nautical mile to the west.",
+  );
+  assert.equal(activitySentence(target({ distanceNm: 0.6 }), arriving(), null, "JFK"), "Heading in, over JFK.");
+});
+
+test("a departure is climbing away, or heading away when it is not climbing", () => {
+  assert.equal(
+    activitySentence(target({ trend: 1, distanceNm: 9, bearingDeg: 180 }), departing, null, "JFK"),
+    "Climbing away from JFK, 9 nautical miles to the south.",
+  );
+  assert.equal(
+    activitySentence(target({ trend: 0, distanceNm: 9, bearingDeg: 180 }), departing, null, "JFK"),
+    "Heading away from JFK, 9 nautical miles to the south.",
+  );
+  assert.equal(
+    activitySentence(target({ trend: -1, distanceNm: 12, bearingDeg: 90 }), departing, null, "LHR"),
+    "Heading away from LHR, 12 nautical miles to the east.",
+  );
+  assert.equal(activitySentence(target({ trend: 1, distanceNm: 0.3 }), departing, null, "JFK"), "Climbing away, over JFK.");
+});
+
+test("an overflight is passing over, at its height when that is known", () => {
+  const high = target({ altitudeFt: 36_020, trend: 0, distanceNm: 22, bearingDeg: 2 });
+  assert.equal(
+    activitySentence(high, passing, null, "JFK"),
+    "Passing over at 36,000 feet, 22 nautical miles north of JFK.",
+  );
+  assert.equal(
+    activitySentence({ ...high, altitudeFt: null }, passing, null, "JFK"),
+    "Passing over, 22 nautical miles north of JFK.",
+  );
+  assert.equal(activitySentence({ ...high, distanceNm: 0.9 }, passing, null, "JFK"), "Passing over JFK at 36,000 feet.");
+  assert.equal(activitySentence({ ...high, distanceNm: 0.9, altitudeFt: null }, passing, null, "JFK"), "Passing over JFK.");
+});
+
+test("without an activity the sentence says only where the aircraft is", () => {
+  const t = target({ altitudeFt: 4_520, distanceNm: 12.3, bearingDeg: 47 });
+  assert.equal(activitySentence(t, null, null, "JFK"), "At 4,500 feet, 12 nautical miles north-east of JFK.");
+  assert.equal(activitySentence({ ...t, altitudeFt: null }, undefined, null, "JFK"), "12 nautical miles north-east of JFK.");
+  assert.equal(activitySentence({ ...t, distanceNm: 0.2 }, null, null, "JFK"), "At 4,500 feet, over JFK.");
+});
+
+test("sentences observe, and never use a middle dot", () => {
+  const cases: [Partial<ScopeTarget>, Activity | null, QueuePlace | null][] = [
+    [{}, arriving("04R"), queue(4, 9, "04R")],
+    [{}, arriving(), null],
+    [{ trend: 1 }, departing, null],
+    [{}, passing, null],
+    [{ distanceNm: 0.1 }, null, null],
+  ];
+  for (const [over, activity, place] of cases) {
+    const sentence = activitySentence(target(over), activity, place, "JFK");
+    assert.match(sentence, /^[A-Z0-9].*\.$/, sentence);
+    assert.doesNotMatch(sentence, /·|will|going to|because|intends|planned/i, sentence);
+  }
+});
+
+test("ordinals read as people say them", () => {
+  const read = [1, 2, 3, 4, 10, 11, 12, 13, 14, 21, 22, 23, 24, 101, 111, 112, 113, 121].map(ordinal);
+  assert.deepEqual(read, [
+    "1st", "2nd", "3rd", "4th", "10th", "11th", "12th", "13th", "14th",
+    "21st", "22nd", "23rd", "24th", "101st", "111th", "112th", "113th", "121st",
+  ]);
+  const place = (n: number) => activitySentence(target(), arriving("22L"), queue(n, null), "JFK");
+  assert.equal(place(1), "Lined up for runway 22L, next to land.");
+  assert.equal(place(11), "Lined up for runway 22L, 11th to land.");
+  assert.equal(place(12), "Lined up for runway 22L, 12th to land.");
+  assert.equal(place(13), "Lined up for runway 22L, 13th to land.");
+  assert.equal(place(21), "Lined up for runway 22L, 21st to land.");
+});
+
+test("the counts read as the top bar says them", () => {
+  assert.equal(countsWords({ arriving: 6, departing: 4, passing: 48 }), "6 landing, 4 leaving, 48 passing over");
+  assert.equal(countsWords({ arriving: 0, departing: 0, passing: 1_204 }), "0 landing, 0 leaving, 1,204 passing over");
+});
+
+test("an emergency is said calmly, and a hijack code not at all", () => {
+  const said: Record<EmergencyKind, string | null> = {
+    emergency: "This crew has asked controllers for priority.",
+    radio: "This aircraft has signalled a radio problem.",
+    minFuel: "This crew has told controllers it is low on fuel.",
+    medical: "This crew has reported a medical situation on board.",
+    lostLink: "This aircraft has signalled a lost control link.",
+    hijack: null,
+  };
+  for (const [kind, words] of Object.entries(said) as [EmergencyKind, string | null][]) {
+    assert.equal(emergencyPlainWords(kind), words, kind);
+    if (words) assert.doesNotMatch(words, /7[0-9]{3}|squawk|emergency|hijack|!/i, kind);
+  }
+});
+
+test("knots and nautical miles have one everyday equivalent each", () => {
+  assert.equal(knotsAsMph(160), 185);
+  assert.equal(knotsAsMph(250), 290);
+  assert.equal(knotsAsMph(480), 550);
+  assert.equal(knotsAsMph(0), 0);
+  assert.equal(nmiAsMiles(1), 1.2);
+  assert.equal(nmiAsMiles(5), 5.8);
+  assert.equal(nmiAsMiles(8.6), 9.9);
+  // From 10 miles on, whole miles.
+  assert.equal(nmiAsMiles(8.69), 10);
+  assert.equal(nmiAsMiles(10), 12);
+  assert.equal(nmiAsMiles(40), 46);
+});
+
+test("an aircraft's size is put in everyday words", () => {
+  assert.equal(sizeWords({ wake: "L" }), "small plane");
+  assert.equal(sizeWords({ wake: "M" }), "airliner");
+  assert.equal(sizeWords({ wake: "H" }), "wide-body");
+  assert.equal(sizeWords({ wake: "J" }), "superjumbo");
+  assert.equal(sizeWords({ wake: null }), null);
+  assert.equal(sizeWords({ wake: "L", rotorcraft: true }), "helicopter");
+  assert.equal(sizeWords({ wake: null, rotorcraft: true }), "helicopter");
+  assert.equal(sizeWords({ wake: "M", rotorcraft: false }), "airliner");
+});
+
+test("the announcement says what the aircraft is doing, after its name", () => {
+  const t = target();
+  const without = describeTarget(t, "JFK", "Boeing 737-900");
+  assert.equal(describeTarget(t, "JFK", "Boeing 737-900", null), without);
+  assert.equal(describeTarget(t, "JFK", "Boeing 737-900", undefined), without);
+  assert.equal(
+    describeTarget(t, "JFK", "Boeing 737-900", arriving("22L")),
+    "Delta Air Lines 1234, lined up for runway 22L, Boeing 737-900, 4,500 feet descending, 250 knots, 12 miles north-east of JFK",
+  );
+  assert.match(describeTarget(t, "JFK", null, arriving()), /^Delta Air Lines 1234, arriving, B739,/);
+  assert.match(describeTarget(t, "JFK", null, departing), /^Delta Air Lines 1234, departing, B739,/);
+  assert.match(describeTarget(t, "JFK", null, passing), /^Delta Air Lines 1234, passing over, B739,/);
 });

@@ -128,6 +128,20 @@ test("head-on aircraft alert once three of five cycles agree", () => {
   assert.equal(alert.vertAtCpaFt, 0);
 });
 
+test("the plain view, alerts switched on, judges as a terminal scope", () => {
+  const pair = [
+    at("aaa111", 16, 20, { trackDeg: 90 }),
+    at("bbb222", 24, 20, { trackDeg: 270 }),
+  ];
+  assert.deepEqual(run(pair, 4, { ...CTX, preset: "plain" }), run(pair, 4));
+  // 1.5 nm apart and parting fast: past the terminal 1.25 nm, inside the en-route 2.
+  const a = at("a", 20, 20, { trackDeg: 270 });
+  const b = at("b", 21.5, 20, { trackDeg: 90 });
+  assert.equal(suppression(a, b, { ...CTX, preset: "plain" }), "diverging");
+  assert.equal(suppression(a, b, CTX), "diverging");
+  assert.equal(suppression(a, b, { ...CTX, preset: "enroute" }), null);
+});
+
 test("one cycle never alerts, however close the pair", () => {
   const state = createStcaState();
   const targets = [

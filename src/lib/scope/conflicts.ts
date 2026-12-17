@@ -88,8 +88,11 @@ type Params = {
 };
 
 // GUID-159 Part III tables 4-13, tight end.
+const TERMINAL_PARAMS: Params = { linearNm: 2.0, lookAheadS: 80, warningS: 50, proximityNm: 2.0, divergingNm: 1.25 };
 const PARAMS: Record<ScopePresetId, Params> = {
-  terminal: { linearNm: 2.0, lookAheadS: 80, warningS: 50, proximityNm: 2.0, divergingNm: 1.25 },
+  // Off by default in the plain view; switched on, it judges as a terminal scope.
+  plain: TERMINAL_PARAMS,
+  terminal: TERMINAL_PARAMS,
   enroute: { linearNm: 2.5, lookAheadS: 80, warningS: 55, proximityNm: 2.5, divergingNm: 2.0 },
 };
 const LINEAR_FT = 500;

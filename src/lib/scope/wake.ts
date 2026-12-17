@@ -136,6 +136,20 @@ export function isB757(typeCode: string | null | undefined): boolean {
 }
 
 /**
+ * How big the plain view draws an aircraft's mark: a helicopter has its
+ * own shape, a light aircraft is small, a Heavy or Super large, and an
+ * airliner or anything unknown in between.
+ */
+export function markSize(
+  t: Pick<ScopeTarget, "wake" | "rotorcraft">,
+): "small" | "medium" | "large" | "rotor" {
+  if (t.rotorcraft) return "rotor";
+  if (t.wake === "L") return "small";
+  if (t.wake === "H" || t.wake === "J") return "large";
+  return "medium";
+}
+
+/**
  * The letter a STARS-like scope prints after ground speed: J for a Super,
  * H for a Heavy, F for a 757, nothing for the rest.
  */

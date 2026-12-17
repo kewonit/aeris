@@ -1,8 +1,11 @@
+import { lookupAirline, lookupAirlineIata, parseFlightNumber } from "@/lib/airlines";
 import type {
   BlockLevel,
+  BlockLineStyle,
   BlockSegment,
   DataBlock,
   EmergencyKind,
+  PlainTier,
   ScopeColorKey,
   ScopePresetId,
   ScopeTarget,
@@ -11,7 +14,7 @@ import type {
 import { terminalWakeSuffix } from "./wake";
 
 /*
- * Data blocks: the text beside each target, in the two looks.
+ * Data blocks: the text beside each target, in the three looks.
  *
  * Terminal follows STARS (vNAS CRC and vice reproductions; FAA figure
  * TC-TN-10/04): altitude in hundreds of feet, ground speed in tens of
@@ -19,6 +22,10 @@ import { terminalWakeSuffix } from "./wake";
  * speed, alerts on a line above. En route follows the EUROCONTROL
  * reference label (EEC Report 292): callsign, level with trend arrow,
  * then speed, wake and type.
+ *
+ * The plain look is for someone who has never seen a scope: the flight
+ * as a passenger would name it, over its height and speed in full units.
+ * Nothing in it flips, blinks or needs decoding.
  *
  * Only what ADS-B carries is shown. There is no assigned altitude, no
  * destination, no scratchpad; the altitude the crew selected on the
@@ -34,6 +41,10 @@ export type FormatContext = {
   alert: "none" | "active" | "acked";
   /** The target's emergency has been acknowledged, so its label stops blinking. */
   emergencyAcked?: boolean;
+  /** Plain look only: how much the label says. Default `full`; a selected target is always `full`. */
+  plainTier?: PlainTier;
+  /** Plain look only: the emergency has held long enough to be shown, calmly. */
+  emergencyShown?: boolean;
 };
 
 /**
@@ -60,16 +71,21 @@ const TYPE_CHARS = 4;
 export const TREND_UP = "↑";
 export const TREND_DOWN = "↓";
 
+/** STARS special-purpose-code labels. */
+const STARS_EMERGENCY_LABELS: Record<EmergencyKind, string> = {
+  hijack: "HJ",
+  radio: "RF",
+  emergency: "EM",
+  lostLink: "LL",
+  minFuel: "MF",
+  medical: "ME",
+};
+
+// The plain label prints none of these; it borrows the terminal's so that
+// anything else asking for a code still gets one.
 const EMERGENCY_LABELS: Record<ScopePresetId, Record<EmergencyKind, string>> = {
-  // STARS special-purpose-code labels.
-  terminal: {
-    hijack: "HJ",
-    radio: "RF",
-    emergency: "EM",
-    lostLink: "LL",
-    minFuel: "MF",
-    medical: "ME",
-  },
+  plain: STARS_EMERGENCY_LABELS,
+  terminal: STARS_EMERGENCY_LABELS,
   // TopSky's emergency field for the squawks; the rest as terminal.
   enroute: {
     hijack: "HI",
@@ -82,6 +98,7 @@ const EMERGENCY_LABELS: Record<ScopePresetId, Record<EmergencyKind, string>> = {
 };
 
 const CONFLICT_LABELS: Record<ScopePresetId, string> = {
+  plain: "CA",
   terminal: "CA",
   enroute: "STCA",
 };
@@ -351,12 +368,105 @@ function enrouteLines(t: ScopeTarget, level: BlockLevel, ctx: FormatContext): Li
   return lines;
 }
 
+/** Past this many characters an airline's full name gives way to its code. */
+export const PLAIN_NAME_MAX_CHARS = 22;
+
+/**
+ * "Delta Air Lines 1234": the airline the callsign's prefix names, and
+ * its flight number. Null when either is unknown.
+ */
+export function airlineFlightName(callsign: string | null): string | null {
+  const airline = lookupAirline(callsign);
+  const number = parseFlightNumber(callsign);
+  return airline && number ? `${airline} ${number}` : null;
+}
+
+/**
+ * The aircraft as a passenger would name it. Long is the airline and
+ * flight number ("JetBlue 309"), short the code on a boarding pass
+ * ("B6 309"); a long name that would crowd the scope takes the short
+ * form. With no airline it is the callsign as broadcast, with no callsign
+ * the registration, and with neither, nothing.
+ */
+export function plainName(
+  t: Pick<ScopeTarget, "callsign" | "registration">,
+  form: "long" | "short",
+): string | null {
+  const callsign = t.callsign?.trim() || null;
+  if (!callsign) return t.registration?.trim() || null;
+  if (form === "long") {
+    const long = airlineFlightName(callsign);
+    if (long === null) return callsign;
+    if (long.length <= PLAIN_NAME_MAX_CHARS) return long;
+  }
+  const iata = lookupAirlineIata(callsign);
+  const number = parseFlightNumber(callsign);
+  // Only a numeric flight number is the one on the ticket: BAW5L is not BA 5L.
+  return iata && number && /^\d+$/.test(number) ? `${iata} ${number}` : callsign;
+}
+
+const grouped = (n: number) => n.toLocaleString("en-US");
+
+/** "↓ 3,000 ft  160 kt": height to the hundred, speed to the ten, each left out when unknown. */
+function plainMotion(t: ScopeTarget): string {
+  const parts: string[] = [];
+  if (t.altitudeFt !== null && Number.isFinite(t.altitudeFt)) {
+    const feet = `${grouped(Math.max(0, Math.round(t.altitudeFt / 100) * 100))} ft`;
+    parts.push(t.trend === 0 ? feet : `${trendChar(t.trend)} ${feet}`);
+  }
+  // A coasting aircraft's speed is a guess: its height stays, dimmed.
+  if (t.status !== "coast" && t.groundSpeedKt !== null && Number.isFinite(t.groundSpeedKt)) {
+    parts.push(`${grouped(Math.max(0, Math.round(t.groundSpeedKt / 10) * 10))} kt`);
+  }
+  return parts.join("  ");
+}
+
+/**
+ * The plain label: the name over its height and speed, or the short name
+ * alone when space is tight. Off-white throughout: what the aircraft is
+ * doing is told by its mark's colour, and an emergency by one steady word.
+ * A hijack code gets nothing, since a mis-set one would read as a hijacking.
+ */
+function plainBlock(t: ScopeTarget, ctx: FormatContext): DataBlock | null {
+  if (t.filtered && !ctx.selected) return null;
+  const tier = ctx.selected ? "full" : (ctx.plainTier ?? "full");
+  const name = plainName(t, tier === "full" ? "long" : "short");
+  if (name === null) return null;
+
+  const coast = t.status === "coast";
+  const lines: Line[] = [[seg(name, coast ? "dataDim" : ctx.selected ? "dataSelected" : "data")]];
+  const styles: BlockLineStyle[] = ["lead"];
+  if (tier === "full") {
+    const motion = plainMotion(t);
+    if (motion) {
+      lines.push([seg(motion, "dataDim")]);
+      styles.push("body");
+    }
+  }
+  if (ctx.emergencyShown && t.emergency !== null && t.emergency !== "hijack") {
+    lines.push([seg("priority", "alert")]);
+    styles.push("body");
+  }
+  return {
+    level: ctx.selected ? "full" : "standard",
+    lines,
+    styles,
+    plaque: false,
+    key: blockKey(lines, false, styles),
+  };
+}
+
 /**
  * The sprite cache key: text, colour and blink of every segment, line by
- * line, and the plaque. Nothing else, so equal keys draw identically and
- * a key changes only when the drawing does.
+ * line, the plaque, and the lettering of each line when it is given.
+ * Nothing else, so equal keys draw identically and a key changes only
+ * when the drawing does.
  */
-function blockKey(lines: readonly (readonly BlockSegment[])[], plaque: boolean): string {
+function blockKey(
+  lines: readonly (readonly BlockSegment[])[],
+  plaque: boolean,
+  styles?: readonly BlockLineStyle[],
+): string {
   const body = lines
     .map((line) =>
       line
@@ -364,10 +474,12 @@ function blockKey(lines: readonly (readonly BlockSegment[])[], plaque: boolean):
         .join("\u001e"),
     )
     .join("\u001d");
-  return plaque ? `P\u001c${body}` : body;
+  const lettered = styles ? `${styles.join(",")}\u001b${body}` : body;
+  return plaque ? `P\u001c${lettered}` : lettered;
 }
 
 export function formatBlock(t: ScopeTarget, ctx: FormatContext): DataBlock | null {
+  if (ctx.preset === "plain") return plainBlock(t, ctx);
   const level = blockLevel(t, ctx.selected);
   if (level === null) return null;
   const alert = alertLine(t, ctx);

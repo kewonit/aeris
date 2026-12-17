@@ -1,0 +1,32 @@
+/* The plain view's surface tokens, for the panels, sheets and bar laid over its glass. */
+
+/*
+ * The plain view's explanations are built from the app's own token
+ * classes (bg-card, text-muted-foreground, border-border), so this file
+ * only points those tokens at a quiet dark set that sits on the plain
+ * glass: cards a step lighter than it, a hairline edge, off-white text
+ * and a dimmer line at 4.5:1 or better on the card. The lettering comes
+ * from the palette's undimmed colours, so turning the glass down never
+ * dims a sentence. --arrival and --departure follow the scope, so the
+ * app's arrival and departure classes match the marks on the glass.
+ * Nothing here styles a component.
+ */
+@layer theme, base, components, utilities;
+
+@layer components {
+  .scope-root[data-preset="plain"] {
+    --foreground: var(--scope-dcb-text);
+    --muted-foreground: var(--scope-data-dim);
+    --subtle: var(--scope-dcb-text-dim);
+    --card: var(--scope-dcb-bg);
+    --accent: var(--scope-dcb-btn);
+    --border: color-mix(in srgb, var(--scope-dcb-text) 12%, var(--scope-dcb-bg));
+    --tint: var(--scope-highlight);
+    --danger: var(--scope-alert);
+    --arrival: var(--scope-arriving);
+    --departure: var(--scope-departing);
+    /* Shared by the annotation layer; the instrument itself stays square and still. */
+    --scope-panel-radius: 12px;
+    --scope-ease: cubic-bezier(0.2, 0, 0, 1);
+  }
+}

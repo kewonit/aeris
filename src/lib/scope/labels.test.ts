@@ -156,7 +156,7 @@ test("the result does not depend on input order", () => {
     }),
   );
   const shuffled = [...inputs].sort(() => rand() - 0.5);
-  for (const preset of ["terminal", "enroute"] as const) {
+  for (const preset of ["terminal", "enroute", "plain"] as const) {
     const solve = (list: LabelInput[]) => {
       const state = new Map<string, LabelState>();
       solveLabels(list, state, config(0, { preset }));
@@ -188,6 +188,42 @@ test("en route a label trails its aircraft", () => {
   assert.equal(e.leaderEnd.x, LEADER_LENGTHS_PX.enroute[3]);
   assert.equal(e.rect.x - e.leaderEnd.x, 3);
   assert.equal(e.rect.y + e.rect.h / 2, e.leaderEnd.y);
+});
+
+test("the plain view places labels as en route does, behind the aircraft", () => {
+  assert.deepEqual(LEADER_LENGTHS_PX.plain, [0, 26, 38, 50, 62, 76, 92, 110]);
+  const plain = config(0, { preset: "plain" });
+  const enroute = config(0, { preset: "enroute" });
+
+  for (const track of [0, 45, 90, 200, 315]) {
+    const a = input("a", 600, 400, { trackDeg: track });
+    const p = solveLabels([a], new Map(), plain).get("a");
+    const e = solveLabels([a], new Map(), enroute).get("a");
+    assert.ok(p && e);
+    assert.equal(p.dir, e.dir, `track ${track}`);
+    assert.equal(p.len, e.len, `track ${track}`);
+    assert.equal(p.align, "left");
+  }
+  // No track: the same fallback side as en route.
+  const still = input("a", 600, 400);
+  assert.equal(solveLabels([still], new Map(), plain).get("a")?.dir, solveLabels([still], new Map(), enroute).get("a")?.dir);
+
+  // The same block geometry, on the plain view's own leader lengths.
+  for (let dir = 0; dir < 8; dir++) {
+    const p = placeAt(input("a", 0, 0), dir, 3, plain);
+    const e = placeAt(input("a", 0, 0), dir, 3, enroute);
+    const scale = LEADER_LENGTHS_PX.plain[3] / LEADER_LENGTHS_PX.enroute[3];
+    assert.ok(Math.abs(p.leaderEnd.x - e.leaderEnd.x * scale) <= 1, `dir ${dir}`);
+    assert.equal(p.rect.x - p.leaderEnd.x, e.rect.x - e.leaderEnd.x, `dir ${dir}`);
+    assert.equal(p.rect.y - p.leaderEnd.y, e.rect.y - e.leaderEnd.y, `dir ${dir}`);
+  }
+
+  // Pushed off its place, a label would rather go aside than ahead of the
+  // aircraft: here west, not north, in a corner with a northbound track.
+  const cornered = input("a", 1150, 760, { trackDeg: 0 });
+  const moved = solveLabels([cornered], new Map(), plain).get("a");
+  assert.equal(moved?.dir, 6);
+  assert.equal(solveLabels([cornered], new Map(), enroute).get("a")?.dir, 6);
 });
 
 test("west-side terminal blocks are right-justified", () => {

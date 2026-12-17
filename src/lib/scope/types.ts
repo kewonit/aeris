@@ -10,12 +10,21 @@
 import type { PositionSource } from "@/lib/opensky-types";
 import type { AtcFeed } from "@/lib/atc-types";
 import type { Runway } from "@/lib/airport-runways";
+import type { Activity, QueuePlace } from "./activity";
 
 export type LngLat = readonly [lng: number, lat: number];
 
-/** The two looks: a US terminal scope (STARS-like) and a European en-route one. */
-export type ScopePresetId = "terminal" | "enroute";
-export const SCOPE_PRESETS: readonly ScopePresetId[] = ["terminal", "enroute"];
+/**
+ * The three looks: a plain one for visitors, and the two a controller
+ * would know, a US terminal scope (STARS-like) and a European en-route one.
+ */
+export type ScopePresetId = "plain" | "terminal" | "enroute";
+export const SCOPE_PRESETS: readonly ScopePresetId[] = ["plain", "terminal", "enroute"];
+/** The looks drawn as a controller sees them. */
+export type ControllerPresetId = Exclude<ScopePresetId, "plain">;
+export function isControllerPreset(preset: ScopePresetId): preset is ControllerPresetId {
+  return preset !== "plain";
+}
 
 /** Leader directions, clockwise from north; index 0 is N. */
 export type LeaderDirection = "N" | "NE" | "E" | "SE" | "S" | "SW" | "W" | "NW";
@@ -110,6 +119,10 @@ export type ScopeColorKey =
   | "rbl"
   | "jRing"
   | "highlight"
+  /* what an aircraft is doing (plain view); the controller looks set all three to `target` */
+  | "arriving"
+  | "departing"
+  | "passing"
   | "weatherLow"
   | "weatherHigh"
   /* controls and lists */
@@ -171,6 +184,8 @@ export type ScopeTarget = {
   ident: boolean;
   /** Squawking a VFR code (1200 or 7000). */
   vfr: boolean;
+  /** A helicopter, by its broadcast category or type. Absent means not known to be one. */
+  rotorcraft?: boolean;
   /** Altitude selected on the autopilot (MCP, else FMS), as broadcast. Never an ATC clearance. */
   selectedAltFt: number | null;
   source: PositionSource | null;
@@ -197,9 +212,25 @@ export type BlockSegment = {
   blink?: boolean;
 };
 
+/**
+ * How a block's line is lettered. `lead` is the plain view's name line,
+ * heavier and a step larger; `body` is everything else, and every line of
+ * a controller's block.
+ */
+export type BlockLineStyle = "lead" | "body";
+
+/**
+ * How much the plain view says beside an aircraft: `full` is the name
+ * over its height and speed, `short` the name alone in its shortest form.
+ * With no room for either, the aircraft keeps its mark and no label.
+ */
+export type PlainTier = "full" | "short";
+
 export type DataBlock = {
   level: BlockLevel;
   lines: readonly (readonly BlockSegment[])[];
+  /** One per line; absent means every line is `body`. */
+  styles?: readonly BlockLineStyle[];
   /** Drawn as a filled plaque (en-route selected label). */
   plaque: boolean;
   /** Blocks with equal keys draw identically: the sprite cache key. */
@@ -390,6 +421,12 @@ export type ScopeSweep = {
   /** Every target within reach, filtered or not, in a stable order. */
   targets: readonly ScopeTarget[];
   alerts: readonly ScopeAlert[];
+  /** What each target is doing, by id. */
+  activities?: ReadonlyMap<string, Activity>;
+  /** Each lined-up arrival's place in its runway's queue, by id. */
+  queue?: ReadonlyMap<string, QueuePlace>;
+  /** Targets whose emergency code has held long enough to show calmly (plain view). */
+  heldEmergencies?: ReadonlySet<string>;
 };
 
 export type ScopePick = {

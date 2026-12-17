@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isB757, isSuper, terminalWakeSuffix, wakeCategory } from "./wake";
+import { isB757, isSuper, markSize, terminalWakeSuffix, wakeCategory } from "./wake";
 
 test("wake comes from type, then category, else nothing", () => {
   // The type wins over a category that says otherwise.
@@ -51,4 +51,17 @@ test("a heavy, a super and a 757 read H, J and F on a terminal scope", () => {
   assert.equal(terminalWakeSuffix({ typeCode: "B752", wake: "M" }), "F");
   assert.equal(terminalWakeSuffix({ typeCode: "B738", wake: "M" }), "");
   assert.equal(terminalWakeSuffix({ typeCode: null, wake: "L" }), "");
+});
+
+test("the plain view draws a mark in four sizes", () => {
+  assert.equal(markSize({ wake: "L" }), "small");
+  assert.equal(markSize({ wake: "M" }), "medium");
+  assert.equal(markSize({ wake: "H" }), "large");
+  assert.equal(markSize({ wake: "J" }), "large");
+  // Unknown is drawn as an airliner, neither boasting nor hiding.
+  assert.equal(markSize({ wake: null }), "medium");
+  // A helicopter has its own shape, whatever its weight.
+  assert.equal(markSize({ wake: "L", rotorcraft: true }), "rotor");
+  assert.equal(markSize({ wake: "M", rotorcraft: true }), "rotor");
+  assert.equal(markSize({ wake: "H", rotorcraft: false }), "large");
 });

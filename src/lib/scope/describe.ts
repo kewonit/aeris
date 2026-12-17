@@ -1,12 +1,18 @@
-import { lookupAirline, parseFlightNumber } from "@/lib/airlines";
+import type { Activity, ActivityCounts, QueuePlace } from "./activity";
+import { airlineFlightName } from "./format";
 import { compassPoint } from "./geo";
 import { emergencyWords } from "./ssa";
-import type { ScopeAlert, ScopeTarget } from "./types";
+import type { EmergencyKind, ScopeAlert, ScopeTarget } from "./types";
 
 /*
  * The scope in plain words, for a screen reader: a canvas of moving
  * symbols says nothing to one, so the page announces how much traffic is
- * there, the aircraft picked, and each new alert.
+ * there, the aircraft picked, and each new alert. The plain view's
+ * sentences come from here too.
+ *
+ * Every sentence is an observation. Public ADS-B carries no flight plan
+ * and no reason, so nothing here says where an aircraft means to go or
+ * why something happened.
  */
 
 const POINT_WORDS: Record<string, string> = {
@@ -35,11 +41,7 @@ const grouped = (n: number) => Math.round(n).toLocaleString("en-US");
  */
 export function spokenName(target: Pick<ScopeTarget, "id" | "callsign" | "registration">): string {
   const callsign = target.callsign?.trim() || null;
-  if (callsign) {
-    const airline = lookupAirline(callsign);
-    const number = parseFlightNumber(callsign);
-    return airline && number ? `${airline} ${number}` : callsign;
-  }
+  if (callsign) return airlineFlightName(callsign) ?? callsign;
   const registration = target.registration?.trim();
   if (registration) return registration;
   return `aircraft ${target.id.toUpperCase()}`;
@@ -59,13 +61,28 @@ function placeWords(target: ScopeTarget, airportIata: string): string {
   return `${nm} ${nm === 1 ? "mile" : "miles"} ${compassWords(target.bearingDeg)} of ${airportIata}`;
 }
 
+/** What the aircraft is doing, in a word or three, for the announcement. */
+function activityWords(activity: Activity): string {
+  if (activity.kind === "arriving") {
+    return activity.runway ? `lined up for runway ${activity.runway}` : "arriving";
+  }
+  return activity.kind === "departing" ? "departing" : "passing over";
+}
+
 /**
  * "Delta Air Lines 1234, Boeing 737-900, 4,500 feet descending, 250 knots,
  * 12 miles north-east of JFK". The type is named when the registry knows
- * it, else given as its code.
+ * it, else given as its code. Given what the aircraft is doing, that
+ * follows its name: "Delta Air Lines 1234, lined up for runway 22L, …".
  */
-export function describeTarget(target: ScopeTarget, airportIata: string, typeName?: string | null): string {
+export function describeTarget(
+  target: ScopeTarget,
+  airportIata: string,
+  typeName?: string | null,
+  activity?: Activity | null,
+): string {
   const parts = [spokenName(target)];
+  if (activity) parts.push(activityWords(activity));
   const type = typeName?.trim() || target.typeCode?.trim();
   if (type) parts.push(type);
   parts.push(altitudeWords(target));
@@ -82,7 +99,7 @@ export function describeTarget(target: ScopeTarget, airportIata: string, typeNam
 
 /**
  * The strip's plain line, for anyone who doesn't read the codes under it:
- * "Airbus A321neo · 21,400 feet, descending · 427 knots · 34 miles
+ * "Airbus A321neo, 21,400 feet, descending, 427 knots, 34 miles
  * north-west of JFK". The name is on the strip already.
  */
 export function plainSummary(target: ScopeTarget, airportIata: string, typeName?: string | null): string {
@@ -94,7 +111,150 @@ export function plainSummary(target: ScopeTarget, airportIata: string, typeName?
     parts.push(`${grouped(target.groundSpeedKt)} knots`);
   }
   parts.push(placeWords(target, airportIata));
-  return parts.join(" · ");
+  return parts.join(", ");
+}
+
+/** 1st, 2nd, 3rd, 4th, … 11th, 12th, 13th, … 21st. */
+export function ordinal(n: number): string {
+  const whole = Math.round(n);
+  const tens = Math.abs(whole) % 100;
+  if (tens >= 11 && tens <= 13) return `${whole}th`;
+  switch (Math.abs(whole) % 10) {
+    case 1:
+      return `${whole}st`;
+    case 2:
+      return `${whole}nd`;
+    case 3:
+      return `${whole}rd`;
+    default:
+      return `${whole}th`;
+  }
+}
+
+/** Within this, an aircraft is over the airport rather than some way from it. */
+const OVER_AIRPORT_NM = 1;
+
+function nauticalMiles(nm: number): string {
+  const whole = Math.max(1, Math.round(nm));
+  return `${whole} ${whole === 1 ? "nautical mile" : "nautical miles"}`;
+}
+
+function feetWords(ft: number): string {
+  return `${grouped(Math.max(0, Math.round(ft / 100) * 100))} feet`;
+}
+
+function knownAltitude(target: Pick<ScopeTarget, "altitudeFt">): number | null {
+  return target.altitudeFt !== null && Number.isFinite(target.altitudeFt) ? target.altitudeFt : null;
+}
+
+/** "next to land, about 2 minutes out", "3rd to land", for a lined-up arrival. */
+function queueWords(place: QueuePlace): string {
+  const order = place.place <= 1 ? "next to land" : `${ordinal(place.place)} to land`;
+  if (place.minutes === null || !Number.isFinite(place.minutes)) return order;
+  const minutes = Math.max(1, Math.round(place.minutes));
+  return `${order}, about ${minutes} ${minutes === 1 ? "minute" : "minutes"} out`;
+}
+
+/**
+ * One sentence on what the aircraft is doing, as seen from the ground:
+ * "Lined up for runway 22L, 3rd to land, about 6 minutes out.", "Heading
+ * in to JFK, 18 nautical miles to the north-east.", "Climbing away from
+ * JFK, 9 nautical miles to the south.", "Passing over at 36,000 feet, 22
+ * nautical miles north of JFK." Without an activity it says only where
+ * the aircraft is.
+ */
+export function activitySentence(
+  target: Pick<ScopeTarget, "altitudeFt" | "trend" | "distanceNm" | "bearingDeg">,
+  activity: Activity | null | undefined,
+  queuePlace: QueuePlace | null | undefined,
+  airportIata: string,
+): string {
+  const over = target.distanceNm < OVER_AIRPORT_NM;
+  const direction = compassWords(target.bearingDeg);
+  const away = `${nauticalMiles(target.distanceNm)} to the ${direction}`;
+  const of = `${nauticalMiles(target.distanceNm)} ${direction} of ${airportIata}`;
+  const altitude = knownAltitude(target);
+  const height = altitude === null ? null : feetWords(altitude);
+
+  switch (activity?.kind) {
+    case "arriving": {
+      if (activity.runway) {
+        const queue = queuePlace?.runway === activity.runway ? `, ${queueWords(queuePlace)}` : "";
+        return `Lined up for runway ${activity.runway}${queue}.`;
+      }
+      return over ? `Heading in, over ${airportIata}.` : `Heading in to ${airportIata}, ${away}.`;
+    }
+    case "departing": {
+      const verb = target.trend > 0 ? "Climbing away" : "Heading away";
+      return over ? `${verb}, over ${airportIata}.` : `${verb} from ${airportIata}, ${away}.`;
+    }
+    case "passing":
+      if (over) return height ? `Passing over ${airportIata} at ${height}.` : `Passing over ${airportIata}.`;
+      return height ? `Passing over at ${height}, ${of}.` : `Passing over, ${of}.`;
+    default:
+      if (over) return height ? `At ${height}, over ${airportIata}.` : `Over ${airportIata}.`;
+      return height ? `At ${height}, ${of}.` : `${of}.`;
+  }
+}
+
+/** "6 landing, 4 leaving, 48 passing over": the top bar's counts, read aloud. */
+export function countsWords(counts: ActivityCounts): string {
+  return `${grouped(counts.arriving)} landing, ${grouped(counts.departing)} leaving, ${grouped(counts.passing)} passing over`;
+}
+
+/*
+ * An emergency, said calmly and only as far as it is known: what the
+ * crew or the transponder has told controllers, never why. A hijack code
+ * gets nothing, since a mis-set one would otherwise be announced as a
+ * hijacking.
+ */
+const EMERGENCY_PLAIN_WORDS: Record<EmergencyKind, string | null> = {
+  emergency: "This crew has asked controllers for priority.",
+  radio: "This aircraft has signalled a radio problem.",
+  minFuel: "This crew has told controllers it is low on fuel.",
+  medical: "This crew has reported a medical situation on board.",
+  lostLink: "This aircraft has signalled a lost control link.",
+  hijack: null,
+};
+
+export function emergencyPlainWords(kind: EmergencyKind): string | null {
+  return EMERGENCY_PLAIN_WORDS[kind];
+}
+
+/** Statute miles in a nautical mile, and so mph in a knot. */
+const MILES_PER_NMI = 1.150_779;
+
+/** A speed in knots as miles per hour, to the nearest 5: 160 kt is about 185 mph. */
+export function knotsAsMph(kt: number): number {
+  return Math.round((kt * MILES_PER_NMI) / 5) * 5;
+}
+
+/** Nautical miles as statute miles: one decimal under 10, whole from there. */
+export function nmiAsMiles(nmi: number): number {
+  const miles = nmi * MILES_PER_NMI;
+  const tenths = Math.round(miles * 10) / 10;
+  return tenths < 10 ? tenths : Math.round(miles);
+}
+
+/**
+ * The aircraft's size in everyday words, from its wake category: light
+ * is a small plane, medium an airliner, heavy a wide-body, super the
+ * A380. Null when nothing is known.
+ */
+export function sizeWords(target: Pick<ScopeTarget, "wake" | "rotorcraft">): string | null {
+  if (target.rotorcraft) return "helicopter";
+  switch (target.wake) {
+    case "L":
+      return "small plane";
+    case "M":
+      return "airliner";
+    case "H":
+      return "wide-body";
+    case "J":
+      return "superjumbo";
+    default:
+      return null;
+  }
 }
 
 /** "143 aircraft within 40 nautical miles of JFK. Type a callsign and press Enter to select one." */

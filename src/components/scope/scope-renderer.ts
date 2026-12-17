@@ -69,7 +69,7 @@ const COMPASS_LABEL_GAP_PX = 3;
 const COMPASS_EDGE_PX = 2;
 
 /** History dot radius: STARS draws round blue dots, the EUROCONTROL HMI small ones. */
-const HISTORY_RADIUS_PX: Record<ScopePresetId, number> = { terminal: 2.5, enroute: 1.5 };
+const HISTORY_RADIUS_PX: Record<ScopePresetId, number> = { plain: 1.5, terminal: 2.5, enroute: 1.5 };
 /** En-route track symbol radius. */
 const ENROUTE_SYMBOL_PX = 3.5;
 /** STARS fusion targets grow to about 2,200 ft across when that is larger. */

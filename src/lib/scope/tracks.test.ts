@@ -128,7 +128,7 @@ function tableWith(...flights: FlightState[]): TrackTable {
 }
 
 test("a sweep fires once per period and never runs back", () => {
-  assert.deepEqual(SWEEP_MS, { terminal: 1_000, enroute: 5_000 });
+  assert.deepEqual(SWEEP_MS, { plain: 1_000, terminal: 1_000, enroute: 5_000 });
   let step = advanceSweep(null, 10_500, 1_000);
   assert.deepEqual(step, { state: { index: 10, atMs: 10_000 }, fired: true });
   step = advanceSweep(step.state, 10_900, 1_000);
@@ -350,6 +350,26 @@ test("identity, intent and units come from the feed", () => {
   assert.equal(nonsense.selectedAltFt, null);
   const emergency = build(tableWith(flight(0, { squawk: "7700" })), 1)[0];
   assert.equal(emergency.emergency, "emergency");
+});
+
+test("the plain view sweeps every second, like a terminal scope", () => {
+  assert.equal(SWEEP_MS.plain, 1_000);
+  assert.equal(SWEEP_MS.plain, SWEEP_MS.terminal);
+});
+
+test("a helicopter is known by its emitter category or ICAO description", () => {
+  const rotorcraft = (over: Partial<FlightState>) => build(tableWith(flight(0, over)), 1)[0].rotorcraft;
+  // A7, rotorcraft, is 8 here; A3, a large aircraft, is 4.
+  assert.equal(rotorcraft({ category: 8, typeCode: "EC35" }), true);
+  assert.equal(rotorcraft({ category: 8, typeCode: null }), true);
+  assert.equal(rotorcraft({ category: 4 }), false);
+  assert.equal(rotorcraft({ category: null, typeCode: null }), false);
+  assert.equal(rotorcraft({ category: null, typeDescription: "H2T" }), true);
+  assert.equal(rotorcraft({ category: 0, typeDescription: " h1p " }), true);
+  // Names that only start with H are not helicopters.
+  assert.equal(rotorcraft({ category: 3, typeDescription: "HAWKER 800" }), false);
+  assert.equal(rotorcraft({ category: 3, typeDescription: "HONDA HA-420 HondaJet" }), false);
+  assert.equal(rotorcraft({ category: 4, typeDescription: "L2J" }), false);
 });
 
 test("the trend arrow keeps its hysteresis from sweep to sweep", () => {

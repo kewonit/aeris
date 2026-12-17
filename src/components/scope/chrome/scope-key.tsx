@@ -47,9 +47,12 @@ export function markScopeKeySeen(): void {
   for (const listener of listeners) listener();
 }
 
+const TERMINAL_READING =
+  "Each dot is an aircraft, with dots behind it where it has been. Its label is the flight, then altitude in hundreds of feet and speed in tens of knots: 4,500 feet, climbing, at 250 knots.";
+
 const READING: Record<ScopePresetId, string> = {
-  terminal:
-    "Each dot is an aircraft, with dots behind it where it has been. Its label is the flight, then altitude in hundreds of feet and speed in tens of knots: 4,500 feet, climbing, at 250 knots.",
+  plain: TERMINAL_READING,
+  terminal: TERMINAL_READING,
   enroute:
     "Each circle is an aircraft. Its label is the flight, then altitude in hundreds of feet with the level it is climbing to, then speed in tens of knots and the aircraft type: 23,000 feet, climbing to 31,000, at 450 knots, a Boeing 777.",
 };

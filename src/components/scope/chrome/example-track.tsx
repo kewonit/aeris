@@ -34,6 +34,7 @@ const SAMPLE_BASE: ScopeTarget = {
 };
 
 const SAMPLES: Record<ScopePresetId, ScopeTarget> = {
+  plain: SAMPLE_BASE,
   terminal: SAMPLE_BASE,
   enroute: {
     ...SAMPLE_BASE,

@@ -28,11 +28,13 @@ import { wakeCategory } from "./wake";
  * read from one real report, never blended between two.
  *
  * Terminal sweeps every second, like a STARS fusion display fed by
- * ADS-B; en route every 5 s, inside the 8 s EUROCONTROL allows for 5 NM
- * separation. A target with no report for 15 s coasts; at 30 s it goes.
+ * ADS-B, and so does the plain view; en route every 5 s, inside the 8 s
+ * EUROCONTROL allows for 5 NM separation. A target with no report for
+ * 15 s coasts; at 30 s it goes.
  */
 
 export const SWEEP_MS: Record<ScopePresetId, number> = {
+  plain: 1_000,
   terminal: 1_000,
   enroute: 5_000,
 };
@@ -49,6 +51,11 @@ export const HISTORY_MAX_AGE_PER_DOT_MS = 12_000;
 
 /** Selected altitudes outside this are noise, not a selection. */
 const MAX_SELECTED_ALT_FT = 60_000;
+
+/** ADS-B emitter category A7, rotorcraft, in this repo's numbering (A1–A7 → 2–8). */
+const ROTORCRAFT_CATEGORY = 8;
+/** An ICAO Doc 8643 description for a helicopter: H, engine count, engine type (H2T). */
+const HELICOPTER_DESCRIPTION = /^H[1-8C][PTJE]$/;
 
 const FT_PER_M = 1 / 0.3048;
 const KT_PER_MPS = 1 / 0.514444;
@@ -229,6 +236,18 @@ function text(value: string | null | undefined): string | null {
 }
 
 /**
+ * A helicopter by its broadcast emitter category, or by a type
+ * description in ICAO's short form. Feeds that describe the type by name
+ * ("ROBINSON R-44") never match the short form, so names that merely
+ * start with H are not taken for one.
+ */
+function isRotorcraft(flight: FlightState): boolean {
+  if (flight.category === ROTORCRAFT_CATEGORY) return true;
+  const description = text(flight.typeDescription)?.toUpperCase();
+  return description !== undefined && HELICOPTER_DESCRIPTION.test(description);
+}
+
+/**
  * The path a target is placed on: its trail's newest part, unless that
  * ended so long before the newest report that the two are different
  * stretches of flight; then the report alone.
@@ -348,6 +367,7 @@ export function buildTargets(
       emergency: emergencyKind(squawk, flight.emergencyStatus),
       ident: flight.spiFlag === true,
       vfr: squawk === "1200" || squawk === "7000",
+      rotorcraft: isRotorcraft(flight),
       selectedAltFt: selectedAltitude(flight),
       source: flight.positionSource ?? null,
       status,
