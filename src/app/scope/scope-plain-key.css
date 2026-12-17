@@ -1,0 +1,330 @@
+/* The plain view's first-visit key and its help sheet. */
+
+/*
+ * Annotation over an instrument. The words are the app's sans in its own
+ * tokens; the parts they name are drawn as the glass draws them, in the
+ * scope's lettering and square; hairline leaders join the two. The key
+ * enters once, briefly, and never moves again. Everything here sits under
+ * the plain look's root, so the controller looks are untouched.
+ */
+@layer theme, base, components, utilities;
+
+@layer components {
+  .scope-root[data-preset="plain"] {
+    /* Leaders and brackets: visible, but quieter than any word. */
+    --scope-plain-leader: color-mix(in srgb, var(--foreground) 34%, var(--card));
+  }
+
+  /* ── What each aircraft is doing, as a colour ──────────────────────── */
+
+  .scope-root[data-preset="plain"] .scope-plain-tone[data-kind="arriving"] {
+    color: var(--scope-arriving);
+  }
+  .scope-root[data-preset="plain"] .scope-plain-tone[data-kind="departing"] {
+    color: var(--scope-departing);
+  }
+  .scope-root[data-preset="plain"] .scope-plain-tone[data-kind="passing"] {
+    color: var(--scope-passing);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-swatch {
+    display: inline-block;
+    flex: none;
+    width: 8px;
+    height: 8px;
+    background: currentColor;
+  }
+
+  /* ── Shared controls ───────────────────────────────────────────────── */
+
+  .scope-root[data-preset="plain"] .scope-plain-close {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    transition:
+      color 150ms var(--scope-ease),
+      background-color 150ms var(--scope-ease);
+  }
+  .scope-root[data-preset="plain"] .scope-plain-close:hover {
+    background: var(--accent);
+    color: var(--foreground);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-button {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+    padding: 0 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--accent);
+    color: var(--foreground);
+    font: inherit;
+    font-weight: var(--font-weight-medium);
+    cursor: pointer;
+    transition: border-color 150ms var(--scope-ease);
+  }
+  .scope-root[data-preset="plain"] .scope-plain-button:hover {
+    border-color: var(--scope-plain-leader);
+  }
+
+  /* ── The key ───────────────────────────────────────────────────────── */
+
+  .scope-root[data-preset="plain"] .scope-plain-key {
+    position: absolute;
+    left: 12px;
+    bottom: 12px;
+    z-index: 20;
+    width: min(22rem, calc(100% - 24px));
+    padding: 12px 14px 14px 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--scope-panel-radius);
+    text-wrap: pretty;
+    animation: scope-plain-key-in 240ms var(--scope-ease) both;
+  }
+
+  @keyframes scope-plain-key-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-key-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .scope-root[data-preset="plain"] .scope-plain-key-head h2 {
+    padding-top: 2px;
+  }
+  .scope-root[data-preset="plain"] .scope-plain-key-head .scope-plain-close {
+    margin: -4px -6px 0 0;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-key-figure {
+    margin-top: 8px;
+  }
+  .scope-root[data-preset="plain"] .scope-plain-key-figure figcaption {
+    margin-bottom: 6px;
+  }
+
+  /* The aircraft's own label, lettered as the canvas letters it, with a bracket down its left. */
+  .scope-root[data-preset="plain"] .scope-plain-key-label {
+    position: relative;
+    padding: 1px 0 0 11px;
+    border-left: 1px solid var(--scope-plain-leader);
+    white-space: pre;
+  }
+  .scope-root[data-preset="plain"] .scope-plain-key-label::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: -1px;
+    width: 5px;
+    height: 1px;
+    background: var(--scope-plain-leader);
+  }
+  .scope-root[data-preset="plain"] .scope-plain-key-lead {
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 18px;
+  }
+  .scope-root[data-preset="plain"] .scope-plain-key-body {
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .scope-root[data-preset="plain"] .scope-plain-key-label [data-tone="data"] {
+    color: var(--scope-data);
+  }
+  .scope-root[data-preset="plain"] .scope-plain-key-label [data-tone="dataSelected"] {
+    color: var(--scope-select);
+  }
+  .scope-root[data-preset="plain"] .scope-plain-key-label [data-tone="dataDim"] {
+    color: var(--scope-data-dim);
+  }
+  .scope-root[data-preset="plain"] .scope-plain-key-label [data-tone="alert"] {
+    color: var(--scope-alert);
+  }
+  .scope-root[data-preset="plain"] .scope-plain-key-label [data-tone="caution"] {
+    color: var(--scope-caution);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-key-drawing {
+    display: block;
+  }
+  .scope-root[data-preset="plain"] .scope-plain-key-leader {
+    fill: none;
+    stroke: var(--scope-plain-leader);
+    stroke-width: 1;
+  }
+
+  /*
+   * Each note's leader runs up out of the list, where it is clipped to meet
+   * the drawing's, then turns in to the first line of its words.
+   * --leader-x is where it drops, --words-x where the words start; both
+   * come from the drawing's geometry in live-key.tsx.
+   */
+  .scope-root[data-preset="plain"] .scope-plain-key-notes {
+    overflow: hidden;
+  }
+  .scope-root[data-preset="plain"] .scope-plain-key-notes > li {
+    position: relative;
+    padding: 6px 0 0 var(--words-x);
+  }
+  .scope-root[data-preset="plain"] .scope-plain-key-notes > li::before,
+  .scope-root[data-preset="plain"] .scope-plain-key-notes > li::after {
+    content: "";
+    position: absolute;
+    left: var(--leader-x);
+    background: var(--scope-plain-leader);
+  }
+  .scope-root[data-preset="plain"] .scope-plain-key-notes > li::before {
+    top: -40rem;
+    width: 1px;
+    height: calc(40rem + 15px);
+  }
+  .scope-root[data-preset="plain"] .scope-plain-key-notes > li::after {
+    top: 15px;
+    width: calc(var(--words-x) - var(--leader-x) - 6px);
+    height: 1px;
+  }
+  .scope-root[data-preset="plain"] .scope-plain-key-notes p {
+    line-height: 18px;
+  }
+  .scope-root[data-preset="plain"] .scope-plain-key-colour {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  /* Tap with a finger, click with a mouse; either, or unknown, pick. */
+  .scope-root[data-preset="plain"] .scope-plain-key-pick {
+    margin-top: 12px;
+  }
+  .scope-root[data-preset="plain"] .scope-plain-key-pick > span {
+    display: none;
+  }
+  .scope-root[data-preset="plain"] .scope-plain-key-pick > [data-input="any"] {
+    display: inline;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .scope-root[data-preset="plain"] .scope-plain-key-pick > [data-input="any"] {
+      display: none;
+    }
+    .scope-root[data-preset="plain"] .scope-plain-key-pick > [data-input="pointer"] {
+      display: inline;
+    }
+  }
+  @media (hover: hover) and (pointer: fine) and (any-pointer: coarse) {
+    .scope-root[data-preset="plain"] .scope-plain-key-pick > [data-input="pointer"] {
+      display: none;
+    }
+    .scope-root[data-preset="plain"] .scope-plain-key-pick > [data-input="any"] {
+      display: inline;
+    }
+  }
+  @media (hover: none) and (pointer: coarse) {
+    .scope-root[data-preset="plain"] .scope-plain-key-pick > [data-input="any"] {
+      display: none;
+    }
+    .scope-root[data-preset="plain"] .scope-plain-key-pick > [data-input="touch"] {
+      display: inline;
+    }
+  }
+
+  /* ── The help sheet ────────────────────────────────────────────────── */
+
+  .scope-root[data-preset="plain"] .scope-plain-help {
+    text-wrap: pretty;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-help-card {
+    padding: 16px 0;
+  }
+  .scope-root[data-preset="plain"] .scope-plain-help-card + .scope-plain-help-card,
+  .scope-root[data-preset="plain"] .scope-plain-help-card + .scope-plain-disclosure {
+    border-top: 1px solid var(--border);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-disclosure > summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    list-style: none;
+    cursor: pointer;
+  }
+  .scope-root[data-preset="plain"] .scope-plain-disclosure > summary::-webkit-details-marker {
+    display: none;
+  }
+  .scope-root[data-preset="plain"] .scope-plain-chevron {
+    flex: none;
+    color: var(--muted-foreground);
+    transition: transform 150ms var(--scope-ease);
+  }
+  .scope-root[data-preset="plain"] .scope-plain-disclosure[open] .scope-plain-chevron {
+    transform: rotate(90deg);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-kbd {
+    display: inline-block;
+    min-width: 22px;
+    padding: 1px 5px;
+    border: 1px solid var(--scope-plain-leader);
+    border-radius: 4px;
+    color: var(--foreground);
+    font-family: var(--font-scope), ui-monospace, monospace;
+    font-size: 11px;
+    line-height: 16px;
+    text-align: center;
+  }
+
+  /* ── Fingers, phones, and stillness ────────────────────────────────── */
+
+  @media (pointer: coarse) {
+    .scope-root[data-preset="plain"] .scope-plain-close {
+      width: 44px;
+      height: 44px;
+    }
+    .scope-root[data-preset="plain"] .scope-plain-key-head .scope-plain-close {
+      margin: -10px -12px -6px 0;
+    }
+    .scope-root[data-preset="plain"] .scope-plain-button {
+      min-height: 44px;
+    }
+  }
+
+  /* A phone: the key is a sheet along the bottom edge. */
+  @media (max-width: 639px) {
+    .scope-root[data-preset="plain"] .scope-plain-key {
+      left: 0;
+      right: 0;
+      bottom: 0;
+      width: auto;
+      border-width: 1px 0 0;
+      border-radius: var(--scope-panel-radius) var(--scope-panel-radius) 0 0;
+      padding-bottom: calc(14px + env(safe-area-inset-bottom));
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .scope-root[data-preset="plain"] .scope-plain-key {
+      animation: none;
+    }
+    .scope-root[data-preset="plain"] .scope-plain-close,
+    .scope-root[data-preset="plain"] .scope-plain-button,
+    .scope-root[data-preset="plain"] .scope-plain-chevron {
+      transition: none;
+    }
+  }
+}
