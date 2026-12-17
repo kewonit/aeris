@@ -44,7 +44,7 @@ type Way = {
 /** The shortcuts the plain view uses (lib/scope/keys.ts), in plain words. */
 function ways(radioAvailable: boolean): Way[] {
   return [
-    { does: "Pick a plane", keys: [], gesture: "Click or tap it, or type its callsign and press Enter" },
+    { does: "Pick a plane", keys: [], gesture: "Click or tap it" },
     { does: "Zoom out or in", keys: ["−", "+"], gesture: "scroll or pinch" },
     { does: "Move the map", keys: ["←", "↑", "→", "↓"], gesture: "drag" },
     { does: "Back to the airport", keys: ["Home"], gesture: "double-click" },

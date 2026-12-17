@@ -79,7 +79,7 @@ export function formatPositionAge(target: Pick<ScopeTarget, "source" | "position
 }
 
 /** The type by name: from the common-type table, else the feed's own description. */
-function typeNameOf(flight: FlightState | null, typeCode: string | null): string | null {
+export function typeNameOf(flight: FlightState | null, typeCode: string | null): string | null {
   const known = typeNameForCode(typeCode);
   if (known) return known;
   if (!flight) return null;

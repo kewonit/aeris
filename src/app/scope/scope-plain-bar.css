@@ -5,11 +5,11 @@
  * surfaces a step off the glass, hairline edges. Live values (the counts,
  * the range) keep the scope's mono face. The bar is one strip along the
  * top; the foot has no bar, only small surfaces floating over the glass.
- * Every piece over the glass carries scope-plain-bar, scope-plain-controls
- * or scope-plain-status, so the canvas keeps labels from under it; layout
- * classes are kept apart from those three so the canvas measures only
- * what is drawn. Motion is a colour change or a short slide, 120 to 200
- * ms on --scope-ease, and none with reduced motion.
+ * Every piece over the glass carries data-scope-chrome, so the canvas
+ * keeps labels from under it; the foot's own box, which spans the glass,
+ * does not, so the canvas measures only what is drawn. Motion is a colour
+ * change or a short slide, 120 to 200 ms on --scope-ease, and none with
+ * reduced motion.
  */
 @layer theme, base, components, utilities;
 
@@ -135,7 +135,7 @@
     border-color: var(--border);
   }
 
-  .scope-root[data-preset="plain"] .scope-plain-key {
+  .scope-root[data-preset="plain"] .scope-plain-ask {
     justify-content: center;
     min-width: 36px;
     padding: 0;
@@ -220,23 +220,24 @@
     transition: transform 180ms var(--scope-ease);
   }
 
-  .scope-root[data-preset="plain"] .scope-plain-radio[aria-pressed="true"] {
+  /* Its panel open, the button holds the fill a pressed control has. */
+  .scope-root[data-preset="plain"] .scope-plain-radio[aria-expanded="true"] {
     background: var(--accent);
   }
 
-  .scope-root[data-preset="plain"] .scope-plain-radio[aria-pressed="true"] .scope-plain-level {
+  .scope-root[data-preset="plain"] .scope-plain-radio[data-playing] .scope-plain-level {
     color: var(--foreground);
   }
 
-  .scope-root[data-preset="plain"] .scope-plain-radio[aria-pressed="true"] .scope-plain-level rect:nth-child(1) {
+  .scope-root[data-preset="plain"] .scope-plain-radio[data-playing] .scope-plain-level rect:nth-child(1) {
     transform: scaleY(0.55);
   }
 
-  .scope-root[data-preset="plain"] .scope-plain-radio[aria-pressed="true"] .scope-plain-level rect:nth-child(2) {
+  .scope-root[data-preset="plain"] .scope-plain-radio[data-playing] .scope-plain-level rect:nth-child(2) {
     transform: scaleY(1);
   }
 
-  .scope-root[data-preset="plain"] .scope-plain-radio[aria-pressed="true"] .scope-plain-level rect:nth-child(3) {
+  .scope-root[data-preset="plain"] .scope-plain-radio[data-playing] .scope-plain-level rect:nth-child(3) {
     transform: scaleY(0.75);
   }
 
@@ -506,7 +507,7 @@
       min-height: 44px;
     }
 
-    .scope-root[data-preset="plain"] .scope-plain-key {
+    .scope-root[data-preset="plain"] .scope-plain-ask {
       min-width: 44px;
     }
 
@@ -565,6 +566,20 @@
       align-self: flex-start;
       max-width: 100%;
       margin-left: 0;
+    }
+
+    /* Hung from the left of the whole row, so the menu never runs off the screen. */
+    .scope-root[data-preset="plain"] .scope-plain-tools {
+      position: relative;
+    }
+
+    .scope-root[data-preset="plain"] .scope-plain-layers {
+      position: static;
+    }
+
+    .scope-root[data-preset="plain"] .scope-plain-menu {
+      right: auto;
+      left: 0;
     }
   }
 

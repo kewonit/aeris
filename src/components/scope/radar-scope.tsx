@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -31,25 +32,29 @@ import { scopeDocumentTitle, scopePath } from "@/lib/scope/seo";
 import {
   describeAlert,
   describeEmergency,
+  describePlainScope,
   describeScope,
   describeTarget,
+  emergencyPlainWords,
   spokenName,
 } from "@/lib/scope/describe";
 import { bearingDeg, distanceNm } from "@/lib/scope/geo";
-import { commLabel, toAtcFeed } from "@/lib/scope/comm";
+import { commLabel, isOnAir, toAtcFeed } from "@/lib/scope/comm";
 import { typeNameForCode } from "@/lib/scope/type-names";
 import { emergencyAlertId } from "@/lib/scope/ssa";
-import { runwayEnds as endsOfRunways, type RunwayEnd } from "@/lib/scope/activity";
-import type {
-  RblEnd,
-  ScopeAirport,
-  ScopeAirportRef,
-  ScopeMapHandle,
-  ScopePick,
-  ScopeRbl,
-  LeaderDirection,
-  ScopeSweep,
-  ScopeTarget,
+import { runwayEnds as endsOfRunways, type ActivityKind, type RunwayEnd } from "@/lib/scope/activity";
+import {
+  isControllerPreset,
+  type ControllerPresetId,
+  type RblEnd,
+  type ScopeAirport,
+  type ScopeAirportRef,
+  type ScopeMapHandle,
+  type ScopePick,
+  type ScopeRbl,
+  type LeaderDirection,
+  type ScopeSweep,
+  type ScopeTarget,
 } from "@/lib/scope/types";
 import { scopeMono } from "./scope-font";
 import { Dcb, type DcbMenu, type DcbPanel } from "./chrome/dcb";
@@ -60,6 +65,8 @@ import { FlightStrip } from "./chrome/flight-strip";
 import { LiveRegion } from "./chrome/live-region";
 import { ScopeCredits } from "./chrome/scope-credits";
 import { markScopeKeySeen, ScopeKey, useScopeKeySeen } from "./chrome/scope-key";
+import { PLAIN_COUNT_WORDS, PlainBar } from "./chrome/plain/plain-bar";
+import { PlainGlass, usePlainView } from "./chrome/plain/plain-chrome";
 
 // MapLibre and the canvas engine only run in the browser.
 const ScopeMap = dynamic(() => import("./scope-map"), { ssr: false });
@@ -68,12 +75,19 @@ const ScopeCanvas = dynamic(() => import("./scope-canvas"), { ssr: false });
 const CommPanel = dynamic(() => import("./chrome/comm-panel").then((m) => m.CommPanel));
 const SitePanel = dynamic(() => import("./chrome/site-panel").then((m) => m.SitePanel));
 const HelpSheet = dynamic(() => import("./chrome/help-sheet").then((m) => m.HelpSheet));
+const PlainHelp = dynamic(() => import("./chrome/plain/plain-help").then((m) => m.PlainHelp));
 
 // The page re-renders on every sweep; these only need to when their own props change.
 const MemoDcb = memo(Dcb);
 const MemoScopeCredits = memo(ScopeCredits);
 
 const EMPTY_RBL: ScopeRbl = { lines: [], pending: null, armed: false };
+/** What focus goes back to in the plain bar when a panel it opened closes. */
+const PLAIN_OPENER: Record<DcbPanel, string> = {
+  site: ".scope-plain-place",
+  comm: ".scope-plain-radio",
+  help: ".scope-plain-ask",
+};
 const METAR_REFRESH_MS = 10 * 60_000;
 const NO_RUNWAY_ENDS: readonly RunwayEnd[] = [];
 
@@ -83,6 +97,16 @@ function isScopeAirport(ref: ScopeAirportRef, airport: Pick<ScopeAirport, "icao"
   const iata = airport.iata.trim().toUpperCase();
   if (icao && ref.ident.toUpperCase() === icao) return true;
   return Boolean(iata && ref.iata && ref.iata.toUpperCase() === iata);
+}
+
+/** What the plain view's counts now show, said once the filter changes. */
+function filterWords(kind: ActivityKind | null, counts: Record<ActivityKind, number> | null): string {
+  if (!kind) return "Showing every aircraft.";
+  const word = PLAIN_COUNT_WORDS.find((w) => w.kind === kind)?.word ?? kind;
+  const n = counts ? counts[kind] : null;
+  if (n === null) return `Showing only aircraft ${word}.`;
+  if (n === 0) return `Showing only aircraft ${word}: none at the moment.`;
+  return `Showing the ${n} aircraft ${word}. The rest are faded.`;
 }
 
 type ScopeLeaderCommand = { id: string; dir: "auto" | LeaderDirection; seq: number };
@@ -128,6 +152,10 @@ export function RadarScope({
 }) {
   const [airport, setAirport] = useState(initialAirport);
   const { preset, settings, update, setPreset } = useScopeSettings();
+  const isPlain = preset === "plain";
+  // Where "Controller view" goes: the controller look used last, US to begin with.
+  const [lastController, setLastController] = useState<ControllerPresetId>("terminal");
+  if (isControllerPreset(preset) && preset !== lastController) setLastController(preset);
   const reducedMotion = usePrefersReducedMotion();
   const online = useSyncExternalStore(
     subscribeOnline,
@@ -224,13 +252,16 @@ export function RadarScope({
   // The key goes for good once an aircraft is picked or HELP is opened.
   const keySeen = useScopeKeySeen();
   useEffect(() => {
-    if (!keySeen && (selectedId !== null || panel === "help")) markScopeKeySeen();
-  }, [keySeen, selectedId, panel]);
+    if (!isPlain && !keySeen && (selectedId !== null || panel === "help")) markScopeKeySeen();
+  }, [isPlain, keySeen, selectedId, panel]);
+  const plain = usePlainView({ active: isPlain, sweep, rangeNm: settings.range });
 
   const selectedTarget = useMemo(
     () => (selectedId ? (targets.find((t) => t.id === selectedId) ?? null) : null),
     [targets, selectedId],
   );
+  // In the plain view the panel goes with its aircraft when it leaves the picture.
+  if (isPlain && selectedId && sweep && !selectedTarget) setSelectedId(null);
   const selectedFlight = useMemo(
     () => (selectedId ? (flights.find((f) => f.icao24 === selectedId) ?? null) : null),
     [flights, selectedId],
@@ -255,13 +286,20 @@ export function RadarScope({
 
   /* ── Selection and tools ──────────────────────────────────────────── */
 
+  const { keyOpen: plainKeyOpen, closeKey: closePlainKey } = plain;
   const select = useCallback(
     (id: string | null) => {
       setSelectedId(id);
       if (!id) return;
+      // The plain view's key has done its job once an aircraft is picked.
+      if (plainKeyOpen) closePlainKey();
       const target = targets.find((t) => t.id === id);
       if (target) {
-        setAnnounce((a) => ({ ...a, message: describeTarget(target, airport.iata, typeNameForCode(target.typeCode)) }));
+        const activity = isPlain ? (sweep?.activities.get(id) ?? null) : undefined;
+        setAnnounce((a) => ({
+          ...a,
+          message: describeTarget(target, airport.iata, typeNameForCode(target.typeCode), activity),
+        }));
       }
       // Selecting an aircraft acknowledges its alerts, as a controller's
       // click on a blinking block does.
@@ -275,7 +313,7 @@ export function RadarScope({
         return next;
       });
     },
-    [targets, sweep, airport.iata],
+    [targets, sweep, airport.iata, isPlain, plainKeyOpen, closePlainKey],
   );
 
   const addRblEnd = useCallback(
@@ -314,6 +352,13 @@ export function RadarScope({
     [rbl.armed, addRblEnd, select, selectedId, map],
   );
 
+  // The sweep handler is made once; it reads the look on screen from here.
+  const plainRef = useRef(isPlain);
+  useLayoutEffect(() => {
+    plainRef.current = isPlain;
+  }, [isPlain]);
+  const heardRef = useRef<ReadonlySet<string>>(new Set());
+
   const handleSweep = useCallback(
     (next: ScopeSweep) => {
       // An empty scope stays empty: nothing on the page needs to change.
@@ -340,6 +385,19 @@ export function RadarScope({
         const kept = new Set([...prev].filter((id) => ids.has(id)));
         return kept.size === prev.size ? prev : kept;
       });
+      // The plain view says an emergency once its code has held, calmly
+      // and without interrupting, and never a hijack code.
+      const held = next.targets.filter(
+        (t) => t.emergency && t.emergency !== "hijack" && next.heldEmergencies.has(t.id),
+      );
+      const heard = new Set(held.map((t) => `${t.id}|${t.emergency}`));
+      const freshHeld = held.find((t) => !heardRef.current.has(`${t.id}|${t.emergency}`));
+      heardRef.current = heard;
+      if (plainRef.current) {
+        const calm = freshHeld?.emergency ? emergencyPlainWords(freshHeld.emergency) : null;
+        if (freshHeld && calm) setAnnounce((prev) => ({ ...prev, message: `${spokenName(freshHeld)}: ${calm}` }));
+        return;
+      }
       const words = freshEmergency
         ? describeEmergency(freshEmergency)
         : freshAlert
@@ -391,16 +449,20 @@ export function RadarScope({
     if (feed) atc.play(feed);
   }, [atc, feeds]);
 
+  const plainFilter = plain.filter;
   const cycleTarget = useCallback(
     (dir: 1 | -1) => {
-      const list = targets.filter((t) => !t.filtered || t.id === selectedId);
+      // With the plain view's counts filtering, only the aircraft still shown.
+      const shown = (t: ScopeTarget) =>
+        !plainFilter || (sweep?.activities.get(t.id)?.kind ?? "passing") === plainFilter;
+      const list = targets.filter((t) => (!t.filtered && shown(t)) || t.id === selectedId);
       if (list.length === 0) return;
       const order = [...list].sort((a, b) => a.distanceNm - b.distanceNm);
       const at = order.findIndex((t) => t.id === selectedId);
       const next = at < 0 ? (dir > 0 ? 0 : order.length - 1) : (at + dir + order.length) % order.length;
       select(order[next].id);
     },
-    [targets, selectedId, select],
+    [targets, selectedId, select, plainFilter, sweep],
   );
 
   const escape = useCallback(() => {
@@ -410,6 +472,56 @@ export function RadarScope({
     else if (response) setResponse(null);
     else setSelectedId(null);
   }, [panel, menu, rbl.armed, rbl.pending, response]);
+
+  /* ── The plain view ───────────────────────────────────────────────── */
+
+  const { counts: plainCounts, setFilter: setPlainFilterState, keyShowing: plainKeyShowing } = plain;
+  const setPlainFilter = useCallback(
+    (kind: ActivityKind | null) => {
+      setPlainFilterState(kind);
+      setAnnounce((a) => ({ ...a, message: filterWords(kind, plainCounts) }));
+    },
+    [setPlainFilterState, plainCounts],
+  );
+
+  // Escape backs out one step at a time: a panel, the key, the filter, the pick.
+  const plainEscape = useCallback(() => {
+    if (panel) setPanel(null);
+    else if (plainKeyShowing) closePlainKey();
+    else if (plainFilter) setPlainFilter(null);
+    else setSelectedId(null);
+  }, [panel, plainKeyShowing, closePlainKey, plainFilter, setPlainFilter]);
+
+  const { firstVisit: plainFirstVisit, showKey: showPlainKeyState } = plain;
+  // The key explains a ringed aircraft of its own; a picked one would compete.
+  const showPlainKey = useCallback(() => {
+    setSelectedId(null);
+    showPlainKeyState();
+  }, [showPlainKeyState]);
+
+  /*
+   * The "?" in the plain bar. On a first visit, once the key has gone it
+   * brings the key back, and with the key up it opens the help; on later
+   * visits it opens the help, whose first answer brings the key. Either is
+   * at most two presses away.
+   */
+  const askPlain = useCallback(() => {
+    if (plainFirstVisit && !plainKeyOpen) showPlainKey();
+    else setPanel("help");
+  }, [plainFirstVisit, plainKeyOpen, showPlainKey]);
+
+  const toControllerView = useCallback(() => {
+    if (panel === "help") setPanel(null);
+    setPreset(lastController);
+  }, [panel, lastController, setPreset]);
+
+  const toPlainView = useCallback(() => {
+    setMenu(null);
+    if (panel === "help") setPanel(null);
+    // A half-drawn measuring line has no way to finish in the plain view.
+    setRbl((prev) => (prev.armed || prev.pending ? { ...prev, armed: false, pending: null } : prev));
+    setPreset("plain");
+  }, [panel, setPreset]);
 
   /* ── Site ─────────────────────────────────────────────────────────── */
 
@@ -490,12 +602,14 @@ export function RadarScope({
     switch (action.type) {
       case "type":
         // Focus moves before the key lands, so the letter types into the
-        // preview area as a controller's keyboard would.
-        if (panel === "site") return;
+        // preview area as a controller's keyboard would. The plain view
+        // has no preview area: a callsign is typed only in controller view.
+        if (panel === "site" || isPlain) return;
         previewRef.current?.focus();
         return;
       case "escape":
-        escape();
+        if (isPlain) plainEscape();
+        else escape();
         break;
       case "radio":
         toggleRadio();
@@ -507,6 +621,8 @@ export function RadarScope({
         cycleTarget(action.dir);
         break;
       case "ptl":
+        // Lines ahead, like measuring, are controller tools.
+        if (isPlain) return;
         update("ptl", stepIn(PTL_STEPS[preset], settings.ptl, action.dir));
         break;
       case "pan":
@@ -516,6 +632,7 @@ export function RadarScope({
         map?.recentre();
         break;
       case "rbl":
+        if (isPlain) return;
         setRbl((prev) => ({ ...prev, armed: true }));
         break;
       case "site":
@@ -534,6 +651,22 @@ export function RadarScope({
     return () => window.removeEventListener("keydown", listener);
   }, []);
 
+  /* ── Focus ────────────────────────────────────────────────────────── */
+
+  const rootRef = useRef<HTMLElement>(null);
+  const glassRef = useRef<HTMLDivElement>(null);
+  // A panel opened from the keyboard had nothing focused to hand focus back
+  // to; in the plain view, it goes to the bar's button for that panel.
+  const openPanelRef = useRef<DcbPanel | null>(null);
+  useEffect(() => {
+    const closed = openPanelRef.current;
+    openPanelRef.current = panel;
+    if (!isPlain || panel !== null || closed === null) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    rootRef.current?.querySelector<HTMLElement>(PLAIN_OPENER[closed])?.focus();
+  }, [panel, isPlain]);
+
   /* ── Render ───────────────────────────────────────────────────────── */
 
   const recentre = useCallback(() => map?.recentre(), [map]);
@@ -546,40 +679,69 @@ export function RadarScope({
   );
 
   const shownCount = targets.filter((t) => !t.filtered).length;
-  const ariaLabel = describeScope(shownCount, settings.range, airport.iata);
+  const ariaLabel =
+    isPlain && plainCounts
+      ? describePlainScope(plainCounts, settings.range, airport.iata)
+      : describeScope(shownCount, settings.range, airport.iata);
   const armedHint = rbl.armed ? (rbl.pending ? "MEASURE: PICK THE SECOND POINT" : "MEASURE: PICK THE FIRST POINT") : null;
   const featuredSites = useMemo(() => featured, [featured]);
+  const plainBarAirport = useMemo(
+    () => ({ iata: airport.iata, name: airport.name, city: airport.city }),
+    [airport.iata, airport.name, airport.city],
+  );
+  const toggleSitePanel = useCallback(() => setPanel((p) => (p === "site" ? null : "site")), []);
+  const toggleCommPanel = useCallback(() => setPanel((p) => (p === "comm" ? null : "comm")), []);
+  const closePanel = useCallback(() => setPanel(null), []);
+  const clearSelection = useCallback(() => setSelectedId(null), []);
 
   return (
     <main
+      ref={rootRef}
       className={`scope-root scope-text fixed inset-0 flex flex-col overflow-hidden ${scopeMono.variable}`}
       data-preset={preset}
       style={rootStyle}
       aria-label={`${airport.iata} radar scope`}
     >
       <h1 className="sr-only">{scopeDocumentTitle(airport)}</h1>
-      <MemoDcb
-        preset={preset}
-        settings={settings}
-        siteIata={airport.iata}
-        backHref={`/city/${airport.iata.toLowerCase()}`}
-        airspaceAvailable={airspaceAvailable}
-        availability={availability}
-        offCentre={offCentre}
-        rbl={rblSummary}
-        comm={comm}
-        menu={menu}
-        onMenu={setMenu}
-        panel={panel}
-        onPanel={setPanel}
-        onUpdate={update}
-        onPreset={setPreset}
-        onRecentre={recentre}
-        onRblArm={armRbl}
-        onRblClear={clearRbl}
-      />
+      {isPlain ? (
+        <PlainBar
+          airport={plainBarAirport}
+          counts={plainCounts}
+          filter={plainFilter}
+          onFilter={setPlainFilter}
+          onOpenAirport={toggleSitePanel}
+          airportOpen={panel === "site"}
+          backHref={`/city/${airport.iata.toLowerCase()}`}
+          radio={{ available: comm.available, playing: isOnAir(atc), open: panel === "comm" }}
+          onRadio={toggleCommPanel}
+          onKey={askPlain}
+          onControllerView={toControllerView}
+        />
+      ) : (
+        <MemoDcb
+          preset={preset}
+          settings={settings}
+          siteIata={airport.iata}
+          backHref={`/city/${airport.iata.toLowerCase()}`}
+          airspaceAvailable={airspaceAvailable}
+          availability={availability}
+          offCentre={offCentre}
+          rbl={rblSummary}
+          comm={comm}
+          menu={menu}
+          onMenu={setMenu}
+          panel={panel}
+          onPanel={setPanel}
+          onUpdate={update}
+          onPreset={setPreset}
+          onPlainView={toPlainView}
+          onRecentre={recentre}
+          onRblArm={armRbl}
+          onRblClear={clearRbl}
+        />
+      )}
 
-      <div className="relative min-h-0 flex-1">
+      <div ref={glassRef} className="relative min-h-0 flex-1">
         <ScopeMap
           airport={mapAirport}
           preset={preset}
@@ -603,10 +765,10 @@ export function RadarScope({
           runwayEnds={homeRunwayEnds}
           otherRunwayEnds={otherRunwayEnds}
           qnhHpa={metar?.altim ?? null}
-          activityFilter={null}
-          exampleId={null}
+          activityFilter={plainFilter}
+          exampleId={plain.exampleId}
           selectedId={selectedId}
-          rbl={rbl}
+          rbl={isPlain ? EMPTY_RBL : rbl}
           ackedAlertIds={acked}
           fontFamily={scopeMono.style.fontFamily}
           reducedMotion={reducedMotion}
@@ -617,51 +779,73 @@ export function RadarScope({
           onSweep={handleSweep}
         />
 
-        <div className="scope-west">
-          <Ssa
-            preset={preset}
+        {isPlain ? (
+          <PlainGlass
+            glassRef={glassRef}
+            map={map}
             airport={airport}
             settings={settings}
+            onUpdate={update}
+            offCentre={offCentre}
+            onRecentre={recentre}
+            feed={{ online, rateLimited, source: shownSource ?? source }}
             sweep={sweep}
-            feed={{
-              source: shownSource ?? source,
-              loading,
-              rateLimited,
-              retryIn,
-              online,
-              total: flights.length,
-            }}
-            altimeterHpa={metar?.altim ?? null}
+            onControllerView={toControllerView}
+            selected={selectedTarget ? { target: selectedTarget, flight: selectedFlight } : null}
+            route={routeInfo}
+            onClosePanel={clearSelection}
+            example={plain.example}
+            onCloseKey={closePlainKey}
           />
-          <PreviewArea
-            ref={previewRef}
-            response={response}
-            armedHint={armedHint}
-            onSubmit={handleSubmit}
-            onEscape={escape}
-          />
-          <AlertList
-            preset={preset}
-            alerts={sweep?.alerts ?? []}
-            targets={targets}
-            acked={acked}
-            listSize={settings.listSize}
-            onSelect={select}
-            onAck={handleAck}
-          />
-        </div>
+        ) : (
+          <>
+            <div className="scope-west">
+              <Ssa
+                preset={preset}
+                airport={airport}
+                settings={settings}
+                sweep={sweep}
+                feed={{
+                  source: shownSource ?? source,
+                  loading,
+                  rateLimited,
+                  retryIn,
+                  online,
+                  total: flights.length,
+                }}
+                altimeterHpa={metar?.altim ?? null}
+              />
+              <PreviewArea
+                ref={previewRef}
+                response={response}
+                armedHint={armedHint}
+                onSubmit={handleSubmit}
+                onEscape={escape}
+              />
+              <AlertList
+                preset={preset}
+                alerts={sweep?.alerts ?? []}
+                targets={targets}
+                acked={acked}
+                listSize={settings.listSize}
+                onSelect={select}
+                onAck={handleAck}
+              />
+            </div>
 
-        {!keySeen && !selectedTarget && <ScopeKey preset={preset} onClose={markScopeKeySeen} />}
+            {!keySeen && !selectedTarget && <ScopeKey preset={preset} onClose={markScopeKeySeen} />}
 
-        {selectedTarget && (
-          <FlightStrip
-            preset={preset}
-            target={selectedTarget}
-            flight={selectedFlight}
-            route={route}
-            siteIata={airport.iata}
-            onClose={() => setSelectedId(null)}
-          />
+            {selectedTarget && (
+              <FlightStrip
+                preset={preset}
+                target={selectedTarget}
+                flight={selectedFlight}
+                route={route}
+                siteIata={airport.iata}
+                onClose={() => setSelectedId(null)}
+              />
+            )}
+          </>
         )}
 
         <MemoScopeCredits
@@ -683,7 +867,12 @@ export function RadarScope({
         {panel === "comm" && (
           <CommPanel airport={airport} atc={atc} onClose={() => setPanel(null)} />
         )}
-        {panel === "help" && <HelpSheet preset={preset} onClose={() => setPanel(null)} />}
+        {panel === "help" &&
+          (isPlain ? (
+            <PlainHelp onClose={closePanel} onShowKey={showPlainKey} radioAvailable={comm.available} />
+          ) : (
+            <HelpSheet preset={preset} onClose={() => setPanel(null)} />
+          ))}
       </div>
 
       <LiveRegion message={announce.message} alert={announce.alert} />

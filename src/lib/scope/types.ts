@@ -422,11 +422,11 @@ export type ScopeSweep = {
   targets: readonly ScopeTarget[];
   alerts: readonly ScopeAlert[];
   /** What each target is doing, by id. */
-  activities?: ReadonlyMap<string, Activity>;
+  activities: ReadonlyMap<string, Activity>;
   /** Each lined-up arrival's place in its runway's queue, by id. */
-  queue?: ReadonlyMap<string, QueuePlace>;
+  queue: ReadonlyMap<string, QueuePlace>;
   /** Targets whose emergency code has held long enough to show calmly (plain view). */
-  heldEmergencies?: ReadonlySet<string>;
+  heldEmergencies: ReadonlySet<string>;
 };
 
 export type ScopePick = {

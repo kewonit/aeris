@@ -225,7 +225,15 @@ const AIRPORT: ScopeAirport = {
 };
 
 test("the status area renders its lines on the server", () => {
-  const sweep: ScopeSweep = { atMs: 0, lagMs: 8000, targets: [target()], alerts: [] };
+  const sweep: ScopeSweep = {
+    atMs: 0,
+    lagMs: 8000,
+    targets: [target()],
+    alerts: [],
+    activities: new Map(),
+    queue: new Map(),
+    heldEmergencies: new Set(),
+  };
   const html = renderToStaticMarkup(
     createElement(Ssa, {
       preset: "terminal",

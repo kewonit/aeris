@@ -57,6 +57,8 @@ export type DcbProps = {
   onPanel: (panel: DcbPanel | null) => void;
   onUpdate: <K extends keyof ScopeSettings>(key: K, value: ScopeSettings[K]) => void;
   onPreset: (preset: ScopePresetId) => void;
+  /** Back to the plain view, from either controller look. */
+  onPlainView: () => void;
   onRecentre: () => void;
   onRblArm: () => void;
   onRblClear: () => void;
@@ -386,6 +388,7 @@ export function Dcb(props: DcbProps) {
     onPanel,
     onUpdate,
     onPreset,
+    onPlainView,
     onRecentre,
     onRblArm,
     onRblClear,
@@ -613,6 +616,18 @@ export function Dcb(props: DcbProps) {
               ‹<span className="hidden sm:inline"> AERIS</span>
             </span>
           </Link>
+        ) : null;
+      case "plain":
+        // Always in the bar, so the MENU sheet does not repeat it.
+        return bar ? (
+          <DcbButton
+            key={key}
+            label="PLAIN"
+            title="Back to the plain view"
+            data-tone="neutral"
+            onClick={onPlainView}
+            {...item}
+          />
         ) : null;
       case "offcntr":
         return (

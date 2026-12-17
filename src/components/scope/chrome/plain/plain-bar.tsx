@@ -27,8 +27,11 @@ export type PlainBarProps = {
   airportOpen: boolean;
   /** Where "back" goes: the Aeris map for this airport. */
   backHref: string;
-  radio: { available: boolean; playing: boolean };
+  /** Whether there is a feed, whether it plays, and whether its panel is open. */
+  radio: { available: boolean; playing: boolean; open: boolean };
+  /** Opens the radio panel, as the controller view's RADIO does. */
   onRadio: () => void;
+  /** The "?" button: the key on a first visit, the help after it. */
   onKey: () => void;
   onControllerView: () => void;
 };
@@ -243,14 +246,16 @@ export function PlainBar({
         <button
           type="button"
           className="scope-plain-btn scope-plain-radio"
-          aria-pressed={radio.available && radio.playing}
+          aria-haspopup="dialog"
+          aria-expanded={radio.available && radio.open}
           aria-disabled={radio.available ? undefined : true}
+          data-playing={radio.available && radio.playing ? "" : undefined}
           title={
             !radio.available
               ? "No live radio near this airport"
               : radio.playing
-                ? "Stop the radio (Space)"
-                : "Listen to air traffic control (Space)"
+                ? "The radio is on (Space stops it)"
+                : "Listen to air traffic control (Space plays it)"
           }
           onClick={() => {
             if (radio.available) onRadio();
@@ -262,7 +267,7 @@ export function PlainBar({
         </button>
         <button
           type="button"
-          className="scope-plain-btn scope-plain-key"
+          className="scope-plain-btn scope-plain-ask"
           aria-label="How to read this"
           title="How to read this (?)"
           onClick={onKey}

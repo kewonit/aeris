@@ -78,10 +78,13 @@
 
   /* ── The key ───────────────────────────────────────────────────────── */
 
+  /* Above the status line and the controls at the foot, so neither is covered. */
   .scope-root[data-preset="plain"] .scope-plain-key {
     position: absolute;
-    left: 12px;
-    bottom: 12px;
+    left: max(12px, env(safe-area-inset-left));
+    bottom: calc(
+      var(--scope-plain-foot-gap, 24px) + var(--scope-plain-foot-h, 36px) + 12px + env(safe-area-inset-bottom)
+    );
     z-index: 20;
     width: min(22rem, calc(100% - 24px));
     padding: 12px 14px 14px 16px;
@@ -292,6 +295,11 @@
   /* ── Fingers, phones, and stillness ────────────────────────────────── */
 
   @media (pointer: coarse) {
+    .scope-root[data-preset="plain"] .scope-plain-key {
+      bottom: calc(
+        var(--scope-plain-foot-gap, 24px) + var(--scope-plain-foot-h, 44px) + 12px + env(safe-area-inset-bottom)
+      );
+    }
     .scope-root[data-preset="plain"] .scope-plain-close {
       width: 44px;
       height: 44px;

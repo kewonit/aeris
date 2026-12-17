@@ -167,13 +167,22 @@ function shown(layout: "phone" | "medium" | "wide", shifted: boolean): DcbButton
   return dcbButtonOrder(shifted).filter((k) => dcbButtonVisible(k, layout, shifted));
 }
 
-test("a phone keeps back, range, site and comm in the bar, and MENU for the rest", () => {
-  assert.deepEqual(shown("phone", false), ["back", "range", "site", "comm", "menu"]);
+test("a phone keeps back, plain, range, site and comm in the bar, and MENU for the rest", () => {
+  assert.deepEqual(shown("phone", false), ["back", "plain", "range", "site", "comm", "menu"]);
+});
+
+test("the way back to the plain view follows the way back to the map, at every width", () => {
+  for (const layout of ["phone", "medium", "wide"] as const) {
+    for (const shifted of [false, true]) {
+      assert.deepEqual(shown(layout, shifted).slice(0, 2), ["back", "plain"], `${layout} ${shifted}`);
+    }
+  }
 });
 
 test("a medium screen shows the main bar, or shifted the auxiliary one in its place", () => {
   assert.deepEqual(shown("medium", false), [
     "back",
+    "plain",
     "range",
     "offcntr",
     "rr",
@@ -190,6 +199,7 @@ test("a medium screen shows the main bar, or shifted the auxiliary one in its pl
   ]);
   assert.deepEqual(shown("medium", true), [
     "back",
+    "plain",
     "history",
     "ptl",
     "altfil",
@@ -230,6 +240,7 @@ function dcbProps(overrides: Partial<DcbProps> = {}): DcbProps {
     onPanel: noop,
     onUpdate: noop,
     onPreset: noop,
+    onPlainView: noop,
     onRecentre: noop,
     onRblArm: noop,
     onRblClear: noop,
@@ -245,10 +256,13 @@ test("the bar lays out the controls in STARS order, label over value", () => {
   assert.match(html, /<span class="scope-dcb-label">RANGE<\/span><span class="scope-dcb-value">40<\/span>/);
   assert.match(html, /aria-valuetext="Range, 40 nautical miles"/);
   assert.match(html, /‹<span class="hidden sm:inline"> AERIS<\/span>/);
-  for (const label of ["CENTRE", "RINGS", "MAPS", "WEATHER", "BRIGHT", "LABELS", "TEXT", "STYLE", "AIRPORT",
+  for (const label of ["PLAIN", "CENTRE", "RINGS", "MAPS", "WEATHER", "BRIGHT", "LABELS", "TEXT", "STYLE", "AIRPORT",
     "TRAIL", "AHEAD", "ALTITUDE", "MEASURE", "RING", "CONFLICT", "RADIO", "HELP"]) {
     assert.match(html, new RegExp(`class="scope-dcb-label">${label}<`), label);
   }
+  assert.match(html, /title="Back to the plain view" data-tone="neutral"[^>]*data-dcb-key="plain"/);
+  // STYLE still swaps only the two controller looks.
+  assert.match(html, /aria-label="Style, US approach"/);
   // Centred, CENTRE has nothing to do.
   assert.match(html, /aria-label="CENTRE: recentre on the airport" aria-disabled="true"/);
 });

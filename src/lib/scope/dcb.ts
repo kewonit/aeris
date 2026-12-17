@@ -353,6 +353,7 @@ export type DcbLayout = "phone" | "medium" | "wide";
 
 export type DcbButtonKey =
   | "back"
+  | "plain"
   | "range"
   | "offcntr"
   | "rr"
@@ -374,9 +375,13 @@ export type DcbButtonKey =
   | "shift"
   | "menu";
 
-/** Every button, in the order STARS lays them out, then MORE and MENU. */
+/**
+ * Every button, in the order STARS lays them out, then MORE and MENU. The
+ * way back to the plain view sits beside the way back to the map.
+ */
 export const DCB_BUTTONS: readonly DcbButtonKey[] = [
   "back",
+  "plain",
   "range",
   "offcntr",
   "rr",
@@ -425,12 +430,13 @@ export function isMainButton(key: DcbButtonKey): boolean {
 /**
  * Whether a button shows. Wide screens show the whole bar. Medium ones
  * show the main bar or, shifted, the auxiliary one, as STARS swaps its
- * two. Phones keep back, range, site and comm, and the rest go in MENU.
+ * two. Phones keep back, plain, range, site and comm, and the rest go in
+ * MENU.
  */
 export function dcbButtonVisible(key: DcbButtonKey, layout: DcbLayout, shifted: boolean): boolean {
   if (key === "shift") return layout === "medium";
   if (key === "menu") return layout === "phone";
-  if (key === "back" || key === "site" || key === "comm") return true;
+  if (key === "back" || key === "plain" || key === "site" || key === "comm") return true;
   if (layout === "phone") return key === "range";
   if (layout === "wide") return true;
   if (MAIN.has(key)) return !shifted;
@@ -438,11 +444,14 @@ export function dcbButtonVisible(key: DcbButtonKey, layout: DcbLayout, shifted: 
   return true;
 }
 
+/** The buttons that lead the bar whatever it shows. */
+const FIRST: readonly DcbButtonKey[] = ["back", "plain"];
+
 /** Bar order: shifted, the auxiliary controls take the main ones' place. */
 export function dcbButtonOrder(shifted: boolean): readonly DcbButtonKey[] {
   if (!shifted) return DCB_BUTTONS;
   const aux = DCB_BUTTONS.filter((k) => AUX.has(k));
   const main = DCB_BUTTONS.filter((k) => MAIN.has(k));
-  const rest = DCB_BUTTONS.filter((k) => k !== "back" && !AUX.has(k) && !MAIN.has(k));
-  return ["back", ...aux, ...main, ...rest];
+  const rest = DCB_BUTTONS.filter((k) => !FIRST.includes(k) && !AUX.has(k) && !MAIN.has(k));
+  return [...FIRST, ...aux, ...main, ...rest];
 }

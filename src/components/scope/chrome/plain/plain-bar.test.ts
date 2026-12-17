@@ -24,7 +24,7 @@ function barProps(overrides: Partial<PlainBarProps> = {}): PlainBarProps {
     onOpenAirport: noop,
     airportOpen: false,
     backHref: "/city/jfk",
-    radio: { available: true, playing: false },
+    radio: { available: true, playing: false, open: false },
     onRadio: noop,
     onKey: noop,
     onControllerView: noop,
@@ -138,19 +138,20 @@ test("aria-pressed follows the filter, and the counts say which is on", () => {
 });
 
 test("the radio is disabled and says why where there is no audio", () => {
-  const html = bar({ radio: { available: false, playing: false } });
+  const html = bar({ radio: { available: false, playing: false, open: false } });
   assert.match(
     html,
-    /class="scope-plain-btn scope-plain-radio" aria-pressed="false" aria-disabled="true" title="No live radio near this airport"/,
+    /class="scope-plain-btn scope-plain-radio" aria-haspopup="dialog" aria-expanded="false" aria-disabled="true" title="No live radio near this airport"/,
   );
 });
 
-test("the radio shows that it is playing", () => {
+test("the radio opens its panel, and shows that it is playing", () => {
   const off = bar();
-  assert.match(off, /scope-plain-radio" aria-pressed="false" title="Listen to air traffic control \(Space\)"/);
+  assert.match(off, /scope-plain-radio" aria-haspopup="dialog" aria-expanded="false" title="Listen to air traffic control \(Space plays it\)"/);
   assert.doesNotMatch(off, /scope-plain-radio"[^>]*aria-disabled/);
-  const on = bar({ radio: { available: true, playing: true } });
-  assert.match(on, /scope-plain-radio" aria-pressed="true" title="Stop the radio \(Space\)"/);
+  assert.doesNotMatch(off, /data-playing/);
+  const on = bar({ radio: { available: true, playing: true, open: true } });
+  assert.match(on, /scope-plain-radio" aria-haspopup="dialog" aria-expanded="true" data-playing="" title="The radio is on \(Space stops it\)"/);
   assert.match(on, /<span>Radio<\/span>/);
 });
 
@@ -203,8 +204,10 @@ test("layers open from one button, closed at first", () => {
 test("everything over the glass is marked, so labels keep out from under it", () => {
   assert.match(bar(), /class="scope-plain-bar /);
   const html = controls();
-  assert.match(html, /class="scope-plain-status /);
-  assert.match(html, /class="scope-plain-controls scope-plain-tools /);
+  assert.match(html, /class="scope-plain-status [^"]*" data-scope-chrome=""/);
+  assert.match(html, /class="scope-plain-controls scope-plain-tools [^"]*" data-scope-chrome=""/);
+  // The foot spans the glass and lets presses through: it is not chrome itself.
+  assert.doesNotMatch(html, /class="scope-plain-foot[^"]*" data-scope-chrome/);
 });
 
 test("the status line is one sentence, with the provider on hover", () => {
@@ -256,8 +259,8 @@ test("the feed's state comes from the page's feed, offline first", () => {
 test("no middle dot anywhere in the plain chrome", () => {
   const outputs = [
     bar(),
-    bar({ counts: null, filter: "passing", radio: { available: false, playing: false } }),
-    bar({ airport: { iata: "XYZ", name: "", city: "" }, radio: { available: true, playing: true } }),
+    bar({ counts: null, filter: "passing", radio: { available: false, playing: false, open: false } }),
+    bar({ airport: { iata: "XYZ", name: "", city: "" }, radio: { available: true, playing: true, open: true } }),
     controls(),
     controls({ offCentre: true, canWiden: false, onControllerView: noop }),
     ...(["ok", "connecting", "limited", "lost", "offline"] as const).map((feed) =>

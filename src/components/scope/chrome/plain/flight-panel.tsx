@@ -146,7 +146,7 @@ export function FlightPanel({
   const rows = controllerRows(target, flight);
 
   return (
-    <section className="scope-plain-panel" data-activity={kind} aria-labelledby={nameId}>
+    <section className="scope-plain-panel" data-activity={kind} data-scope-chrome="" aria-labelledby={nameId}>
       <button type="button" className="scope-plain-panel-close" aria-label="Close" onClick={onClose}>
         <CloseMark />
       </button>

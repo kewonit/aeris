@@ -67,6 +67,10 @@
   text-align: right;
   color: var(--scope-list-dim);
 }
+/* Credits are kept apart by space alone, with no mark between them. */
+.scope-credit + .scope-credit {
+  margin-left: 1.5ch;
+}
 .scope-credits a {
   color: inherit;
   text-decoration: none;

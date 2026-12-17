@@ -218,6 +218,7 @@ export function LiveKey({ example, onClose }: LiveKeyProps) {
       role="region"
       aria-labelledby={titleId}
       className="scope-plain-key bg-card font-sans text-small text-foreground"
+      data-scope-chrome=""
     >
       <div className="scope-plain-key-head">
         <h2 id={titleId} className="text-body font-medium">

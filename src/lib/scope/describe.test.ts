@@ -7,6 +7,7 @@ import {
   countsWords,
   describeAlert,
   describeEmergency,
+  describePlainScope,
   describeScope,
   describeTarget,
   emergencyPlainWords,
@@ -85,6 +86,17 @@ test("the scope is summed up as a count within range, with how to pick one", () 
     "143 aircraft within 40 nautical miles of JFK. Type a callsign and press Enter to select one.",
   );
   assert.equal(describeScope(0, 12.5, "JFK"), "No aircraft within 12.5 nautical miles of JFK.");
+});
+
+test("the plain view sums the scope up by what the traffic is doing, with no word of typing", () => {
+  assert.equal(
+    describePlainScope({ arriving: 6, departing: 4, passing: 38 }, 40, "JFK"),
+    "48 aircraft within 40 nautical miles of JFK: 6 landing, 4 leaving, 38 passing over.",
+  );
+  assert.equal(
+    describePlainScope({ arriving: 0, departing: 0, passing: 0 }, 12.5, "JFK"),
+    "No aircraft within 12.5 nautical miles of JFK.",
+  );
 });
 
 test("a conflict alert names both aircraft, the gap now and the closest predicted", () => {

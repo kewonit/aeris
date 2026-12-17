@@ -216,6 +216,7 @@ function Layers({
           role="group"
           aria-label="Layers"
           className="scope-plain-controls scope-plain-menu bg-card text-small text-foreground"
+          data-scope-chrome=""
         >
           {LAYERS.map(({ key, label }) => (
             <button
@@ -264,8 +265,10 @@ export function PlainControls({
 
   return (
     <div className="scope-plain-foot font-sans font-normal">
+      {/* The pieces over the glass are marked, so the canvas letters no aircraft under them. */}
       <p
         className="scope-plain-status text-label text-muted-foreground"
+        data-scope-chrome=""
         data-feed={status.feed}
         title={status.provider ? `Aircraft data from ${status.provider}` : undefined}
       >
@@ -276,7 +279,12 @@ export function PlainControls({
         {plainStatusSentence({ feed: status.feed, lagMs: null })}
       </span>
 
-      <div role="group" aria-label="Radar view" className="scope-plain-controls scope-plain-tools text-small text-foreground">
+      <div
+        role="group"
+        aria-label="Radar view"
+        className="scope-plain-controls scope-plain-tools text-small text-foreground"
+        data-scope-chrome=""
+      >
         {offCentre ? (
           <button
             type="button"
