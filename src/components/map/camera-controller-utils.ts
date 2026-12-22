@@ -310,6 +310,22 @@ export function setMapInteractionsEnabled(
 }
 
 /**
+ * Turns the wheel and pinch zoom around the middle of the view, or around
+ * the pointer. MapLibre ignores options given to a wheel zoom that is
+ * already on, so it is turned off first.
+ */
+export function setZoomAnchor(
+  map: Pick<maplibregl.Map, "scrollZoom" | "touchZoomRotate">,
+  anchor: "center" | "pointer",
+): void {
+  const options = anchor === "center" ? { around: "center" as const } : false;
+  for (const handler of [map.scrollZoom, map.touchZoomRotate]) {
+    handler.disable();
+    handler.enable(options);
+  }
+}
+
+/**
  * The camera stays at least this many times an aircraft's drawn height
  * above the ground, so a high aircraft is seen from above, not beside.
  */

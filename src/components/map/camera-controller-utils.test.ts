@@ -14,6 +14,7 @@ import {
   centerLngLatForScreenOffset,
   isWellBelowCamera,
   projectLngLatElevationPixelDelta,
+  setZoomAnchor,
 } from "./camera-controller-utils";
 import { mapViewport, paddedCenterPoint, screenPointAt } from "./map-camera";
 
@@ -233,4 +234,38 @@ test("the camera goes straight to an aircraft as drawn, with the panel's padding
   assert.ok(center[1] > 37.6);
   // Worked out on a copy: the map's own camera is untouched.
   assert.deepEqual(map.getCenter(), { lng: -122.5, lat: 37.5 });
+});
+
+/** A zoom handler as MapLibre's: one already on ignores new options. */
+function zoomHandler() {
+  let enabled = true;
+  let around: "center" | "pointer" = "pointer";
+  return {
+    enable(options?: { around?: "center" } | boolean) {
+      if (enabled) return;
+      enabled = true;
+      around =
+        typeof options === "object" && options.around === "center"
+          ? "center"
+          : "pointer";
+    },
+    disable() {
+      enabled = false;
+    },
+    state: () => ({ enabled, around }),
+  };
+}
+
+test("zoom turns around the followed aircraft, and the pointer again after", () => {
+  const scrollZoom = zoomHandler();
+  const touchZoomRotate = zoomHandler();
+  const map = { scrollZoom, touchZoomRotate } as unknown as Parameters<
+    typeof setZoomAnchor
+  >[0];
+  for (const anchor of ["center", "pointer"] as const) {
+    setZoomAnchor(map, anchor);
+    for (const handler of [scrollZoom, touchZoomRotate]) {
+      assert.deepEqual(handler.state(), { enabled: true, around: anchor });
+    }
+  }
 });

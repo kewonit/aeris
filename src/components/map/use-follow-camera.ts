@@ -6,6 +6,7 @@ import {
   centerLngLatForScreenOffset,
   framingZoom,
   projectLngLatElevationPixelDelta,
+  setZoomAnchor,
 } from "./camera-controller-utils";
 import type { FpvDrawnPosition } from "./flight-layer-constants";
 
@@ -78,8 +79,7 @@ export function useFollowCamera(
     ).matches;
 
     // Zoom and pinch turn around the aircraft rather than the pointer.
-    map.scrollZoom.enable({ around: "center" });
-    map.touchZoomRotate.enable({ around: "center" });
+    setZoomAnchor(map, "center");
 
     const onPan = (event: { originalEvent?: Event }) => {
       const original = event.originalEvent;
@@ -200,8 +200,7 @@ export function useFollowCamera(
       container.removeEventListener("pointerdown", onDown);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
-      map.scrollZoom.enable();
-      map.touchZoomRotate.enable();
+      setZoomAnchor(map, "pointer");
     };
   }, [map, isLoaded, followIcao24, drawnRef]);
 }
