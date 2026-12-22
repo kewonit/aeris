@@ -120,6 +120,9 @@ export function TowerSheet({
   const sheetRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const handleRef = useRef<HTMLButtonElement>(null);
+  /** Whether the last press became a drag, whose click must do nothing. */
+  const draggedRef = useRef(false);
   const controls = useDragControls();
   const y = useMotionValue(2000);
   const [rest, setRest] = useState<number | null>(null);
@@ -276,6 +279,10 @@ export function TowerSheet({
         dragConstraints={{ top: 0, bottom: rest ?? 0 }}
         dragElastic={0.05}
         dragMomentum={false}
+        onDragStart={() => {
+          draggedRef.current = true;
+          setMapSeen(true);
+        }}
         onDragEnd={onDragEnd}
         style={{ y }}
         className="fixed inset-x-0 bottom-0 z-30 mx-auto flex h-[min(84dvh,780px)] w-full flex-col rounded-t-xl bg-background shadow-lift sm:w-[min(calc(100%-32px),920px)]"
@@ -284,13 +291,21 @@ export function TowerSheet({
           ref={headerRef}
           className="shrink-0 cursor-grab touch-none select-none px-4 pb-[max(8px,env(safe-area-inset-bottom))] active:cursor-grabbing"
           onPointerDown={(event) => {
-            if ((event.target as HTMLElement).closest("input, button")) return;
+            draggedRef.current = false;
+            // The handle is a button, to be tapped, that also drags.
+            const control = (event.target as HTMLElement).closest("input, button");
+            if (control && control !== handleRef.current) return;
             controls.start(event);
           }}
         >
           <button
+            ref={handleRef}
             type="button"
-            onClick={() => onOpenChange(!open)}
+            onClick={(event) => {
+              // A drag ends in a click too; the keyboard's has no detail.
+              if (event.detail > 0 && draggedRef.current) return;
+              onOpenChange(!open);
+            }}
             aria-label={open ? "Close towers" : "Open towers"}
             className="flex h-5 w-full items-center justify-center"
           >
@@ -381,7 +396,12 @@ export function TowerSheet({
           </div>
         </div>
 
-        <div className="grid min-h-0 flex-1 grid-rows-[220px_minmax(0,1fr)] gap-3 px-4 pb-[max(16px,env(safe-area-inset-bottom))] sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] sm:grid-rows-1">
+        {/* Below the screen's edge while closed, so out of reach of the
+            keyboard and of screen readers too. */}
+        <div
+          inert={!open}
+          className="grid min-h-0 flex-1 grid-rows-[220px_minmax(0,1fr)] gap-3 px-4 pb-[max(16px,env(safe-area-inset-bottom))] sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] sm:grid-rows-1"
+        >
           <div className="min-h-0">
             {mapSeen && (
               <TowerMap
