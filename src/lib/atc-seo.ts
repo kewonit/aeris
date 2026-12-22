@@ -33,6 +33,16 @@ export function atcTowerPath(iata: string): string {
   return `${ATC_PATH}/${iata.toLowerCase()}`;
 }
 
+/** The tower a path is for, if it is a tower's own page. */
+export function towerAtPath<T extends Pick<AtcAirport, "iata">>(
+  airports: readonly T[],
+  path: string | null,
+): T | undefined {
+  return path === null
+    ? undefined
+    : airports.find((airport) => atcTowerPath(airport.iata) === path);
+}
+
 type TowerFacts = Pick<AtcAirport, "iata" | "icao" | "name" | "city" | "feeds">;
 
 /** What each kind of feed is called in a title or a list. */

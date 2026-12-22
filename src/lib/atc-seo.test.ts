@@ -8,6 +8,7 @@ import {
   atcTowerJsonLd,
   atcTowerPath,
   atcTowerTitle,
+  towerAtPath,
 } from "./atc-seo";
 import { atcTowers, findAtcTower } from "./atc-towers";
 
@@ -24,6 +25,15 @@ test("a tower is found by its code in any case", () => {
   assert.equal(findAtcTower("jfk")?.icao, "KJFK");
   assert.equal(findAtcTower("JfK")?.icao, "KJFK");
   assert.equal(findAtcTower("zzz"), undefined);
+});
+
+test("an address names its tower, and no other page does", () => {
+  for (const a of airports) {
+    assert.equal(towerAtPath(airports, atcTowerPath(a.iata)), a);
+  }
+  for (const path of ["/atc", "/atc/", "/atc/zzz", "/city/jfk", "/", null]) {
+    assert.equal(towerAtPath(airports, path), undefined, String(path));
+  }
 });
 
 test("every tower's title names it and fits a search result", () => {
