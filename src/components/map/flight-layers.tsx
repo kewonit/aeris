@@ -56,6 +56,7 @@ import {
 import {
   createPlaybackClock,
   observePoll,
+  playbackLocalTime,
   playbackTime,
 } from "./playback-clock";
 
@@ -335,7 +336,7 @@ export function FlightLayers({
     // How late the feed runs sets how far behind its reports traffic is
     // drawn. The reports themselves reach the aircraft through their
     // trails, which hold the path each one flies.
-    observePoll(playbackClockRef.current, flights, Date.now());
+    observePoll(playbackClockRef.current, flights, playbackLocalTime(now));
 
     // Traffic fades in on a blank map, or back in on return to a tab left
     // long enough for it to have moved on.
@@ -800,7 +801,7 @@ export function FlightLayers({
         // at, in the providers' clock.
         const renderTime = playbackTime(
           playbackClockRef.current,
-          performance.timeOrigin + now,
+          playbackLocalTime(now),
         );
 
         const currentFlights = flightsRef.current;

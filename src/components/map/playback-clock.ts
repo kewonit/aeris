@@ -72,6 +72,16 @@ function percentile(values: number[], share: number): number {
   return sorted[Math.min(sorted.length - 1, Math.floor(share * sorted.length))];
 }
 
+/**
+ * Local time, for observePoll and playbackTime alike. Both must be given
+ * this clock: `performance.now()` stands still while some computers sleep
+ * and `Date.now()` does not, so with one given each, traffic would be drawn
+ * as far behind as the computer had slept.
+ */
+export function playbackLocalTime(frameTime: number): number {
+  return performance.timeOrigin + frameTime;
+}
+
 /** Local time less the providers' time, or null before any poll. */
 export function clockOffsetMs(clock: PlaybackClock): number | null {
   return clock.offsets.length ? Math.min(...clock.offsets) : null;
