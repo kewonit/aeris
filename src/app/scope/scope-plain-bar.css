@@ -205,19 +205,17 @@
 
   /* ── Radio ───────────────────────────────────────────────────────── */
 
-  /* Three level bars lie flat while the radio is off and stand while it plays. */
-  .scope-root[data-preset="plain"] .scope-plain-level {
+  /* A speaker whose waves are faint while the radio is off and full while it plays. */
+  .scope-root[data-preset="plain"] .scope-plain-speaker {
     flex-shrink: 0;
+    margin-left: -2px;
     color: var(--muted-foreground);
     transition: color 150ms var(--scope-ease);
   }
 
-  .scope-root[data-preset="plain"] .scope-plain-level rect {
-    fill: currentColor;
-    transform: scaleY(0.25);
-    transform-box: fill-box;
-    transform-origin: 50% 100%;
-    transition: transform 180ms var(--scope-ease);
+  .scope-root[data-preset="plain"] .scope-plain-speaker-waves {
+    opacity: 0.45;
+    transition: opacity 150ms var(--scope-ease);
   }
 
   /* Its panel open, the button holds the fill a pressed control has. */
@@ -225,20 +223,12 @@
     background: var(--accent);
   }
 
-  .scope-root[data-preset="plain"] .scope-plain-radio[data-playing] .scope-plain-level {
+  .scope-root[data-preset="plain"] .scope-plain-radio[data-playing] .scope-plain-speaker {
     color: var(--foreground);
   }
 
-  .scope-root[data-preset="plain"] .scope-plain-radio[data-playing] .scope-plain-level rect:nth-child(1) {
-    transform: scaleY(0.55);
-  }
-
-  .scope-root[data-preset="plain"] .scope-plain-radio[data-playing] .scope-plain-level rect:nth-child(2) {
-    transform: scaleY(1);
-  }
-
-  .scope-root[data-preset="plain"] .scope-plain-radio[data-playing] .scope-plain-level rect:nth-child(3) {
-    transform: scaleY(0.75);
+  .scope-root[data-preset="plain"] .scope-plain-radio[data-playing] .scope-plain-speaker-waves {
+    opacity: 1;
   }
 
   .scope-root[data-preset="plain"] .scope-plain-btn[aria-disabled="true"] {
@@ -246,7 +236,7 @@
     cursor: not-allowed;
   }
 
-  .scope-root[data-preset="plain"] .scope-plain-btn[aria-disabled="true"] .scope-plain-level {
+  .scope-root[data-preset="plain"] .scope-plain-btn[aria-disabled="true"] .scope-plain-speaker {
     color: var(--subtle);
   }
 
@@ -321,7 +311,11 @@
     background: var(--accent);
   }
 
-  /* The range reads as a scale, − 40 nmi +, in the instrument's face. */
+  /*
+   * The range is a readout in the instrument's face, then zoom out and
+   * zoom in, as on any map. The readout is not a button: no hover, and it
+   * sits a shade back from the two that are.
+   */
   .scope-root[data-preset="plain"] .scope-plain-range {
     display: inline-flex;
     align-items: stretch;
@@ -349,8 +343,8 @@
       color 150ms var(--scope-ease);
   }
 
-  .scope-root[data-preset="plain"] .scope-plain-step:first-child {
-    border-radius: 3px 0 0 3px;
+  .scope-root[data-preset="plain"] .scope-plain-step + .scope-plain-step {
+    border-left: 1px solid var(--border);
   }
 
   .scope-root[data-preset="plain"] .scope-plain-step:last-child {
@@ -366,10 +360,13 @@
   .scope-root[data-preset="plain"] .scope-plain-range-value {
     display: flex;
     align-items: center;
-    justify-content: center;
-    min-width: calc(7ch + 14px);
-    padding: 0 6px;
-    border-inline: 1px solid var(--border);
+    justify-content: flex-end;
+    min-width: calc(7ch + 20px);
+    padding: 0 10px;
+    border-right: 1px solid var(--border);
+    border-radius: 3px 0 0 3px;
+    background: var(--scope-bg);
+    color: var(--muted-foreground);
     white-space: nowrap;
   }
 
@@ -490,6 +487,16 @@
     outline-offset: 1px;
   }
 
+  /* The glass takes focus back from a closed panel: ringed inside its edge, from the keyboard only. */
+  .scope-root[data-preset="plain"] .scope-canvas:focus {
+    outline: none;
+  }
+
+  .scope-root[data-preset="plain"] .scope-canvas:focus-visible {
+    outline: 2px solid var(--scope-highlight);
+    outline-offset: -2px;
+  }
+
   /* Inside the range's frame, so the ring is not cut by its neighbour. */
   .scope-root[data-preset="plain"] .scope-plain-step:focus-visible {
     outline: 2px solid var(--scope-highlight);
@@ -597,8 +604,8 @@
     .scope-root[data-preset="plain"] .scope-plain-count,
     .scope-root[data-preset="plain"] .scope-plain-mark,
     .scope-root[data-preset="plain"] .scope-plain-num,
-    .scope-root[data-preset="plain"] .scope-plain-level,
-    .scope-root[data-preset="plain"] .scope-plain-level rect,
+    .scope-root[data-preset="plain"] .scope-plain-speaker,
+    .scope-root[data-preset="plain"] .scope-plain-speaker-waves,
     .scope-root[data-preset="plain"] .scope-plain-status,
     .scope-root[data-preset="plain"] .scope-plain-tool,
     .scope-root[data-preset="plain"] .scope-plain-step,

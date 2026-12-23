@@ -1,29 +1,33 @@
 /*
  * Which aircraft the plain view names, and how fully. A controller reads a
- * label beside every target; a visitor cannot read two hundred, so the
- * screen gets a budget of full labels (the name over height and speed), as
- * many short ones again (the name alone), and every other aircraft keeps
- * its mark. A hidden label comes back when its aircraft is hovered or
- * picked.
+ * label beside every target; a visitor cannot read two hundred, and the
+ * eye wants a handful of names with quiet marks around them. So the
+ * screen gets a small budget of full labels (the name over height and
+ * speed), a third as many short ones (the name alone), and every other
+ * aircraft keeps its mark. A hidden label comes back when its aircraft is
+ * hovered or picked.
  *
  * The order is what a visitor most wants named: the aircraft they chose,
  * then one in difficulty, then the arrivals lined up to land, fresh
- * departures, the rest of the local traffic, and last the overflights.
+ * departures, the rest of the local traffic, the overflights, and last
+ * anything standing on the ground.
  */
 
 import type { Activity, ActivityKind, QueuePlace } from "./activity";
 import type { PlainTier } from "./types";
 
 /** One full label per this much canvas, in CSS pixels squared. */
-const PX2_PER_FULL_LABEL = 24_000;
-export const MIN_FULL_LABELS = 6;
-export const MAX_FULL_LABELS = 36;
+const PX2_PER_FULL_LABEL = 48_000;
+export const MIN_FULL_LABELS = 4;
+export const MAX_FULL_LABELS = 16;
+/** Short labels to a full one. */
+const SHORT_PER_FULL = 1 / 3;
 
 export type LabelBudget = { full: number; short: number };
 
 /**
- * How many labels a canvas this size can carry: about 12 full ones on a
- * phone, the cap on a desktop, and as many short ones again.
+ * How many labels a canvas this size can carry: about 6 full ones on a
+ * phone, the cap on a desktop, and a third as many short ones.
  */
 export function labelBudget(widthPx: number, heightPx: number): LabelBudget {
   const area = widthPx * heightPx;
@@ -31,7 +35,7 @@ export function labelBudget(widthPx: number, heightPx: number): LabelBudget {
     widthPx > 0 && heightPx > 0 && Number.isFinite(area)
       ? Math.min(MAX_FULL_LABELS, Math.max(MIN_FULL_LABELS, Math.round(area / PX2_PER_FULL_LABEL)))
       : MIN_FULL_LABELS;
-  return { full, short: full };
+  return { full, short: Math.round(full * SHORT_PER_FULL) };
 }
 
 /*
@@ -46,6 +50,7 @@ export const FRESH_DEPARTURE_PRIORITY = 400;
 export const ARRIVING_PRIORITY = 300;
 export const DEPARTING_PRIORITY = 200;
 export const PASSING_PRIORITY = 100;
+export const STANDING_PRIORITY = 0;
 
 /** At or above this a label is shown in full, whatever the budget. */
 export const FORCED_PRIORITY = EMERGENCY_PRIORITY;
@@ -82,6 +87,14 @@ const QUEUE_SLOTS = 8;
 const FRESH_DEPARTURE_NM = 10;
 const FRESH_DEPARTURE_FT = 6_000;
 
+/**
+ * Slower than this an aeroplane is on the ground: "0 ft 0 kt" names
+ * nothing a visitor is watching. A helicopter that slow may be hovering,
+ * so it counts as standing only this close to the ground as well.
+ */
+const STANDING_KT = 40;
+const STANDING_ROTOR_FT = 300;
+
 /** 1 at the field, falling toward 0 far out. */
 function nearness(nm: number): number {
   if (!Number.isFinite(nm)) return 0;
@@ -109,7 +122,19 @@ export type PlainPriorityInput = {
   distanceNm: number;
   heightAboveFieldFt: number | null;
   coasting: boolean;
+  /** Absent: not known, and so not standing. */
+  groundSpeedKt?: number | null;
+  rotorcraft?: boolean;
 };
+
+/** Stopped or taxiing on the ground, as far as its speed and height say. */
+export function standing(input: Pick<PlainPriorityInput, "groundSpeedKt" | "rotorcraft" | "heightAboveFieldFt">): boolean {
+  const speed = input.groundSpeedKt;
+  if (speed === null || speed === undefined || !Number.isFinite(speed) || speed >= STANDING_KT) return false;
+  if (!input.rotorcraft) return true;
+  const height = input.heightAboveFieldFt;
+  return height !== null && height < STANDING_ROTOR_FT;
+}
 
 /** The band an aircraft belongs to, and how high in it (0 to 1). */
 function band(input: PlainPriorityInput): { floor: number; rank: number } {
@@ -117,6 +142,7 @@ function band(input: PlainPriorityInput): { floor: number; rank: number } {
   if (input.selected) return { floor: SELECTED_PRIORITY, rank: near };
   if (input.hovered) return { floor: HOVERED_PRIORITY, rank: near };
   if (input.emergencyShown) return { floor: EMERGENCY_PRIORITY, rank: near };
+  if (standing(input)) return { floor: STANDING_PRIORITY, rank: near };
 
   // An aircraft with no answer yet is drawn as passing over, so it ranks as one.
   const activity = input.activity;

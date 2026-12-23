@@ -9,6 +9,7 @@ import { DEFAULT_SCOPE_SETTINGS, RANGE_LADDER, stepRange } from "@/lib/scope/set
 import { providerName } from "@/lib/scope/ssa";
 import { fpvHref, typeNameOf } from "@/lib/scope/strip";
 import type { ScopeAirport, ScopeMapHandle, ScopeSettings, ScopeSweep, ScopeTarget } from "@/lib/scope/types";
+import { wrapLngNear } from "../../scope-map-style";
 import { FlightPanel } from "./flight-panel";
 import { LiveKey, markPlainKeySeen, usePlainKeySeen } from "./live-key";
 import { plainFeedState, PlainControls, type PlainLayerKey } from "./plain-controls";
@@ -43,6 +44,24 @@ export type PlainView = {
 };
 
 /**
+ * The aircraft on the glass now, by the map's own projection, so the
+ * counts say what the picture shows: not the far traffic the feed also
+ * sends, and whatever the shape of the screen or wherever it is panned.
+ */
+export function onGlass(
+  map: Pick<ScopeMapHandle, "project" | "getSize">,
+  targets: readonly ScopeTarget[],
+  nearLng: number,
+): ScopeTarget[] {
+  const { width, height } = map.getSize();
+  if (!(width > 0 && height > 0)) return [];
+  return targets.filter((t) => {
+    const { x, y } = map.project(wrapLngNear(t.lng, nearLng), t.lat);
+    return x >= 0 && y >= 0 && x <= width && y <= height;
+  });
+}
+
+/**
  * The plain view's own state. The key opens by itself until it is first
  * closed, and again whenever it is asked for; while open it explains one
  * aircraft, chosen afresh each sweep but kept while it stays a good example.
@@ -51,10 +70,15 @@ export function usePlainView({
   active,
   sweep,
   rangeNm,
+  map,
+  airportLng,
 }: {
   active: boolean;
   sweep: ScopeSweep | null;
   rangeNm: number;
+  /** The counts take only the aircraft on the glass; without a map, all of them. */
+  map: ScopeMapHandle | null;
+  airportLng: number;
 }): PlainView {
   const [filter, setFilter] = useState<ActivityKind | null>(null);
   const keySeen = usePlainKeySeen();
@@ -79,7 +103,12 @@ export function usePlainView({
   }
   const exampleTarget = from && exampleId ? (from.targets.find((t) => t.id === exampleId) ?? null) : null;
 
-  const counts = useMemo(() => (sweep ? countActivities(sweep.targets, sweep.activities) : null), [sweep]);
+  // Counted afresh each sweep, so a zoom or a pan shows within a second.
+  const counts = useMemo(() => {
+    if (!sweep) return null;
+    const shown = map ? onGlass(map, sweep.targets, airportLng) : sweep.targets;
+    return countActivities(shown, sweep.activities);
+  }, [sweep, map, airportLng]);
 
   const showKey = useCallback(() => setKeyAsked(true), []);
   const closeKey = useCallback(() => {

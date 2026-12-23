@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { markRadiusPx } from "@/lib/scope/marks";
 import type { DataBlock } from "@/lib/scope/types";
 import {
   affineFromPoints,
@@ -10,13 +11,20 @@ import {
   measureScopeFont,
   mercatorX,
   mercatorY,
+  PLAIN_COMMA_CELLS,
+  PLAIN_HISTORY_DOTS,
   PLAIN_NARROW_PX,
+  PLAIN_TRAIL_DOTS,
+  PLAIN_TRAIL_MAX_STRIDE,
   plainAlign,
+  plainCells,
   plainCompassLayout,
   plainLeadSizePx,
   provisionalView,
   ringLabelText,
+  runwayClearBoxes,
   runwayLabelCentre,
+  plainTrailStride,
   targetRadiusPx,
 } from "./scope-renderer";
 
@@ -86,7 +94,8 @@ test("each line of a plain label is measured in its own lettering", () => {
   assert.equal(m.lines.length, 2);
   assert.equal(m.lines[0].style, "lead");
   assert.equal(m.lines[0].w, 12 * FONT.leadCharW);
-  assert.equal(m.lines[1].w, 18 * FONT.charW);
+  // "↓ 2,600 ft  160 kt" is 18 characters, its comma in half a cell.
+  assert.equal(m.lines[1].w, 17.5 * FONT.charW);
   assert.equal(m.lines[1].y, FONT.leadLineH);
   assert.equal(m.w, Math.max(m.lines[0].w, m.lines[1].w));
   assert.equal(m.h, FONT.leadLineH + FONT.lineH);
@@ -126,7 +135,7 @@ test("a pick lands on a label's lettering, not the empty corner beside a short l
 test("a plain mark's reach follows its size; the controller looks keep their symbol", () => {
   assert.equal(targetRadiusPx("plain", { wake: "L", rotorcraft: false }, 50), 5.5);
   assert.equal(targetRadiusPx("plain", { wake: "H", rotorcraft: false }, 50), 9);
-  assert.equal(targetRadiusPx("plain", { wake: "M", rotorcraft: true }, 50), 6);
+  assert.equal(targetRadiusPx("plain", { wake: "M", rotorcraft: true }, 50), markRadiusPx("rotor"));
   assert.equal(targetRadiusPx("enroute", { wake: "H", rotorcraft: false }, 50), targetRadiusPx("enroute", { wake: "L", rotorcraft: false }, 50));
 });
 
@@ -176,4 +185,58 @@ test("the plain compass is four letters at the middle of each edge, stepping out
   assert.ok(moved[0].y >= 40);
   assert.deepEqual(moved.slice(1), labels.slice(1));
   assert.deepEqual(plainCompassLayout(0, 300, text), []);
+});
+
+test("a plain label's comma takes half a cell, so 2,800 does not read as 2, 800", () => {
+  assert.equal(PLAIN_COMMA_CELLS, 0.5);
+  assert.equal(plainCells("2,800 ft"), 7.5);
+  assert.equal(plainCells("12,345,678"), 9);
+  assert.equal(plainCells("JetBlue 309"), 11);
+  // A controller's block, with no line styles, keeps its strict grid.
+  const bare = blockMetrics({ ...plainBlock("1,000", "2,000"), styles: undefined }, FONT);
+  assert.deepEqual(
+    bare.lines.map((l) => l.w),
+    [5 * FONT.charW, 5 * FONT.charW],
+  );
+});
+
+test("a plain trail spreads its dots out as the map zooms out, up to a limit", () => {
+  // Close in, every report; at 40 nmi on a desktop (about 9 px a mile), every third.
+  assert.equal(plainTrailStride(47), 1);
+  assert.equal(plainTrailStride(9.4), 3);
+  assert.equal(plainTrailStride(4.7), PLAIN_TRAIL_MAX_STRIDE);
+  assert.equal(plainTrailStride(0.5), PLAIN_TRAIL_MAX_STRIDE);
+  for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.equal(plainTrailStride(bad), PLAIN_TRAIL_MAX_STRIDE);
+  }
+  // Zooming out never brings the dots closer together.
+  let last = 0;
+  for (const ppn of [60, 40, 20, 12, 8, 5, 2]) {
+    const stride = plainTrailStride(ppn);
+    assert.ok(stride >= last);
+    last = stride;
+  }
+  // The history kept is enough for a whole trail at the widest stride.
+  assert.ok(PLAIN_HISTORY_DOTS >= (PLAIN_TRAIL_DOTS - 1) * PLAIN_TRAIL_MAX_STRIDE + 1);
+});
+
+test("labels keep off the home runways, from end to end and past each number", () => {
+  // One runway, 04 at the bottom left and 22 at the top right, 100 px apart.
+  const d = 100 * Math.SQRT1_2;
+  const ends = [
+    { x: 100, y: 200, headingDeg: 45 },
+    { x: 100 + d, y: 200 - d, headingDeg: 225 },
+  ];
+  const boxes = runwayClearBoxes(ends, 6, 20);
+  const covered = (x: number, y: number) =>
+    boxes.some((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+  for (let t = 0; t <= 1; t += 0.05) assert.ok(covered(100 + d * t, 200 - d * t), `along ${t}`);
+  // Past both thresholds, where the numbers are.
+  assert.ok(covered(100 - 14, 200 + 14));
+  assert.ok(covered(100 + d + 14, 200 - d - 14));
+  // Not the glass beside it.
+  assert.ok(!covered(100 + d / 2 + 20, 200 - d / 2 + 20));
+  // An end with no partner keeps a square of its own; no ends, no boxes.
+  assert.equal(runwayClearBoxes([{ x: 0, y: 0, headingDeg: 90 }], 6, 0).length, 1);
+  assert.deepEqual(runwayClearBoxes([], 6, 20), []);
 });

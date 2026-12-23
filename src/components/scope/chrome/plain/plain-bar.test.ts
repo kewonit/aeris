@@ -170,22 +170,45 @@ test("one item in the bar takes Tab, the rest the arrow keys", () => {
 
 /* ── The controls ─────────────────────────────────────────────────────── */
 
-test("the range reads as a scale in nautical miles, with its steps named for what they show", () => {
+test("the range is a readout in nautical miles, then zoom out and zoom in, as on a map", () => {
   const html = controls();
-  assert.match(html, /aria-label="Show less sky"[^>]*>−<\/button>/);
-  assert.match(html, /aria-label="Show more sky"[^>]*>\+<\/button>/);
   assert.match(html, /<output class="scope-plain-range-value scope-text" aria-live="polite">/);
-  assert.match(html, /<span aria-hidden="true">40 nmi<\/span><span class="sr-only">40 nautical miles<\/span>/);
+  assert.match(html, /<span aria-hidden="true">40 nmi<\/span><span class="sr-only">Out to 40 nautical miles<\/span>/);
+  assert.match(html, /aria-label="Zoom out" title="Zoom out \(−\)"/);
+  assert.match(html, /aria-label="Zoom in" title="Zoom in \(\+\)"/);
+  // The readout comes first, beside the buttons, not between them.
+  const readout = html.indexOf("scope-plain-range-value");
+  const out = html.indexOf('aria-label="Zoom out"');
+  const into = html.indexOf('aria-label="Zoom in"');
+  assert.ok(readout < out && out < into);
   assert.equal(plainRangeText(37.6), "38 nmi");
   assert.equal(plainRangeText(250), "250 nmi");
 });
 
+test("zoom in shrinks the range and zoom out grows it, the way the keys do", () => {
+  const steps: number[] = [];
+  const element = PlainControls(controlsProps({ onRange: (step) => steps.push(step) }));
+  const buttons: { props: { "aria-label"?: string; onClick?: () => void } }[] = [];
+  const walk = (node: unknown) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) return node.forEach(walk);
+    const el = node as { type?: unknown; props?: { children?: unknown; "aria-label"?: string; onClick?: () => void } };
+    if (el.type === "button" && el.props) buttons.push(el as (typeof buttons)[number]);
+    walk(el.props?.children);
+  };
+  walk(element);
+  const press = (label: string) => buttons.find((b) => b.props["aria-label"] === label)?.props.onClick?.();
+  press("Zoom in");
+  press("Zoom out");
+  assert.deepEqual(steps, [-1, 1]);
+});
+
 test("a step past either end of the range is disabled, not removed", () => {
   const html = controls({ canWiden: false, canNarrow: true });
-  assert.match(html, /aria-label="Show more sky" aria-disabled="true"/);
-  assert.doesNotMatch(html, /aria-label="Show less sky" aria-disabled/);
+  assert.match(html, /aria-label="Zoom out" title="Zoom out \(−\)" aria-disabled="true"/);
+  assert.doesNotMatch(html, /aria-label="Zoom in" title="Zoom in \(\+\)" aria-disabled/);
   const narrowest = controls({ canWiden: true, canNarrow: false });
-  assert.match(narrowest, /aria-label="Show less sky" aria-disabled="true"/);
+  assert.match(narrowest, /aria-label="Zoom in" title="Zoom in \(\+\)" aria-disabled="true"/);
 });
 
 test("recentre is there only when the view is off the airport", () => {
@@ -215,7 +238,10 @@ test("the status line is one sentence, with the provider on hover", () => {
   assert.match(html, /data-feed="ok" title="Aircraft data from adsb.lol">Live, 7 s behind<\/p>/);
   // Changes of state are said once, without the delay ticking over.
   assert.match(html, /<span role="status" class="sr-only">Live<\/span>/);
-  assert.doesNotMatch(controls({ status: { feed: "connecting", lagMs: null, provider: null } }), /title=/);
+  assert.doesNotMatch(
+    controls({ status: { feed: "connecting", lagMs: null, provider: null } }),
+    /class="scope-plain-status[^>]*title=/,
+  );
   for (const [feed, words] of [
     ["connecting", "Connecting…"],
     ["limited", "Fewer aircraft than usual: the data source is limiting requests"],

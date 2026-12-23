@@ -266,16 +266,14 @@ export function describeScope(count: number, rangeNm: number, airportIata: strin
 }
 
 /**
- * "48 aircraft within 40 nautical miles of JFK: 6 landing, 4 leaving, 38
- * passing over." The plain view's summary, with no word of typing: it has
- * no field to type into.
+ * "48 aircraft on the radar around JFK: 6 landing, 4 leaving, 38 passing
+ * over." The plain view's summary of what is on the glass, as its counts
+ * are, with no word of typing: it has no field to type into.
  */
-export function describePlainScope(counts: ActivityCounts, rangeNm: number, airportIata: string): string {
-  const range = Number.isInteger(rangeNm) ? String(rangeNm) : rangeNm.toFixed(1);
-  const miles = rangeNm === 1 ? "nautical mile" : "nautical miles";
+export function describePlainScope(counts: ActivityCounts, airportIata: string): string {
   const count = counts.arriving + counts.departing + counts.passing;
-  if (count <= 0) return `No aircraft within ${range} ${miles} of ${airportIata}.`;
-  return `${grouped(count)} aircraft within ${range} ${miles} of ${airportIata}: ${countsWords(counts)}.`;
+  if (count <= 0) return `No aircraft on the radar around ${airportIata}.`;
+  return `${grouped(count)} aircraft on the radar around ${airportIata}: ${countsWords(counts)}.`;
 }
 
 function milesWords(nm: number): string {

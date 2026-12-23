@@ -48,6 +48,8 @@ export function plainPriorityOf(t: ScopeTarget, ctx: PlainLabelContext): number 
     distanceNm: t.distanceNm,
     heightAboveFieldFt: heightAboveFieldFt(t, ctx.field),
     coasting: t.status === "coast",
+    groundSpeedKt: t.groundSpeedKt,
+    rotorcraft: t.rotorcraft === true,
   });
 }
 

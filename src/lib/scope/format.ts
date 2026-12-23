@@ -368,8 +368,42 @@ function enrouteLines(t: ScopeTarget, level: BlockLevel, ctx: FormatContext): Li
   return lines;
 }
 
-/** Past this many characters an airline's full name gives way to its code. */
-export const PLAIN_NAME_MAX_CHARS = 22;
+/**
+ * Past this many characters an airline's name gives way to its code: a
+ * label that long would reach across a phone's glass.
+ */
+export const PLAIN_NAME_MAX_CHARS = 18;
+
+/**
+ * The name people use for an airline whose full one is long: the board
+ * and the gate say "Delta 1523", not "Delta Air Lines 1523". Only names
+ * nobody would mistake for another airline or a place.
+ */
+const SPOKEN_AIRLINE: Readonly<Record<string, string>> = {
+  "American Airlines": "American",
+  "Delta Air Lines": "Delta",
+  "United Airlines": "United",
+  "Southwest Airlines": "Southwest",
+  "Alaska Airlines": "Alaska",
+  "Spirit Airlines": "Spirit",
+  "Frontier Airlines": "Frontier",
+  "Hawaiian Airlines": "Hawaiian",
+  "Republic Airways": "Republic",
+  "SkyWest Airlines": "SkyWest",
+  "Sun Country Airlines": "Sun Country",
+  "Breeze Airways": "Breeze",
+  "Porter Airlines": "Porter",
+  "Turkish Airlines": "Turkish",
+  "Qatar Airways": "Qatar",
+  "Etihad Airways": "Etihad",
+  "Ethiopian Airlines": "Ethiopian",
+  "Singapore Airlines": "Singapore",
+  "Swiss Int'l Air Lines": "Swiss",
+  "Austrian Airlines": "Austrian",
+  "Brussels Airlines": "Brussels",
+  "Scandinavian Airlines": "SAS",
+  "All Nippon Airways": "ANA",
+};
 
 /**
  * "Delta Air Lines 1234": the airline the callsign's prefix names, and
@@ -382,11 +416,12 @@ export function airlineFlightName(callsign: string | null): string | null {
 }
 
 /**
- * The aircraft as a passenger would name it. Long is the airline and
- * flight number ("JetBlue 309"), short the code on a boarding pass
- * ("B6 309"); a long name that would crowd the scope takes the short
- * form. With no airline it is the callsign as broadcast, with no callsign
- * the registration, and with neither, nothing.
+ * The aircraft as a passenger would name it. Long is the airline as
+ * people say it and the flight number ("JetBlue 309", "Delta 1523"),
+ * short the code on a boarding pass ("B6 309"); a long name that would
+ * crowd the scope takes the short form. With no airline it is the
+ * callsign as broadcast, with no callsign the registration, and with
+ * neither, nothing.
  */
 export function plainName(
   t: Pick<ScopeTarget, "callsign" | "registration">,
@@ -395,8 +430,10 @@ export function plainName(
   const callsign = t.callsign?.trim() || null;
   if (!callsign) return t.registration?.trim() || null;
   if (form === "long") {
-    const long = airlineFlightName(callsign);
-    if (long === null) return callsign;
+    const airline = lookupAirline(callsign);
+    const number = parseFlightNumber(callsign);
+    if (!airline || !number) return callsign;
+    const long = `${SPOKEN_AIRLINE[airline] ?? airline} ${number}`;
     if (long.length <= PLAIN_NAME_MAX_CHARS) return long;
   }
   const iata = lookupAirlineIata(callsign);

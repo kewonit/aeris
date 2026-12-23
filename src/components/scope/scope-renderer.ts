@@ -16,6 +16,8 @@ import {
   markRadiusPx,
   planeOutline,
   ROTOR_MARK,
+  rotorBlades,
+  rotorOutlines,
   type MarkSize,
 } from "@/lib/scope/marks";
 import { applyBrightness, historyShades, SCOPE_PALETTES } from "@/lib/scope/palette";
@@ -132,6 +134,16 @@ const COAST_PERCENT = 50;
 const FILTERED_PERCENT = 26;
 /** Passing traffic is the quiet majority: its trail starts fainter. */
 const PASSING_TRAIL_PERCENT = 75;
+/** Dots in a plain trail, newest (under the mark) to oldest. */
+export const PLAIN_TRAIL_DOTS = 5;
+/** The most reports skipped between two dots, far out. */
+export const PLAIN_TRAIL_MAX_STRIDE = 4;
+/** History the plain view keeps per aircraft: a full trail at the widest stride. */
+export const PLAIN_HISTORY_DOTS = (PLAIN_TRAIL_DOTS - 1) * PLAIN_TRAIL_MAX_STRIDE + 1;
+/** An airliner's ground covered between two reports: 250 kt for 4 s. */
+const TRAIL_STEP_NM = (250 * 4) / 3_600;
+/** Dots closer than this run together into a line. */
+const TRAIL_GAP_PX = 6;
 /** Leaders sit under the lettering they lead to, so many of them never read as a web. */
 const LEADER_PERCENT = 50;
 /** Rings round a mark: picked, explained by the key, or in difficulty. */
@@ -423,6 +435,72 @@ export function runwayLabelCentre(
   return { x: threshold.x - dx * reach, y: threshold.y - dy * reach };
 }
 
+/** Runway ends this far from opposite are the two ends of one runway. */
+const RUNWAY_PAIR_DEG = 15;
+
+/**
+ * Ground on screen the plain view's labels keep off: the home runways,
+ * as a run of padded squares along each, reaching `beyondPx` past both
+ * thresholds where the runway numbers are lettered. An end whose other
+ * end is not given is a square at its threshold.
+ */
+export function runwayClearBoxes(
+  ends: readonly { x: number; y: number; headingDeg: number }[],
+  padPx: number,
+  beyondPx: number,
+): Box[] {
+  const boxes: Box[] = [];
+  const step = Math.max(2, padPx);
+  const square = (x: number, y: number) => boxes.push({ x: x - padPx, y: y - padPx, w: 2 * padPx, h: 2 * padPx });
+  const paired = new Set<number>();
+  ends.forEach((a, i) => {
+    if (paired.has(i)) return;
+    const dx = Math.sin(a.headingDeg * DEG);
+    const dy = -Math.cos(a.headingDeg * DEG);
+    // The far end lands the other way and lies ahead along this heading.
+    let far = -1;
+    let farAlong = Number.POSITIVE_INFINITY;
+    ends.forEach((b, j) => {
+      if (j === i || paired.has(j)) return;
+      // How far from exactly opposite the two headings are.
+      const off = Math.abs(((b.headingDeg - a.headingDeg + 360) % 360) - 180);
+      if (off > RUNWAY_PAIR_DEG) return;
+      const vx = b.x - a.x;
+      const vy = b.y - a.y;
+      const along = vx * dx + vy * dy;
+      const across = Math.abs(vx * dy - vy * dx);
+      if (along > 0 && across <= Math.max(2, along * 0.1) && along < farAlong) {
+        far = j;
+        farAlong = along;
+      }
+    });
+    if (far < 0) {
+      square(a.x - dx * beyondPx * 0.5, a.y - dy * beyondPx * 0.5);
+      return;
+    }
+    paired.add(i);
+    paired.add(far);
+    const length = farAlong + 2 * beyondPx;
+    const n = Math.max(1, Math.ceil(length / step));
+    for (let k = 0; k <= n; k += 1) {
+      const t = (k / n) * length - beyondPx;
+      square(a.x + dx * t, a.y + dy * t);
+    }
+  });
+  return boxes;
+}
+
+/**
+ * How many reports apart a plain trail's dots are at this scale: one
+ * close in, more as the map zooms out, so an airliner's dots stay about
+ * TRAIL_GAP_PX apart.
+ */
+export function plainTrailStride(pxPerNmValue: number): number {
+  if (!(pxPerNmValue > 0) || !Number.isFinite(pxPerNmValue)) return PLAIN_TRAIL_MAX_STRIDE;
+  const stride = Math.ceil(TRAIL_GAP_PX / (TRAIL_STEP_NM * pxPerNmValue));
+  return Math.min(PLAIN_TRAIL_MAX_STRIDE, Math.max(1, stride));
+}
+
 /** "10 nmi": a range ring's distance, whole miles where it is whole. */
 export function ringLabelText(nm: number): string {
   return `${Number.isInteger(nm) ? nm : nm.toFixed(1)} nmi`;
@@ -618,8 +696,23 @@ export type BlockLineMetrics = { style: BlockLineStyle; w: number; y: number; h:
 export type BlockMetrics = { w: number; h: number; lines: BlockLineMetrics[] };
 
 /**
+ * A comma in the mono face fills a whole cell, so "2,800" reads as
+ * "2, 800". The plain view's labels give it half a cell, closing the gap
+ * after it; a controller's block keeps its strict grid.
+ */
+export const PLAIN_COMMA_CELLS = 0.5;
+
+/** A plain label's text in cells, its commas at half a cell. */
+export function plainCells(text: string): number {
+  let cells = text.length;
+  for (let i = 0; i < text.length; i += 1) if (text[i] === ",") cells -= 1 - PLAIN_COMMA_CELLS;
+  return cells;
+}
+
+/**
  * Every line measured in its own lettering, so a short bold name over a
- * longer light line is sized, aligned, picked and placed as drawn.
+ * longer light line is sized, aligned, picked and placed as drawn. A
+ * block with line styles is the plain view's, whose commas are narrow.
  */
 export function blockMetrics(
   block: DataBlock,
@@ -627,11 +720,12 @@ export function blockMetrics(
 ): BlockMetrics {
   let w = 0;
   let y = 0;
+  const plain = block.styles !== undefined;
   const lines = block.lines.map((line, row): BlockLineMetrics => {
     const style = block.styles?.[row] ?? "body";
     const lettering = lineLettering(font, style);
     let cols = 0;
-    for (const segment of line) cols += segment.text.length;
+    for (const segment of line) cols += plain ? plainCells(segment.text) : segment.text.length;
     const metrics = { style, w: cols * lettering.charW, y, h: lettering.lineH };
     y += lettering.lineH;
     w = Math.max(w, metrics.w);
@@ -915,23 +1009,25 @@ function buildMarkPaths(): MarkPaths {
     d.arc(0, 0, MARK_DISC_PX[size], 0, Math.PI * 2);
     disc.push(d);
     if (size === "rotor") {
-      const { disc: rotor, body, boom, tailRotor } = ROTOR_MARK;
+      const { cabin, boom, tail } = ROTOR_MARK;
+      // Every part winds clockwise, so the fill is their union.
       const f = new Path2D();
-      f.arc(0, rotor.cy, rotor.r, 0, Math.PI * 2, false);
-      f.arc(0, rotor.cy, rotor.r - rotor.ring, 0, Math.PI * 2, true);
-      f.closePath();
-      f.ellipse(0, body.cy, body.rx, body.ry, 0, 0, Math.PI * 2);
-      f.rect(-boom.halfW, boom.y0, boom.halfW * 2, boom.y1 - boom.y0);
-      f.rect(-tailRotor.halfW, tailRotor.y0, tailRotor.halfW * 2, tailRotor.y1 - tailRotor.y0);
+      f.ellipse(0, cabin.cy, cabin.rx, cabin.ry, 0, 0, Math.PI * 2);
+      for (const points of rotorOutlines()) {
+        points.forEach(([x, y], k) => (k === 0 ? f.moveTo(x, y) : f.lineTo(x, y)));
+        f.closePath();
+      }
       fill.push(f);
       const o = new Path2D();
-      o.arc(0, rotor.cy, rotor.r - rotor.ring / 2, 0, Math.PI * 2);
-      o.moveTo(body.rx, body.cy);
-      o.ellipse(0, body.cy, body.rx, body.ry, 0, 0, Math.PI * 2);
-      o.moveTo(0, body.cy + body.ry);
+      o.ellipse(0, cabin.cy, cabin.rx, cabin.ry, 0, 0, Math.PI * 2);
+      for (const [[x0, y0], [x1, y1]] of rotorBlades()) {
+        o.moveTo(x0, y0);
+        o.lineTo(x1, y1);
+      }
+      o.moveTo(0, cabin.cy + cabin.ry);
       o.lineTo(0, boom.y1);
-      o.moveTo(-tailRotor.halfW, boom.y1);
-      o.lineTo(tailRotor.halfW, boom.y1);
+      o.moveTo(-tail.halfW, boom.y1);
+      o.lineTo(tail.halfW, boom.y1);
       outline.push(o);
       continue;
     }
@@ -1782,22 +1878,28 @@ export function createScopeRenderer(
     return false;
   }
 
-  /** History dots in each aircraft's own colour, one per real report. */
+  /**
+   * History dots in each aircraft's own colour, at real reports. Zoomed
+   * out, reports 4 s apart sit closer than a dot is wide and the trail
+   * hides under its own mark, so every second, third or fourth is drawn:
+   * the trail stays dotted and a few marks long, and the gaps still grow
+   * with speed.
+   */
   function drawPlainHistory(affine: Affine) {
-    const count = Math.max(0, Math.min(10, Math.floor(scene.settings.history)));
-    if (count === 0) return;
     const r = HISTORY_RADIUS_PX.plain;
+    const stride = plainTrailStride(pxPerNm(affine, scene.centre[1]));
     const { trails } = inksNow();
     const shadeCount = trails[0].length;
     const paths: (Path2D | null)[] = new Array<Path2D | null>(trails.length * shadeCount).fill(null);
     for (let i = 0; i < history.length; i += 1) {
       const dots = history[i];
-      const n = Math.min(count, dots.length / 2);
+      const n = Math.min(PLAIN_TRAIL_DOTS, Math.ceil(dots.length / 2 / stride));
       if (n === 0) continue;
       const set = kinds[i] * 2 + (states[i] === FAINT ? 1 : 0);
       for (let k = 0; k < n; k += 1) {
-        const x = affine.ax * dots[k * 2] + affine.bx;
-        const y = affine.ay * dots[k * 2 + 1] + affine.by;
+        const j = k * stride;
+        const x = affine.ax * dots[j * 2] + affine.bx;
+        const y = affine.ay * dots[j * 2 + 1] + affine.by;
         if (offScreen(x, y, cssW, cssH, r + 1)) continue;
         const slot = set * shadeCount + Math.min(k, shadeCount - 1);
         const path = (paths[slot] ??= new Path2D());
@@ -1858,7 +1960,7 @@ export function createScopeRenderer(
             ? [{ col: 0, text: segment.text, arrow: null }]
             : splitArrows(segment.text);
           for (const run of runs) {
-            const x = left + (col + run.col) * lettering.charW;
+            const x = left + (col + plainCells(segment.text.slice(0, run.col))) * lettering.charW;
             if (run.arrow) {
               const cx = x + lettering.charW / 2;
               if (pass === "halo") strokeArrow(g, cx, mid, run.arrow, lettering.sizePx, background, arrowWidth + PLAIN_HALO_PX - 1);
@@ -1867,14 +1969,20 @@ export function createScopeRenderer(
               if (pass === "halo") {
                 g.lineWidth = PLAIN_HALO_PX;
                 g.strokeStyle = background;
-                g.strokeText(run.text, x, mid);
               } else {
                 g.fillStyle = ink;
-                g.fillText(run.text, x, mid);
+              }
+              // Piece by piece between commas, each comma in half a cell.
+              let at = x;
+              for (const piece of run.text.split(/(,)/)) {
+                if (!piece) continue;
+                if (pass === "halo") g.strokeText(piece, at, mid);
+                else g.fillText(piece, at, mid);
+                at += plainCells(piece) * lettering.charW;
               }
             }
           }
-          col += segment.text.length;
+          col += plainCells(segment.text);
         }
       });
     }

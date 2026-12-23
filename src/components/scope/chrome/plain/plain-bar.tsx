@@ -111,13 +111,19 @@ function Dart() {
   );
 }
 
-/** Three level bars: flat when the radio is off, lifted while it plays. */
-function RadioLevel() {
+/** A speaker: its waves are faint while the radio is off, and full while it plays. */
+function Speaker() {
   return (
-    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" className="scope-plain-level">
-      <rect x="1" y="2" width="2" height="9" />
-      <rect x="5" y="2" width="2" height="9" />
-      <rect x="9" y="2" width="2" height="9" />
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" className="scope-plain-speaker">
+      <path d="M2.5 6.25h2.25L8 3.5v9L4.75 9.75H2.5Z" fill="currentColor" />
+      <path
+        className="scope-plain-speaker-waves"
+        d="M10.25 6a2.75 2.75 0 0 1 0 4M12.25 4.25a5.25 5.25 0 0 1 0 7.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.25}
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
@@ -262,7 +268,7 @@ export function PlainBar({
           }}
           {...item("radio")}
         >
-          <RadioLevel />
+          <Speaker />
           <span>Radio</span>
         </button>
         <button

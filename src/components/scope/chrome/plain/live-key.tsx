@@ -4,7 +4,14 @@ import { useId, useSyncExternalStore, type CSSProperties } from "react";
 import type { Activity, ActivityKind } from "@/lib/scope/activity";
 import { formatBlock } from "@/lib/scope/format";
 import { keyLines, readKeySeen, writeKeySeen } from "@/lib/scope/live-key";
-import { MARK_LENGTH_PX, planeOutline, ROTOR_MARK, type MarkSize } from "@/lib/scope/marks";
+import {
+  MARK_LENGTH_PX,
+  planeOutline,
+  ROTOR_MARK,
+  rotorBlades,
+  rotorOutlines,
+  type MarkSize,
+} from "@/lib/scope/marks";
 import type { ScopeTarget } from "@/lib/scope/types";
 import { markSize } from "@/lib/scope/wake";
 
@@ -62,39 +69,19 @@ function MarkShape({ size, filled }: { size: MarkSize; filled: boolean }) {
   const paint = filled
     ? { fill: "currentColor" }
     : { fill: "none", stroke: "currentColor", strokeWidth: OUTLINE_PX, strokeLinejoin: "round" as const };
-  if (size !== "rotor") {
-    const d = planeOutline(size).map(([x, y], i) => `${i === 0 ? "M" : "L"}${x} ${y}`).join("") + "Z";
-    return <path d={d} {...paint} />;
-  }
-  const { disc, body, boom, tailRotor } = ROTOR_MARK;
+  const path = (points: readonly (readonly [number, number])[]) =>
+    points.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x} ${y}`).join("") + "Z";
+  if (size !== "rotor") return <path d={path(planeOutline(size))} {...paint} />;
+  const { cabin, boom, tail } = ROTOR_MARK;
+  const parts = filled
+    ? rotorOutlines().map(path).join("")
+    : rotorBlades()
+        .map(([[x0, y0], [x1, y1]]) => `M${x0} ${y0}L${x1} ${y1}`)
+        .join("") + `M0 ${cabin.cy + cabin.ry}V${boom.y1}M${-tail.halfW} ${boom.y1}H${tail.halfW}`;
   return (
     <>
-      <circle
-        cx={0}
-        cy={disc.cy}
-        r={disc.r - disc.ring / 2}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={filled ? disc.ring : OUTLINE_PX}
-      />
-      <ellipse cx={0} cy={body.cy} rx={body.rx} ry={body.ry} {...paint} />
-      {filled ? (
-        <>
-          <rect x={-boom.halfW} y={boom.y0} width={boom.halfW * 2} height={boom.y1 - boom.y0} fill="currentColor" />
-          <rect
-            x={-tailRotor.halfW}
-            y={tailRotor.y0}
-            width={tailRotor.halfW * 2}
-            height={tailRotor.y1 - tailRotor.y0}
-            fill="currentColor"
-          />
-        </>
-      ) : (
-        <path
-          d={`M0 ${body.cy + body.ry}V${boom.y1}M${-tailRotor.halfW} ${boom.y1}H${tailRotor.halfW}`}
-          {...paint}
-        />
-      )}
+      <ellipse cx={0} cy={cabin.cy} rx={cabin.rx} ry={cabin.ry} {...paint} />
+      <path d={parts} {...paint} />
     </>
   );
 }

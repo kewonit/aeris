@@ -35,6 +35,7 @@ import { glideFrameMs } from "@/lib/scope/glide";
 import {
   nearestPlacement,
   pin,
+  placeAt,
   solveLabels,
   unpin,
   type LabelConfig,
@@ -83,7 +84,10 @@ import {
   mercatorY,
   offScreen,
   plainLeadSizePx,
+  PLAIN_HISTORY_DOTS,
   pxPerNm,
+  runwayClearBoxes,
+  RUNWAY_NUMBERS_MAX_NM,
   symbolRadiusPx,
   targetAlertStates,
   targetRadiusPx,
@@ -223,6 +227,37 @@ type Rect = { x: number; y: number; w: number; h: number };
 
 function overlaps(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+/** Glass kept round the home runways in the plain view, and how far past a threshold its number reaches. */
+const RUNWAY_CLEAR_PAD_PX = 6;
+const RUNWAY_NUMBER_REACH_PX = 24;
+
+/**
+ * A placement with its block wholly on a w × h screen: the one given if it
+ * is, else the nearest other direction, at its own leader length or the
+ * next ones out, that is. With none, the one given.
+ */
+function onScreenPlace(
+  input: LabelInput,
+  place: LabelPlacement,
+  cfg: LabelConfig,
+  w: number,
+  h: number,
+): LabelPlacement {
+  const inside = (p: LabelPlacement) => {
+    const x = input.x + p.rect.x;
+    const y = input.y + p.rect.y;
+    return x >= 0 && y >= 0 && x + p.rect.w <= w && y + p.rect.h <= h;
+  };
+  if (inside(place)) return place;
+  for (const len of [place.len, place.len + 1, place.len + 2]) {
+    for (const turn of [1, -1, 2, -2, 3, -3, 4]) {
+      const next = placeAt(input, place.dir + turn, len, cfg);
+      if (inside(next)) return next;
+    }
+  }
+  return place;
 }
 
 export default function ScopeCanvas(props: ScopeCanvasProps) {
@@ -366,7 +401,8 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
       const settings = p.settings;
       targets = buildTargets(table, trailMapRef.current, atMs, {
         centre: centre(),
-        settings,
+        // The plain view spaces its trail out as it zooms out, so it keeps more history.
+        settings: p.preset === "plain" ? { ...settings, history: PLAIN_HISTORY_DOTS } : settings,
         maxRangeNm: queryRadiusNm(settings.range),
       });
       alerts = settings.conflictAlert
@@ -451,6 +487,20 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
       };
     };
 
+    /** The home runways on screen as ground labels keep off, their numbers too when lettered. */
+    const homeRunwayBoxes = (affine: Affine, width: number, height: number): Rect[] => {
+      const p = propsRef.current;
+      if (p.runwayEnds.length === 0) return [];
+      const ppn = pxPerNm(affine, p.airport.lat);
+      const numbered = Math.min(width, height) / 2 / ppn <= RUNWAY_NUMBERS_MAX_NM * 1.02;
+      const ends = p.runwayEnds.map((end) => ({
+        x: affine.ax * mercatorX(end.lng, p.airport.lng) + affine.bx,
+        y: affine.ay * mercatorY(end.lat) + affine.by,
+        headingDeg: end.headingDeg,
+      }));
+      return runwayClearBoxes(ends, RUNWAY_CLEAR_PAD_PX, numbered ? RUNWAY_NUMBER_REACH_PX : 0);
+    };
+
     /**
      * The plain view's labels. The budget is dealt once a sweep; the
      * aircraft picked, pointed at or explained by the key is lettered in
@@ -521,11 +571,28 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
         labelInputs.set(t.id, input);
         return input;
       });
-      const placements = solveLabels(inputs, labelState, cfg);
+      // Labels keep off the home runways, which anchor the picture, and the controls over the glass.
+      chrome = chromeRects();
+      const runways = p.settings.maps.rwy ? homeRunwayBoxes(affine, width, height) : [];
+      const placements = new Map(solveLabels(inputs, labelState, cfg, [...runways, ...chrome]));
+      // A label that must show is never left hanging off the screen's edge.
+      for (const c of candidates) {
+        const input = labelInputs.get(c.t.id);
+        const place = placements.get(c.t.id);
+        if (!c.forced || !input || !place) continue;
+        const inside = onScreenPlace(input, place, cfg, width, height);
+        if (inside === place) continue;
+        placements.set(c.t.id, inside);
+        const st = labelState.get(c.t.id);
+        if (st && !st.pinned) {
+          st.dir = inside.dir;
+          st.len = inside.len;
+          st.since = now;
+        }
+      }
       solved = { placements, priorities: new Map(candidates.map((c) => [c.t.id, c.priority])) };
 
-      chrome = chromeRects();
-      const taken: Rect[] = [...chrome];
+      const taken: Rect[] = [...chrome, ...runways];
       const kept = new Set<string>();
       const rank = (c: (typeof candidates)[number]) =>
         (c.forced ? 10_000 : 0) + c.priority + (lettered.has(c.t.id) ? STICKY_FULL_BONUS : 0);
@@ -1139,9 +1206,11 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
   return (
     <canvas
       ref={canvasRef}
-      className="pointer-events-none absolute inset-0 size-full"
+      className="scope-canvas pointer-events-none absolute inset-0 size-full"
       role="img"
       aria-label={props.ariaLabel}
+      // Not in the tab order: focus comes back here when a panel over the glass closes.
+      tabIndex={-1}
     />
   );
 }

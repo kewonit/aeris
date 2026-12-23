@@ -280,12 +280,15 @@ type Env = { cfg: LabelConfig; grid: Grid; base: number; scratch: Box[] };
 
 /**
  * Places every input's block. `state` carries each label's placement and
- * timers between solves; it is updated in place.
+ * timers between solves; it is updated in place. `keepClear` is ground a
+ * block avoids as it would another target's symbol (the plain view's home
+ * runways, the controls over the glass).
  */
 export function solveLabels(
   inputs: readonly LabelInput[],
   state: Map<string, LabelState>,
   cfg: LabelConfig,
+  keepClear: readonly { x: number; y: number; w: number; h: number }[] = [],
 ): Map<string, LabelPlacement> {
   const steps = LEADER_LENGTHS_PX[cfg.preset].length;
   const base = clampLen(cfg.leaderLen, steps - 1);
@@ -300,6 +303,8 @@ export function solveLabels(
     const r = Math.max(0, input.symbolRadius);
     grid.add({ owner: input.id, kind: TARGET, x: input.x - r, y: input.y - r, w: 2 * r, h: 2 * r, mark: 0 });
   }
+  // Owned by no input, so every block counts it.
+  for (const r of keepClear) grid.add({ owner: "", kind: TARGET, x: r.x, y: r.y, w: r.w, h: r.h, mark: 0 });
   for (const [id, st] of state) if (!st.pinned && !present.has(id)) state.delete(id);
 
   // Priority first, then id, so the result never depends on input order.

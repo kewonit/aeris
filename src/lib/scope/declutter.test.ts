@@ -12,6 +12,8 @@ import {
   MIN_FULL_LABELS,
   PASSING_PRIORITY,
   plainPriority,
+  standing,
+  STANDING_PRIORITY,
   type PlainPriorityInput,
   type TierCandidate,
 } from "./declutter";
@@ -45,18 +47,32 @@ const WORST = { distanceNm: 240, coasting: true };
 /** A fresh departure: close in and low. */
 const FRESH = { activity: DEPARTING, heightAboveFieldFt: 2_000 };
 
-test("a phone gets about a dozen full labels and as many short ones", () => {
-  assert.deepEqual(labelBudget(375, 760), { full: 12, short: 12 });
+test("a phone gets about six full labels and two short ones", () => {
+  assert.deepEqual(labelBudget(375, 760), { full: 6, short: 2 });
 });
 
-test("a tablet gets more, and a desktop the cap", () => {
-  assert.deepEqual(labelBudget(768, 1024), { full: 33, short: 33 });
-  assert.deepEqual(labelBudget(1280, 760), { full: MAX_FULL_LABELS, short: MAX_FULL_LABELS });
+test("a tablet gets more, and a desktop the cap, with a third as many short ones", () => {
+  assert.deepEqual(labelBudget(768, 1024), { full: MAX_FULL_LABELS, short: 5 });
+  assert.deepEqual(labelBudget(1280, 760), { full: MAX_FULL_LABELS, short: 5 });
+  assert.deepEqual(labelBudget(640, 600), { full: 8, short: 3 });
 });
 
 test("the budget is clamped at both ends", () => {
   assert.equal(labelBudget(200, 300).full, MIN_FULL_LABELS);
   assert.equal(labelBudget(3840, 2160).full, MAX_FULL_LABELS);
+});
+
+test("there are never more short labels than full ones", () => {
+  for (const [w, h] of [
+    [200, 300],
+    [375, 760],
+    [640, 600],
+    [1280, 760],
+    [3840, 2160],
+  ]) {
+    const budget = labelBudget(w, h);
+    assert.ok(budget.short < budget.full, `${w}×${h}`);
+  }
 });
 
 test("a size that is not a size gets the minimum", () => {
@@ -67,7 +83,11 @@ test("a size that is not a size gets the minimum", () => {
     [Number.NaN, 760],
     [Number.POSITIVE_INFINITY, 760],
   ]) {
-    assert.deepEqual(labelBudget(w, h), { full: MIN_FULL_LABELS, short: MIN_FULL_LABELS }, `${w}×${h}`);
+    assert.deepEqual(
+      labelBudget(w, h),
+      { full: MIN_FULL_LABELS, short: Math.round(MIN_FULL_LABELS / 3) },
+      `${w}×${h}`,
+    );
   }
 });
 
@@ -105,6 +125,33 @@ test("other arrivals outrank other departures", () => {
 
 test("other departures outrank aircraft passing over", () => {
   assert.ok(priority({ activity: DEPARTING, ...WORST }) > priority({ activity: PASSING, ...BEST }));
+});
+
+test("an aircraft standing on the ground ranks below any overflight", () => {
+  const parked = { activity: PASSING, ...BEST, groundSpeedKt: 0, heightAboveFieldFt: 0 };
+  assert.ok(priority(parked) < priority({ activity: PASSING, ...WORST }));
+  assert.ok(priority({ ...parked, activity: DEPARTING }) < priority({ activity: PASSING, ...WORST }));
+  assert.ok(priority(parked) >= STANDING_PRIORITY);
+  // Nearer the field still ranks higher among them.
+  assert.ok(priority({ ...parked, distanceNm: 2 }) > priority({ ...parked, distanceNm: 9 }));
+});
+
+test("standing is slower than 40 kt; a helicopter that slow must also be low", () => {
+  assert.equal(standing({ groundSpeedKt: 39, heightAboveFieldFt: 2_000 }), true);
+  assert.equal(standing({ groundSpeedKt: 40, heightAboveFieldFt: 0 }), false);
+  assert.equal(standing({ groundSpeedKt: null, heightAboveFieldFt: 0 }), false);
+  assert.equal(standing({ heightAboveFieldFt: 0 }), false);
+  assert.equal(standing({ groundSpeedKt: Number.NaN, heightAboveFieldFt: 0 }), false);
+  assert.equal(standing({ groundSpeedKt: 0, rotorcraft: true, heightAboveFieldFt: 100 }), true);
+  // Hovering over the city: still worth naming.
+  assert.equal(standing({ groundSpeedKt: 0, rotorcraft: true, heightAboveFieldFt: 1_500 }), false);
+  assert.equal(standing({ groundSpeedKt: 0, rotorcraft: true, heightAboveFieldFt: null }), false);
+});
+
+test("a picked or hovered aircraft is named however still it stands", () => {
+  const parked = { groundSpeedKt: 0, heightAboveFieldFt: 0 };
+  assert.ok(priority({ ...parked, selected: true }) >= FORCED_PRIORITY);
+  assert.ok(priority({ ...parked, hovered: true }) >= FORCED_PRIORITY);
 });
 
 test("an aircraft with no answer yet ranks as passing over", () => {

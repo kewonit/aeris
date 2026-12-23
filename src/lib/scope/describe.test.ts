@@ -90,12 +90,12 @@ test("the scope is summed up as a count within range, with how to pick one", () 
 
 test("the plain view sums the scope up by what the traffic is doing, with no word of typing", () => {
   assert.equal(
-    describePlainScope({ arriving: 6, departing: 4, passing: 38 }, 40, "JFK"),
-    "48 aircraft within 40 nautical miles of JFK: 6 landing, 4 leaving, 38 passing over.",
+    describePlainScope({ arriving: 6, departing: 4, passing: 38 }, "JFK"),
+    "48 aircraft on the radar around JFK: 6 landing, 4 leaving, 38 passing over.",
   );
   assert.equal(
-    describePlainScope({ arriving: 0, departing: 0, passing: 0 }, 12.5, "JFK"),
-    "No aircraft within 12.5 nautical miles of JFK.",
+    describePlainScope({ arriving: 0, departing: 0, passing: 0 }, "JFK"),
+    "No aircraft on the radar around JFK.",
   );
 });
 

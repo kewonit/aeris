@@ -254,7 +254,7 @@ export function RadarScope({
   useEffect(() => {
     if (!isPlain && !keySeen && (selectedId !== null || panel === "help")) markScopeKeySeen();
   }, [isPlain, keySeen, selectedId, panel]);
-  const plain = usePlainView({ active: isPlain, sweep, rangeNm: settings.range });
+  const plain = usePlainView({ active: isPlain, sweep, rangeNm: settings.range, map, airportLng: airport.lng });
 
   const selectedTarget = useMemo(
     () => (selectedId ? (targets.find((t) => t.id === selectedId) ?? null) : null),
@@ -667,6 +667,18 @@ export function RadarScope({
     rootRef.current?.querySelector<HTMLElement>(PLAIN_OPENER[closed])?.focus();
   }, [panel, isPlain]);
 
+  // The flight panel gone, focus that was in it goes back to the radar
+  // picture, whose label sums the scope up, and not to the page.
+  const hadSelectionRef = useRef(false);
+  useEffect(() => {
+    const had = hadSelectionRef.current;
+    hadSelectionRef.current = selectedId !== null;
+    if (!isPlain || !had || selectedId !== null) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    glassRef.current?.querySelector<HTMLElement>(".scope-canvas")?.focus({ preventScroll: true });
+  }, [selectedId, isPlain]);
+
   /* ── Render ───────────────────────────────────────────────────────── */
 
   const recentre = useCallback(() => map?.recentre(), [map]);
@@ -681,7 +693,7 @@ export function RadarScope({
   const shownCount = targets.filter((t) => !t.filtered).length;
   const ariaLabel =
     isPlain && plainCounts
-      ? describePlainScope(plainCounts, settings.range, airport.iata)
+      ? describePlainScope(plainCounts, airport.iata)
       : describeScope(shownCount, settings.range, airport.iata);
   const armedHint = rbl.armed ? (rbl.pending ? "MEASURE: PICK THE SECOND POINT" : "MEASURE: PICK THE FIRST POINT") : null;
   const featuredSites = useMemo(() => featured, [featured]);

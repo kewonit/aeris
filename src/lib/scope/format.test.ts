@@ -450,7 +450,7 @@ test("a selected aircraft always gets the full label, brighter", () => {
 });
 
 test("the plain name falls back to the callsign, then the registration, then nothing", () => {
-  assert.equal(plainName(target({ callsign: "BAW117" }), "long"), "British Airways 117");
+  assert.equal(plainName(target({ callsign: "BAW11" }), "long"), "British Airways 11");
   assert.equal(plainName(target({ callsign: " jbu309 " }), "long"), "JetBlue 309");
   assert.equal(plainName(target({ callsign: "DAL0045" }), "short"), "DL 45");
   // No airline match: the callsign as broadcast, in both forms.
@@ -461,6 +461,7 @@ test("the plain name falls back to the callsign, then the registration, then not
   // An alphanumeric callsign is not a ticketed flight number.
   assert.equal(plainName(target({ callsign: "BAW5L" }), "long"), "British Airways 5L");
   assert.equal(plainName(target({ callsign: "BAW5L" }), "short"), "BAW5L");
+  assert.equal(plainName(target({ callsign: "BAW45L" }), "long"), "BAW45L");
   // No callsign: the registration. Neither: nothing, never the address.
   assert.equal(plainName(target({ callsign: null, registration: "N801DZ" }), "long"), "N801DZ");
   assert.equal(plainName(target({ callsign: "  ", registration: " G-EUPT " }), "short"), "G-EUPT");
@@ -468,13 +469,26 @@ test("the plain name falls back to the callsign, then the registration, then not
   assert.equal(plainName(target({ callsign: null, registration: "" }), "short"), null);
 });
 
-test("a long name over 22 characters takes the short form", () => {
-  assert.equal(PLAIN_NAME_MAX_CHARS, 22);
-  // "American Airlines 1234" is exactly 22.
-  assert.equal(plainName(target({ callsign: "AAL1234" }), "long"), "American Airlines 1234");
-  assert.equal(plainName(target({ callsign: "AAL12345" }), "long"), "AA 12345");
-  assert.equal(plainName(target({ callsign: "SIA321" }), "long"), "Singapore Airlines 321");
-  assert.equal(plainName(target({ callsign: "SIA3210" }), "long"), "SQ 3210");
+test("an airline goes by the name people say, and its flight number", () => {
+  assert.equal(plainName(target({ callsign: "AAL1234" }), "long"), "American 1234");
+  assert.equal(plainName(target({ callsign: "DAL1523" }), "long"), "Delta 1523");
+  assert.equal(plainName(target({ callsign: "UAL2759" }), "long"), "United 2759");
+  assert.equal(plainName(target({ callsign: "RPA4591" }), "long"), "Republic 4591");
+  assert.equal(plainName(target({ callsign: "SIA3210" }), "long"), "Singapore 3210");
+  // Names that are already what people say stay whole.
+  assert.equal(plainName(target({ callsign: "EDV5284" }), "long"), "Endeavor Air 5284");
+  // The short form is the boarding pass's, as before.
+  assert.equal(plainName(target({ callsign: "DAL1523" }), "short"), "DL 1523");
+});
+
+test("a name over 18 characters takes the short form", () => {
+  assert.equal(PLAIN_NAME_MAX_CHARS, 18);
+  // "British Airways 11" is exactly 18.
+  assert.equal(plainName(target({ callsign: "BAW11" }), "long"), "British Airways 11");
+  assert.equal(plainName(target({ callsign: "BAW117" }), "long"), "BA 117");
+  assert.equal(plainName(target({ callsign: "VIR15" }), "long"), "Virgin Atlantic 15");
+  assert.equal(plainName(target({ callsign: "VIR153" }), "long"), "VS 153");
+  assert.equal(plainName(target({ callsign: "JZA532" }), "long"), "QK 532");
   // Too long and no airline code: the callsign.
   assert.equal(plainName(target({ callsign: "BGA1" }), "long"), "BGA1");
   assert.deepEqual(lines(plain(target({ callsign: "UBA101", trend: 0 }))), ["UB 101", "18,000 ft  310 kt"]);

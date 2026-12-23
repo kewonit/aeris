@@ -8,6 +8,8 @@ import {
   outlineArea2,
   planeOutline,
   ROTOR_MARK,
+  rotorBlades,
+  rotorOutlines,
   type PlaneSize,
 } from "./marks";
 import { markSize } from "./wake";
@@ -61,8 +63,27 @@ test("a heavier class is a longer and wider mark", () => {
 
 test("a mark's radius reaches its edge, the helicopter's rotor included", () => {
   for (const size of PLANES) assert.equal(markRadiusPx(size), MARK_LENGTH_PX[size] / 2);
-  const disc = ROTOR_MARK.disc;
-  assert.ok(markRadiusPx("rotor") >= disc.r + Math.abs(disc.cy));
+  const reach = markRadiusPx("rotor");
+  for (const points of rotorOutlines()) {
+    for (const [x, y] of points) assert.ok(Math.hypot(x, y) <= reach + 1e-9, `(${x}, ${y})`);
+  }
+  const { cabin } = ROTOR_MARK;
+  assert.ok(reach >= Math.abs(cabin.cy) + cabin.ry);
+});
+
+test("the helicopter's parts wind clockwise, so they fill as one shape", () => {
+  const outlines = rotorOutlines();
+  assert.equal(outlines.length, 4);
+  for (const points of outlines) assert.ok(outlineArea2(points) > 0);
+});
+
+test("the helicopter's blades cross at the hub, and it is no bigger than an airliner", () => {
+  const { hub } = ROTOR_MARK;
+  for (const [[x0, y0], [x1, y1]] of rotorBlades()) {
+    assert.ok(Math.abs((x0 + x1) / 2 - hub.x) < 1e-9 && Math.abs((y0 + y1) / 2 - hub.y) < 1e-9);
+  }
+  const ys = rotorOutlines().flatMap((points) => points.map(([, y]) => y));
+  assert.ok(Math.max(...ys) - Math.min(...ys) <= MARK_LENGTH_PX.medium);
 });
 
 test("every size the wake table gives has a mark", () => {

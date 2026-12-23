@@ -28,9 +28,11 @@ export type PlainStatus = {
 
 export type PlainControlsProps = {
   rangeNm: number;
+  /** Zooming out is possible: the range can grow. */
   canWiden: boolean;
+  /** Zooming in is possible: the range can shrink. */
   canNarrow: boolean;
-  /** +1 shows more sky (wider range), -1 less. */
+  /** +1 zooms out (a wider range), -1 in. */
   onRange: (step: 1 | -1) => void;
   offCentre: boolean;
   onRecentre: () => void;
@@ -88,7 +90,7 @@ export function plainFeedState(feed: {
   return "ok";
 }
 
-/** The range as the stepper shows it, in whole nautical miles. */
+/** The range as its readout shows it, in whole nautical miles. */
 export function plainRangeText(rangeNm: number): string {
   return `${Math.max(1, Math.round(rangeNm))} nmi`;
 }
@@ -109,6 +111,21 @@ function Crosshair() {
         <path d="M8 1v2.5M8 12.5V15M1 8h2.5M12.5 8H15" />
       </g>
       <circle cx="8" cy="8" r="1" fill="currentColor" />
+    </svg>
+  );
+}
+
+/** A drawn minus or plus, so both sit on the same centre whatever the face. */
+function StepGlyph({ plus = false }: { plus?: boolean }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" className="shrink-0">
+      <path
+        d={plus ? "M2.5 7h9M7 2.5v9" : "M2.5 7h9"}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.5}
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
@@ -300,32 +317,35 @@ export function PlainControls({
 
         <Layers layers={layers} onLayer={onLayer} onControllerView={onControllerView} />
 
+        {/* As on any map: + goes in closer, − out farther, as the keys do. */}
         <div className="scope-plain-range">
-          <button
-            type="button"
-            className="scope-plain-step"
-            aria-label="Show less sky"
-            aria-disabled={canNarrow ? undefined : true}
-            onClick={() => {
-              if (canNarrow) onRange(-1);
-            }}
-          >
-            −
-          </button>
           <output className="scope-plain-range-value scope-text" aria-live="polite">
             <span aria-hidden="true">{plainRangeText(rangeNm)}</span>
-            <span className="sr-only">{`${nm} nautical miles`}</span>
+            <span className="sr-only">{`Out to ${nm} nautical miles`}</span>
           </output>
           <button
             type="button"
             className="scope-plain-step"
-            aria-label="Show more sky"
+            aria-label="Zoom out"
+            title="Zoom out (−)"
             aria-disabled={canWiden ? undefined : true}
             onClick={() => {
               if (canWiden) onRange(1);
             }}
           >
-            +
+            <StepGlyph />
+          </button>
+          <button
+            type="button"
+            className="scope-plain-step"
+            aria-label="Zoom in"
+            title="Zoom in (+)"
+            aria-disabled={canNarrow ? undefined : true}
+            onClick={() => {
+              if (canNarrow) onRange(-1);
+            }}
+          >
+            <StepGlyph plus />
           </button>
         </div>
       </div>

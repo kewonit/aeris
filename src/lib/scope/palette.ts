@@ -35,12 +35,14 @@ const PLAIN: ScopePalette = {
   background: PLAIN_GLASS,
   // Runways and centrelines are the strongest furniture, rings and
   // coastlines the weakest, and all of it stays under the dimmest text.
-  map: "#4E5661",
-  mapDim: "#303741",
-  ring: "#343B45",
-  airway: "#3B424D",
-  symbol: "#474E59",
-  compass: "#4A515C",
+  // The weakest still have to be found at a glance: a 1 px ring under
+  // 2:1 vanishes on most screens, and with it the sense of a radar.
+  map: "#5A626D",
+  mapDim: "#414954",
+  ring: "#464E59",
+  airway: "#48505B",
+  symbol: "#4A525D",
+  compass: "#545C67",
   target: PLAIN_PASSING,
   data: "#E6E9EE",
   dataSelected: "#FFFFFF",
