@@ -373,3 +373,17 @@ test("the traffic keeps its see-through colour, placed in degrees", () => {
   assert.equal(alpha(followed), 255);
   assert.notEqual(traffic.props.coordinateSystem, "meter-offsets");
 });
+
+test("aircraft on imagery are layers of their own, so deck lights them afresh", () => {
+  const params = narrowbodyParams(new Map());
+  const lit = buildAircraftModelLayers(params);
+  const flat = buildAircraftModelLayers({ ...params, onImagery: true });
+  const lighting = new Map<string, unknown>();
+  for (const layer of [...lit, ...flat]) {
+    const known = lighting.get(layer.props.id);
+    assert.ok(known === undefined || known === layer.props._lighting, layer.props.id);
+    lighting.set(layer.props.id, layer.props._lighting);
+  }
+  assert.ok(lit.every((layer) => layer.props._lighting === "pbr"));
+  assert.ok(flat.every((layer) => layer.props._lighting === "flat"));
+});
