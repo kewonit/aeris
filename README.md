@@ -138,13 +138,19 @@ A workflow rebuilds the snapshot every Monday and opens a draft PR when it chang
 
 `/scope/<iata>` shows an airport's live traffic on a radar scope, and opens on a plain view for people who are not controllers. It looks like the main map: each aircraft is a small plane pointing the way it flies, green if it is landing here, amber if it is leaving and grey if it is only passing; the counts at the bottom are the colour key and filter the picture. Flights using the airport carry their name over their height (`JetBlue 309` over `↓ 3,000 ft`), only where there is clear space for it, so labels never overlap. Pick any aircraft for its photo, its route and a sentence about what it is doing.
 
-**Controller view** shows the same traffic as a US approach scope after STARS or a European en-route display, with coded labels; `?mode=trml` and `?mode=enrt` open those directly. The scope is drawn from public ADS-B data a few seconds behind real time: it is not radar and not for navigation.
+**Controller view** shows the same traffic the way controllers see it; `?mode=trml` and `?mode=enrt` open its two looks directly:
+
+- **US approach**, after the FAA's STARS scopes: black glass, a compass rose, blue targets with a letter for whose they are and a tail of where they have been. Flights landing at or leaving the airport have white two-line labels, everyone else a short green one, and arrivals are listed next to land first. Heights are corrected for the airport's pressure, as on the real one.
+- **European en route**, after EUROCONTROL's displays: grey glass, three-line labels for the airport's own flights, quiet ones for the rest, a speed vector and an arrivals window.
+
+A label that would cover another label, an aircraft or a list is left off until there is room; point at the aircraft to read it. The scope is drawn from public ADS-B data a few seconds behind real time: it is not radar and not for navigation.
 
 The video map comes from `public/data/scope`, built from [OurAirports](https://ourairports.com/data/) runways and navaids worldwide and FAA NASR fixes and airways (United States only), both public domain. Data is split into 4° cells, so a scope loads a few small files.
 
 ```bash
 pnpm data:scope         # download both sources and rebuild the video map data
 pnpm data:scope:check   # check the committed files against the manifest
+pnpm data:scope-font    # rebuild the approach scope's typeface from its strokes
 ```
 
 ## License
