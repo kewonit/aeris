@@ -14,7 +14,10 @@ import {
   WebMercatorViewport,
 } from "@deck.gl/core";
 
-import type { DeckGLOverlay } from "./flight-layer-constants";
+import type {
+  DeckGLOverlay,
+  FpvDrawnPosition,
+} from "./flight-layer-constants";
 import {
   AIRCRAFT_PICK_RADIUS_PX,
   SELECTION_FADE_MS,
@@ -875,22 +878,29 @@ export function FlightLayers({
         // The first person aircraft flies the same path as on the map, and
         // the camera follows it exactly where it is drawn.
         const drawn = fpvId ? interpolatedMapRef.current.get(fpvId) : null;
+        const drawnPosition = (
+          flight: FlightState | null | undefined,
+        ): FpvDrawnPosition | null =>
+          flight && flight.longitude != null && flight.latitude != null
+            ? {
+                lng: flight.longitude,
+                lat: flight.latitude,
+                elevation: aircraftElevationMeters(
+                  flight.baroAltitude,
+                  altitudeMode,
+                ),
+                track: Number.isFinite(flight.trueTrack)
+                  ? flight.trueTrack
+                  : null,
+                onGround: flight.onGround,
+                speed:
+                  trafficMotionRef.current.stateOf(flight.icao24)?.speed ??
+                  null,
+              }
+            : null;
         const drawnOut = fpvDrawnRefRef.current;
         if (drawnOut) {
-          drawnOut.current =
-            drawn && drawn.longitude != null && drawn.latitude != null
-              ? {
-                  lng: drawn.longitude,
-                  lat: drawn.latitude,
-                  elevation: aircraftElevationMeters(
-                    drawn.baroAltitude,
-                    altitudeMode,
-                  ),
-                  track: Number.isFinite(drawn.trueTrack)
-                    ? drawn.trueTrack
-                    : null,
-                }
-              : null;
+          drawnOut.current = drawnPosition(drawn);
         }
 
         // The followed aircraft, where it is drawn this frame, for the
@@ -902,20 +912,7 @@ export function FlightLayers({
             followId && followId !== fpvId
               ? interpolatedMapRef.current.get(followId)
               : null;
-          followOut.current =
-            followed && followed.longitude != null && followed.latitude != null
-              ? {
-                  lng: followed.longitude,
-                  lat: followed.latitude,
-                  elevation: aircraftElevationMeters(
-                    followed.baroAltitude,
-                    altitudeMode,
-                  ),
-                  track: Number.isFinite(followed.trueTrack)
-                    ? followed.trueTrack
-                    : null,
-                }
-              : null;
+          followOut.current = drawnPosition(followed);
         }
 
         // The first person camera moves to where the aircraft is now drawn,

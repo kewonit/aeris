@@ -338,6 +338,7 @@ function FlightTrackerInner({
     pendingFpvRef,
     fpvIcao24,
     fpvFlight,
+    fpvDrawnRef,
     followIcao24,
     followFlight,
     selectedIcao24,

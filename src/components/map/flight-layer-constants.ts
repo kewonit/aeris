@@ -88,7 +88,7 @@ export type FlightLayerProps = {
  */
 export type MoveCamera = (frameTime: number) => boolean;
 
-/** Where the first person aircraft is drawn this frame. */
+/** Where the first person or followed aircraft is drawn this frame. */
 export type FpvDrawnPosition = {
   lng: number;
   lat: number;
@@ -96,4 +96,8 @@ export type FpvDrawnPosition = {
   elevation: number;
   /** Degrees, or null until a track is known. */
   track: number | null;
+  /** Whether it has touched down as drawn, some seconds behind its reports. */
+  onGround: boolean;
+  /** Metres per second over the ground as drawn, or null when not known. */
+  speed: number | null;
 };
