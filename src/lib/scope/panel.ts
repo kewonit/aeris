@@ -1,9 +1,7 @@
-import type { FlightState } from "@/lib/opensky-types";
 import type { RouteAirport } from "@/lib/route-lookup";
 import type { ActivityKind } from "./activity";
 import { emergencyPlainWords, sizeWords } from "./describe";
 import { airlineFlightName, plainName } from "./format";
-import { stripLines } from "./strip";
 import type { ScopeTarget, VerticalTrend } from "./types";
 
 /*
@@ -30,7 +28,7 @@ function squash(s: string): string {
  */
 export function panelName(t: Pick<ScopeTarget, "id" | "callsign" | "registration">): string {
   const callsign = t.callsign?.trim() || null;
-  return airlineFlightName(callsign) ?? plainName(t, "long") ?? `Aircraft ${t.id.toUpperCase()}`;
+  return airlineFlightName(callsign) ?? plainName(t) ?? `Aircraft ${t.id.toUpperCase()}`;
 }
 
 /**
@@ -40,8 +38,6 @@ export function panelName(t: Pick<ScopeTarget, "id" | "callsign" | "registration
 export function panelCallsign(t: Pick<ScopeTarget, "id" | "callsign" | "registration">): string | null {
   const callsign = t.callsign?.trim().toUpperCase() || null;
   if (!callsign) return null;
-  const short = plainName(t, "short");
-  if (short !== null && squash(short) === callsign) return null;
   if (squash(panelName(t)) === callsign) return null;
   return callsign;
 }
@@ -190,14 +186,4 @@ export function emergencyLines(
   if (!shown || !t.emergency) return null;
   const what = emergencyPlainWords(t.emergency);
   return what ? { what, reassurance: EMERGENCY_REASSURANCE } : null;
-}
-
-/**
- * The flight strip's rows, for a controller: callsign, then type, wake,
- * registration and squawk, then altitude, selected altitude, ground speed
- * and vertical speed, then where the position came from and its age.
- */
-export function controllerRows(target: ScopeTarget, flight: FlightState | null): string[][] {
-  const strip = stripLines(target, flight, null, "plain");
-  return [[strip.name], strip.identity, strip.motion, [strip.source]].filter((row) => row.length > 0);
 }

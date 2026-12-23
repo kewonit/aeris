@@ -1,11 +1,7 @@
 /*
- * Which aircraft the plain view names, and how fully. A controller reads a
+ * Which aircraft the plain view would rather name. A controller reads a
  * label beside every target; a visitor cannot read two hundred, and the
- * eye wants a handful of names with quiet marks around them. So the
- * screen gets a small budget of full labels (the name over height and
- * speed), a third as many short ones (the name alone), and every other
- * aircraft keeps its mark. A hidden label comes back when its aircraft is
- * hovered or picked.
+ * eye wants a handful of names with quiet marks around them.
  *
  * The order is what a visitor most wants named: the aircraft they chose,
  * then one in difficulty, then the arrivals lined up to land, fresh
@@ -13,30 +9,7 @@
  * anything standing on the ground.
  */
 
-import type { Activity, ActivityKind, QueuePlace } from "./activity";
-import type { PlainTier } from "./types";
-
-/** One full label per this much canvas, in CSS pixels squared. */
-const PX2_PER_FULL_LABEL = 48_000;
-export const MIN_FULL_LABELS = 4;
-export const MAX_FULL_LABELS = 16;
-/** Short labels to a full one. */
-const SHORT_PER_FULL = 1 / 3;
-
-export type LabelBudget = { full: number; short: number };
-
-/**
- * How many labels a canvas this size can carry: about 6 full ones on a
- * phone, the cap on a desktop, and a third as many short ones.
- */
-export function labelBudget(widthPx: number, heightPx: number): LabelBudget {
-  const area = widthPx * heightPx;
-  const full =
-    widthPx > 0 && heightPx > 0 && Number.isFinite(area)
-      ? Math.min(MAX_FULL_LABELS, Math.max(MIN_FULL_LABELS, Math.round(area / PX2_PER_FULL_LABEL)))
-      : MIN_FULL_LABELS;
-  return { full, short: Math.round(full * SHORT_PER_FULL) };
-}
+import type { Activity, QueuePlace } from "./activity";
 
 /*
  * Priority bands, highest first, a hundred apart. Every aircraft in a band
@@ -52,13 +25,13 @@ export const DEPARTING_PRIORITY = 200;
 export const PASSING_PRIORITY = 100;
 export const STANDING_PRIORITY = 0;
 
-/** At or above this a label is shown in full, whatever the budget. */
+/** At or above this a label is always shown. */
 export const FORCED_PRIORITY = EMERGENCY_PRIORITY;
 
 /*
  * Inside a band (100 wide), a coasting aircraft, with no report for 15 s,
  * sits in the bottom 10 and every other one between 20 and 90. The gaps
- * are wider than either bonus below, so a label held from the last sweep
+ * are wider than the bonus below, so a label held from the last sweep
  * never lifts a coasting aircraft over a live one, nor anything into the
  * band above.
  */
@@ -67,12 +40,11 @@ const LIVE_FLOOR = 20;
 const LIVE_SPAN = 70;
 
 /**
- * Added for ranking only to an aircraft that held a tier at the last
- * sweep, so a slightly better newcomer does not take its label and a
- * crowded picture does not flicker.
+ * Added for ranking only to an aircraft already labelled, so a slightly
+ * better newcomer does not take its label and a crowded picture does not
+ * flicker.
  */
-export const STICKY_FULL_BONUS = 8;
-export const STICKY_SHORT_BONUS = 4;
+export const STICKY_BONUS = 8;
 
 /**
  * Nearness halves by 10 nm and quarters by 30: a few miles matter most
@@ -167,60 +139,4 @@ function band(input: PlainPriorityInput): { floor: number; rank: number } {
 export function plainPriority(input: PlainPriorityInput): number {
   const { floor, rank } = band(input);
   return input.coasting ? floor + COAST_SPAN * rank : floor + LIVE_FLOOR + LIVE_SPAN * rank;
-}
-
-export type TierCandidate = { id: string; priority: number; kind: ActivityKind };
-
-export type TierOptions = {
-  /** Each aircraft's tier at the last sweep. */
-  previous?: ReadonlyMap<string, PlainTier>;
-  /** Only aircraft doing this compete for labels; the rest keep a mark unless forced. */
-  filter?: ActivityKind | null;
-};
-
-function whole(n: number): number {
-  return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
-}
-
-/**
- * Each aircraft's label tier. Forced ones are always full and spend the
- * full budget first, even past it; the rest take what full labels are
- * left, then the short ones, by priority. An aircraft missing from the
- * result keeps its mark alone.
- */
-export function assignTiers(
-  candidates: readonly TierCandidate[],
-  budget: LabelBudget,
-  opts: TierOptions = {},
-): Map<string, PlainTier> {
-  const ranked: { id: string; forced: boolean; rank: number }[] = [];
-  for (const c of candidates) {
-    const forced = c.priority >= FORCED_PRIORITY;
-    if (!forced && opts.filter && c.kind !== opts.filter) continue;
-    const held = opts.previous?.get(c.id);
-    const bonus = held === "full" ? STICKY_FULL_BONUS : held === "short" ? STICKY_SHORT_BONUS : 0;
-    ranked.push({ id: c.id, forced, rank: (Number.isNaN(c.priority) ? -Infinity : c.priority) + bonus });
-  }
-  ranked.sort(
-    (a, b) =>
-      Number(b.forced) - Number(a.forced) ||
-      b.rank - a.rank ||
-      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-  );
-
-  const tiers = new Map<string, PlainTier>();
-  let full = whole(budget.full);
-  let short = whole(budget.short);
-  for (const c of ranked) {
-    if (c.forced || full > 0) {
-      tiers.set(c.id, "full");
-      full -= 1;
-    } else if (short > 0) {
-      tiers.set(c.id, "short");
-      short -= 1;
-    } else {
-      break;
-    }
-  }
-  return tiers;
 }

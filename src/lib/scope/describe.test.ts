@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Activity, QueuePlace } from "./activity";
 import {
+  colourWords,
   activitySentence,
   compassWords,
   countsWords,
@@ -91,7 +92,7 @@ test("the scope is summed up as a count within range, with how to pick one", () 
 test("the plain view sums the scope up by what the traffic is doing, with no word of typing", () => {
   assert.equal(
     describePlainScope({ arriving: 6, departing: 4, passing: 38 }, "JFK"),
-    "48 aircraft on the radar around JFK: 6 landing, 4 leaving, 38 passing over.",
+    "48 aircraft on the radar around JFK: 6 landing, 4 leaving, 38 passing.",
   );
   assert.equal(
     describePlainScope({ arriving: 0, departing: 0, passing: 0 }, "JFK"),
@@ -212,6 +213,31 @@ test("an overflight is passing over, at its height when that is known", () => {
   assert.equal(activitySentence({ ...high, distanceNm: 0.9, altitudeFt: null }, passing, null, "JFK"), "Passing over JFK.");
 });
 
+test("an aircraft using another airport says which, never that it is passing over", () => {
+  const near = target({ altitudeFt: 2_000, trend: -1, distanceNm: 10, bearingDeg: 0 });
+  const lga = { ...passing, elsewhere: "LGA" };
+  assert.equal(
+    activitySentence(near, lga, null, "JFK"),
+    "Flying to or from LGA, 10 nautical miles north of JFK.",
+  );
+  assert.match(describeTarget(near, "JFK", null, lga), /using LGA/);
+});
+
+test("an aircraft standing at the airport is on the ground, whatever else it seems to be doing", () => {
+  const parked = target({ altitudeFt: 0, trend: 0, distanceNm: 0.6, bearingDeg: 0 });
+  assert.equal(activitySentence(parked, { ...passing, onGround: true }, null, "JFK"), "On the ground at JFK.");
+  const rolling = { kind: "arriving" as const, runway: "22L", toThresholdNm: 0, onGround: true };
+  assert.equal(activitySentence(parked, rolling, null, "JFK"), "On the ground at JFK.");
+  // On the ground at some other airport is not on the ground here.
+  assert.doesNotMatch(activitySentence({ ...parked, distanceNm: 9 }, rolling, null, "JFK"), /ground/);
+});
+
+test("each colour is named in words, so nobody has to tell it by eye", () => {
+  assert.match(colourWords("arriving"), /^Green .*landing/);
+  assert.match(colourWords("departing"), /^Amber .*leaving/);
+  assert.match(colourWords("passing"), /^Grey .*passing/);
+});
+
 test("without an activity the sentence says only where the aircraft is", () => {
   const t = target({ altitudeFt: 4_520, distanceNm: 12.3, bearingDeg: 47 });
   assert.equal(activitySentence(t, null, null, "JFK"), "At 4,500 feet, 12 nautical miles north-east of JFK.");
@@ -249,8 +275,8 @@ test("ordinals read as people say them", () => {
 });
 
 test("the counts read as the top bar says them", () => {
-  assert.equal(countsWords({ arriving: 6, departing: 4, passing: 48 }), "6 landing, 4 leaving, 48 passing over");
-  assert.equal(countsWords({ arriving: 0, departing: 0, passing: 1_204 }), "0 landing, 0 leaving, 1,204 passing over");
+  assert.equal(countsWords({ arriving: 6, departing: 4, passing: 48 }), "6 landing, 4 leaving, 48 passing");
+  assert.equal(countsWords({ arriving: 0, departing: 0, passing: 1_204 }), "0 landing, 0 leaving, 1,204 passing");
 });
 
 test("an emergency is said calmly, and a hijack code not at all", () => {
@@ -304,5 +330,5 @@ test("the announcement says what the aircraft is doing, after its name", () => {
   );
   assert.match(describeTarget(t, "JFK", null, arriving()), /^Delta Air Lines 1234, arriving, B739,/);
   assert.match(describeTarget(t, "JFK", null, departing), /^Delta Air Lines 1234, departing, B739,/);
-  assert.match(describeTarget(t, "JFK", null, passing), /^Delta Air Lines 1234, passing over, B739,/);
+  assert.match(describeTarget(t, "JFK", null, passing), /^Delta Air Lines 1234, passing, B739,/);
 });

@@ -21,10 +21,20 @@ import {
   type MarkSize,
 } from "@/lib/scope/marks";
 import { applyBrightness, historyShades, SCOPE_PALETTES } from "@/lib/scope/palette";
+import type { PlainTag } from "@/lib/scope/plain-labels";
+import {
+  markInRect,
+  placeTags,
+  tagAlign,
+  tagLimit,
+  type TagInput,
+  type TagMark,
+  type TagPlace,
+  type TagSide,
+} from "@/lib/scope/tags";
 import { markSize } from "@/lib/scope/wake";
-import { SCOPE_RING_MAX_NM, wrapLngNear } from "./scope-map-style";
+import { scopeRings, wrapLngNear } from "./scope-map-style";
 import type {
-  BlockLineStyle,
   BlockSegment,
   DataBlock,
   LngLat,
@@ -106,21 +116,26 @@ const BLOCK_HIT_SLOP_PX = 2;
 const MOVING_KT = 1;
 
 /*
- * The plain view. Its labels are a bold name over a lighter line, each
- * with a 2 px halo; a picked or pointed-at label sits on a plate of the
- * glass colour with a hairline edge, squared like the rest of the scope.
+ * The plain view, lettered in the app's own sans. A label is a name over
+ * a quieter line, straight on the map with a thin dark edge to lift it
+ * off the water; a picked or pointed-at one has a plate, drawn as the
+ * app's own floating controls are.
  */
-const PLAIN_HALO_PX = 4;
-const PLAIN_SPRITE_PAD_PX = 3;
-const PLATE_PAD_X_PX = 5;
-const PLATE_PAD_Y_PX = 3;
-/** The name line is this much larger than the line under it; a step less on a phone. */
-const PLAIN_LEAD_STEP_PX = 2;
-const PLAIN_LEAD_STEP_NARROW_PX = 1;
-/** Narrower than this, the canvas is a phone's. */
-export const PLAIN_NARROW_PX = 480;
-/** The compass letters' centres sit this far in from the edge. */
-const PLAIN_COMPASS_INSET_PX = 12;
+const TAG_NAME_PX = 13;
+const TAG_NAME_LINE_PX = 16;
+const TAG_DETAIL_PX = 11;
+const TAG_DETAIL_LINE_PX = 14;
+const TAG_HALO_PX = 3;
+const TAG_HALO_ALPHA = 0.45;
+const TAG_ARROW_PX = 11;
+const PLATE_PAD_X_PX = 10;
+const PLATE_PAD_Y_PX = 6;
+const PLATE_RADIUS_PX = 12;
+/** Ring distances and runway numbers. */
+const NOTE_PX = 11;
+/** Kept clear round the home runways, and how far past a threshold its number reaches. */
+const RUNWAY_CLEAR_PAD_PX = 4;
+const RUNWAY_NUMBER_REACH_PX = 20;
 /** Runway numbers show at this range and closer. */
 export const RUNWAY_NUMBERS_MAX_NM = 12;
 /**
@@ -132,8 +147,6 @@ export const RING_LABEL_BEARINGS: readonly number[] = [60, 120, 300, 240, 20, 16
 /** A dimmed mark: coasting, or hidden behind a filter. */
 const COAST_PERCENT = 50;
 const FILTERED_PERCENT = 26;
-/** Passing traffic is the quiet majority: its trail starts fainter. */
-const PASSING_TRAIL_PERCENT = 75;
 /** Dots in a plain trail, newest (under the mark) to oldest. */
 export const PLAIN_TRAIL_DOTS = 5;
 /** The most reports skipped between two dots, far out. */
@@ -144,13 +157,8 @@ export const PLAIN_HISTORY_DOTS = (PLAIN_TRAIL_DOTS - 1) * PLAIN_TRAIL_MAX_STRID
 const TRAIL_STEP_NM = (250 * 4) / 3_600;
 /** Dots closer than this run together into a line. */
 const TRAIL_GAP_PX = 6;
-/** Leaders sit under the lettering they lead to, so many of them never read as a web. */
-const LEADER_PERCENT = 50;
-/** Rings round a mark: picked, explained by the key, or in difficulty. */
+/** Rings round a mark: picked, or in difficulty. */
 const MARK_RING_GAP_PX = 4;
-const EXAMPLE_PULSE_MS = 2_400;
-/** Under this the example ring's pulse is drawn often enough to look smooth. */
-export const EXAMPLE_PULSE_FRAME_MS = 66;
 
 /* ── Projection ─────────────────────────────────────────────────────── */
 
@@ -381,42 +389,6 @@ export function compassLayout(
     labels.push({ text: label, x, y, w: bw, h: bh });
   }
   return { ticks, labels };
-}
-
-/**
- * The plain view's compass: N, E, S and W at the middle of each edge,
- * and nothing else. A letter that would sit under the lettering over the
- * scope moves inward, clear of it.
- */
-export function plainCompassLayout(
-  w: number,
-  h: number,
-  text: { charW: number; lineH: number },
-  avoid: readonly Box[] = [],
-): CompassLabel[] {
-  if (!(w > 0 && h > 0)) return [];
-  const bw = text.charW;
-  const bh = text.lineH;
-  const inset = PLAIN_COMPASS_INSET_PX;
-  const sides: { text: string; x: number; y: number; dx: number; dy: number }[] = [
-    { text: "N", x: w / 2 - bw / 2, y: inset - bh / 2, dx: 0, dy: 1 },
-    { text: "E", x: w - inset - bw / 2, y: h / 2 - bh / 2, dx: -1, dy: 0 },
-    { text: "S", x: w / 2 - bw / 2, y: h - inset - bh / 2, dx: 0, dy: -1 },
-    { text: "W", x: inset - bw / 2, y: h / 2 - bh / 2, dx: 1, dy: 0 },
-  ];
-  return sides.map((side) => {
-    const box = { x: side.x, y: side.y, w: bw, h: bh };
-    // A few passes: stepping past one box can land on another.
-    for (let pass = 0; pass < 4; pass += 1) {
-      const hit = avoid.find((other) => overlaps(other, box));
-      if (!hit) break;
-      if (side.dy > 0) box.y = hit.y + hit.h + COMPASS_LABEL_GAP_PX;
-      else if (side.dy < 0) box.y = hit.y - COMPASS_LABEL_GAP_PX - bh;
-      else if (side.dx > 0) box.x = hit.x + hit.w + COMPASS_LABEL_GAP_PX;
-      else box.x = hit.x - COMPASS_LABEL_GAP_PX - bw;
-    }
-    return { text: side.text, ...box };
-  });
 }
 
 /**
@@ -669,110 +641,6 @@ export function splitArrows(text: string): ArrowRun[] {
   return runs;
 }
 
-/** How one line of a block is lettered: its size, weight and cell. */
-export type LineLettering = {
-  sizePx: number;
-  weight: 400 | 700;
-  charW: number;
-  lineH: number;
-  arrows: boolean;
-};
-
-/** A `lead` line in the plain view's bold name size; every other line as the block's lettering. */
-export function lineLettering(
-  font: Pick<
-    ScopeFont,
-    "sizePx" | "charW" | "lineH" | "arrows" | "leadSizePx" | "leadCharW" | "leadLineH" | "leadArrows"
-  >,
-  style: BlockLineStyle,
-): LineLettering {
-  return style === "lead"
-    ? { sizePx: font.leadSizePx, weight: 700, charW: font.leadCharW, lineH: font.leadLineH, arrows: font.leadArrows }
-    : { sizePx: font.sizePx, weight: 400, charW: font.charW, lineH: font.lineH, arrows: font.arrows };
-}
-
-export type BlockLineMetrics = { style: BlockLineStyle; w: number; y: number; h: number };
-/** A block's box, and each line's own width, top and height within it. */
-export type BlockMetrics = { w: number; h: number; lines: BlockLineMetrics[] };
-
-/**
- * A comma in the mono face fills a whole cell, so "2,800" reads as
- * "2, 800". The plain view's labels give it half a cell, closing the gap
- * after it; a controller's block keeps its strict grid.
- */
-export const PLAIN_COMMA_CELLS = 0.5;
-
-/** A plain label's text in cells, its commas at half a cell. */
-export function plainCells(text: string): number {
-  let cells = text.length;
-  for (let i = 0; i < text.length; i += 1) if (text[i] === ",") cells -= 1 - PLAIN_COMMA_CELLS;
-  return cells;
-}
-
-/**
- * Every line measured in its own lettering, so a short bold name over a
- * longer light line is sized, aligned, picked and placed as drawn. A
- * block with line styles is the plain view's, whose commas are narrow.
- */
-export function blockMetrics(
-  block: DataBlock,
-  font: Parameters<typeof lineLettering>[0],
-): BlockMetrics {
-  let w = 0;
-  let y = 0;
-  const plain = block.styles !== undefined;
-  const lines = block.lines.map((line, row): BlockLineMetrics => {
-    const style = block.styles?.[row] ?? "body";
-    const lettering = lineLettering(font, style);
-    let cols = 0;
-    for (const segment of line) cols += plain ? plainCells(segment.text) : segment.text.length;
-    const metrics = { style, w: cols * lettering.charW, y, h: lettering.lineH };
-    y += lettering.lineH;
-    w = Math.max(w, metrics.w);
-    return metrics;
-  });
-  return { w, h: y, lines };
-}
-
-export type PlainAlign = "left" | "right" | "center";
-
-/**
- * Which edge a plain label's lines keep to: the one its leader meets, so
- * a shorter line never leaves the leader pointing at empty glass; over or
- * under the mark, centred.
- */
-export function plainAlign(place: Pick<BlockPlacement, "leaderEnd" | "rect">): PlainAlign {
-  const { leaderEnd: end, rect } = place;
-  if (end.x <= rect.x + 0.5) return "left";
-  if (end.x >= rect.x + rect.w - 0.5) return "right";
-  return "center";
-}
-
-/** A line's left edge inside its block's box. */
-export function lineOffset(align: PlainAlign, boxW: number, lineW: number): number {
-  if (align === "right") return boxW - lineW;
-  if (align === "center") return (boxW - lineW) / 2;
-  return 0;
-}
-
-/** Whether a point is on one of a block's lines, as they are drawn, not just inside its box. */
-export function hitsLine(
-  block: { x: number; y: number; w: number; align: PlainAlign },
-  metrics: BlockMetrics,
-  x: number,
-  y: number,
-  slopPx = 2,
-): boolean {
-  for (const line of metrics.lines) {
-    const left = block.x + lineOffset(block.align, block.w, line.w);
-    const top = block.y + line.y;
-    if (x >= left - slopPx && x <= left + line.w + slopPx && y >= top - slopPx && y <= top + line.h + slopPx) {
-      return true;
-    }
-  }
-  return false;
-}
-
 /** Which block wins a crowded spot: selected, then alerting, then emergency, then nearest. */
 export function labelPriority(t: ScopeTarget, selected: boolean, alerting: boolean): number {
   if (selected) return 4;
@@ -814,20 +682,10 @@ export type ScopeFont = {
   /** Video map names. */
   labelSizePx: number;
   labelCharW: number;
-  /** The plain view's name line: bold, a step above the data block lettering. */
-  leadSizePx: number;
-  leadCharW: number;
-  leadLineH: number;
-  leadArrows: boolean;
 };
 
-export function fontSpec(sizePx: number, family: string, weight: 400 | 700 = 400): string {
+export function fontSpec(sizePx: number, family: string, weight: 400 | 500 = 400): string {
   return `${weight} ${sizePx}px ${family}`;
-}
-
-/** The plain view's name size over a body of `sizePx`, on a canvas `widthPx` wide. */
-export function plainLeadSizePx(sizePx: number, widthPx: number): number {
-  return sizePx + (widthPx < PLAIN_NARROW_PX ? PLAIN_LEAD_STEP_NARROW_PX : PLAIN_LEAD_STEP_PX);
 }
 
 /** Cell metrics of a monospaced face at a size, from a text measurer. */
@@ -835,14 +693,10 @@ export function measureScopeFont(
   measure: (spec: string, text: string) => number,
   family: string,
   sizePx: number,
-  leadSizePx = sizePx + PLAIN_LEAD_STEP_PX,
 ): ScopeFont {
   const spec = fontSpec(sizePx, family);
   const charW = measure(spec, "0");
   const fits = (glyph: string) => Math.abs(measure(spec, glyph) - charW) < 0.5;
-  const leadSpec = fontSpec(leadSizePx, family, 700);
-  const leadCharW = measure(leadSpec, "0");
-  const leadFits = (glyph: string) => Math.abs(measure(leadSpec, glyph) - leadCharW) < 0.5;
   return {
     family,
     sizePx,
@@ -854,10 +708,6 @@ export function measureScopeFont(
     toolsLineH: Math.ceil(1.15 * TOOLS_SIZE_PX),
     labelSizePx: LABEL_SIZE_PX,
     labelCharW: measure(fontSpec(LABEL_SIZE_PX, family), "0"),
-    leadSizePx,
-    leadCharW,
-    leadLineH: Math.ceil(1.2 * leadSizePx),
-    leadArrows: leadFits(TREND_UP) && leadFits(TREND_DOWN),
   };
 }
 
@@ -904,8 +754,10 @@ export type ScopeScene = {
   heldEmergencies: ReadonlySet<string>;
   /** The plain view draws aircraft doing anything else faint. */
   activityFilter: ActivityKind | null;
-  /** The aircraft the plain view's key is explaining: a dashed ring. */
-  exampleId: string | null;
+  /** The plain view's labels to try, most important first. */
+  tags: readonly PlainTag[];
+  /** The app's sans face, for the plain view's lettering; null until it has loaded. */
+  tagFamily: string | null;
   /** The scope's own runway ends, numbered close in. */
   runwayEnds: readonly RunwayEnd[];
   /** Lettering over the scope, in canvas pixels, that the plain view's furniture keeps clear of. */
@@ -935,7 +787,9 @@ export type ScopeRenderer = {
   blockOffset(
     id: string,
   ): { target: { x: number; y: number }; rect: { x: number; y: number; w: number; h: number } } | null;
-  measureFont(family: string, sizePx: number, leadSizePx?: number): ScopeFont;
+  measureFont(family: string, sizePx: number): ScopeFont;
+  /** The aircraft whose plain labels were drawn last. */
+  tagged(): ReadonlySet<string>;
   size(): { width: number; height: number; dpr: number };
   clearSprites(): void;
   destroy(): void;
@@ -957,9 +811,6 @@ type DrawnBlock = {
   y: number;
   w: number;
   h: number;
-  /** A plain label without a plate is picked by its lines, not its box. */
-  lines: BlockMetrics | null;
-  align: PlainAlign;
 };
 
 /** What an aircraft is doing, as an index: the plain view's colour tables follow this order. */
@@ -976,7 +827,6 @@ type PlainInks = {
   marks: string[];
   /** [kind × 2 + (faint ? 1 : 0)]: five history shades each. */
   trails: (readonly string[])[];
-  leader: string;
 };
 
 function plainInks(palette: ScopePalette): PlainInks {
@@ -985,10 +835,9 @@ function plainInks(palette: ScopePalette): PlainInks {
   for (const kind of KINDS) {
     const ink = palette[kind];
     marks.push(ink, applyBrightness(ink, COAST_PERCENT, palette.background), applyBrightness(ink, FILTERED_PERCENT, palette.background));
-    const trail = kind === "passing" ? applyBrightness(ink, PASSING_TRAIL_PERCENT, palette.background) : ink;
-    trails.push(historyShades(trail, palette.background), historyShades(applyBrightness(ink, FILTERED_PERCENT, palette.background), palette.background));
+    trails.push(historyShades(ink, palette.background), historyShades(applyBrightness(ink, FILTERED_PERCENT, palette.background), palette.background));
   }
-  return { marks, trails, leader: applyBrightness(palette.dataDim, LEADER_PERCENT, palette.background) };
+  return { marks, trails };
 }
 
 /** Each mark's shape as paths, built once and placed with a transform. */
@@ -1095,12 +944,16 @@ export function createScopeRenderer(
   let lastMotion = 0;
   let markPaths: MarkPaths | null = null;
   let inks: { palette: ScopePalette; inks: PlainInks } | null = null;
-  const metricsCache = new Map<string, BlockMetrics>();
-  let plainCompass: { key: string; chrome: readonly Box[]; labels: CompassLabel[] } | null = null;
+  /** Text widths in the plain view's face, by font and text. */
+  const widths = new Map<string, number>();
+  /** Where each plain label sits, and on which side it last sat. */
+  let tagPlaces: Map<string, TagPlace> = new Map();
+  let tagSides = new Map<string, TagSide>();
+  /** A new scene may bring labels in; between scenes they only give way. */
+  let tagsFresh = true;
   let ringSpots: { key: string; rings: { text: string; nm: number; points: LngLat[] }[] } | null = null;
-  // Where this frame's labels sit, reused frame to frame: furniture under one gives way.
-  const labelBoxes: Box[] = [];
-  let labelBoxCount = 0;
+  // This frame's labels on screen: ring distances and runway numbers give way to them.
+  let tagBoxes: Box[] = [];
 
   function cacheTargets() {
     const targets = scene.targets;
@@ -1653,7 +1506,7 @@ export function createScopeRenderer(
         sprite.canvas.width / dpr,
         sprite.canvas.height / dpr,
       );
-      drawnBlocks.push({ id, x: bx, y: by, w: place.rect.w, h: place.rect.h, lines: null, align: "left" });
+      drawnBlocks.push({ id, x: bx, y: by, w: place.rect.w, h: place.rect.h });
     }
   }
 
@@ -1746,48 +1599,158 @@ export function createScopeRenderer(
     return inks.inks;
   }
 
-  function metricsOf(block: DataBlock): BlockMetrics | null {
-    const font = scene.font;
-    if (!font) return null;
-    let metrics = metricsCache.get(block.key);
-    if (!metrics) {
-      if (metricsCache.size >= MAX_SPRITES) metricsCache.clear();
-      metrics = blockMetrics(block, font);
-      metricsCache.set(block.key, metrics);
+  /* Plain labels */
+
+  function textWidth(spec: string, text: string): number {
+    const key = `${spec}\u001f${text}`;
+    let width = widths.get(key);
+    if (width === undefined) {
+      if (widths.size > 2_000) widths.clear();
+      ctx.font = spec;
+      width = ctx.measureText(text).width;
+      widths.set(key, width);
     }
-    return metrics;
+    return width;
   }
 
-  function drawPlainCompass() {
-    const font = scene.font;
-    if (!font) return;
-    const key = `${cssW}x${cssH}:${font.toolsCharW}`;
-    if (!plainCompass || plainCompass.key !== key || plainCompass.chrome !== scene.chrome) {
-      plainCompass = {
-        key,
-        chrome: scene.chrome,
-        labels: plainCompassLayout(cssW, cssH, { charW: font.toolsCharW, lineH: font.toolsLineH }, scene.chrome),
-      };
+  /** The label's box: its two lines, and the plate's margin when it has one. */
+  function tagSize(tag: PlainTag, family: string): { w: number; h: number } {
+    const name = textWidth(fontSpec(TAG_NAME_PX, family, 500), tag.name);
+    const arrow = tag.trend === 0 ? 0 : TAG_ARROW_PX;
+    const detail = tag.detail ? arrow + textWidth(fontSpec(TAG_DETAIL_PX, family), tag.detail) : 0;
+    const w = Math.ceil(Math.max(name, detail));
+    const h = TAG_NAME_LINE_PX + (tag.detail ? TAG_DETAIL_LINE_PX : 0);
+    return tag.forced ? { w: w + 2 * PLATE_PAD_X_PX, h: h + 2 * PLATE_PAD_Y_PX } : { w, h };
+  }
+
+  /** The home runways on screen, and their numbers when lettered, which labels keep off. */
+  function runwayBoxes(affine: Affine): Box[] {
+    if (scene.runwayEnds.length === 0 || !scene.settings.maps.rwy) return [];
+    const ends = scene.runwayEnds.map((end) => ({
+      x: affine.ax * mercatorX(end.lng, scene.centre[0]) + affine.bx,
+      y: affine.ay * mercatorY(end.lat) + affine.by,
+      headingDeg: end.headingDeg,
+    }));
+    return runwayClearBoxes(ends, RUNWAY_CLEAR_PAD_PX, runwaysNumbered(affine) ? RUNWAY_NUMBER_REACH_PX : 0);
+  }
+
+  /**
+   * Places this frame's labels against where every aircraft is drawn now,
+   * so none can drift over another between sweeps or as the map zooms.
+   */
+  function placePlainTags(affine: Affine) {
+    const family = scene.tagFamily;
+    tagBoxes = [];
+    if (!family) {
+      tagPlaces = new Map();
+      return;
     }
-    ctx.font = fontSpec(font.toolsSizePx, font.family);
-    ctx.textAlign = "center";
+    const marks: TagMark[] = [];
+    for (let i = 0; i < scene.targets.length; i += 1) {
+      if (shown[i]) marks.push({ id: scene.targets[i].id, x: xs[i], y: ys[i], r: rs[i] });
+    }
+    const inputs: TagInput[] = [];
+    for (const tag of scene.tags) {
+      const i = index.get(tag.id);
+      if (i === undefined || !shown[i]) continue;
+      if (!tag.forced && !tagsFresh && !tagPlaces.has(tag.id)) continue;
+      const ringed = tag.forced ? MARK_RING_GAP_PX : 0;
+      inputs.push({ id: tag.id, x: xs[i], y: ys[i], r: rs[i] + ringed, forced: tag.forced, ...tagSize(tag, family) });
+    }
+    tagPlaces = placeTags(inputs, marks, [...scene.chrome, ...runwayBoxes(affine)], { w: cssW, h: cssH }, {
+      limit: tagLimit(cssW, cssH),
+      previous: tagSides,
+    });
+    tagSides = new Map([...tagPlaces].map(([id, place]) => [id, place.side]));
+    tagsFresh = false;
+    for (const [id, { rect }] of tagPlaces) {
+      const i = index.get(id)!;
+      tagBoxes.push({ x: xs[i] + rect.x, y: ys[i] + rect.y, w: rect.w, h: rect.h });
+    }
+  }
+
+  function drawPlainTags(forced: boolean) {
+    const family = scene.tagFamily;
+    if (!family) return;
+    const { palette } = scene;
     ctx.textBaseline = "middle";
-    for (const label of plainCompass.labels) {
-      if (underLabel(label)) continue;
-      haloText(label.text, label.x + label.w / 2, label.y + label.h / 2, scene.palette.compass, PLAIN_HALO_PX);
+    ctx.lineJoin = "round";
+    for (const tag of scene.tags) {
+      const place = tagPlaces.get(tag.id);
+      const i = index.get(tag.id);
+      if (!place || i === undefined || tag.forced !== forced) continue;
+      const x = snap(xs[i] + place.rect.x);
+      const y = snap(ys[i] + place.rect.y);
+      const { w, h } = place.rect;
+      drawnBlocks.push({ id: tag.id, x, y, w, h });
+      if (forced) {
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, PLATE_RADIUS_PX);
+        ctx.fillStyle = palette.dcbBg;
+        ctx.fill();
+        ctx.strokeStyle = palette.dcbButtonOn;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      const pad = forced ? PLATE_PAD_X_PX : 0;
+      const align = tagAlign(place.side);
+      const line = (text: string, spec: string, ink: string, mid: number, arrow: -1 | 0 | 1) => {
+        const width = textWidth(spec, text) + (arrow === 0 ? 0 : TAG_ARROW_PX);
+        // Each line keeps to the side its aircraft is on.
+        let left = x + pad;
+        if (align === "right") left = x + w - pad - width;
+        else if (align === "center") left = x + (w - width) / 2;
+        ctx.font = spec;
+        ctx.textAlign = "left";
+        const at = arrow === 0 ? left : left + TAG_ARROW_PX;
+        if (!forced) {
+          ctx.lineWidth = TAG_HALO_PX;
+          ctx.strokeStyle = palette.background;
+          ctx.globalAlpha = TAG_HALO_ALPHA;
+          ctx.strokeText(text, at, mid);
+          ctx.globalAlpha = 1;
+        }
+        ctx.fillStyle = ink;
+        ctx.fillText(text, at, mid);
+        if (arrow !== 0) {
+          const middle = left + TAG_ARROW_PX / 2 - 2;
+          strokeArrow(ctx, middle, mid, arrow > 0 ? "up" : "down", TAG_DETAIL_PX, ink, 1.25);
+        }
+      };
+      const top = y + (forced ? PLATE_PAD_Y_PX : 0);
+      line(tag.name, fontSpec(TAG_NAME_PX, family, 500), palette.data, top + TAG_NAME_LINE_PX / 2, 0);
+      if (tag.detail) {
+        const mid = top + TAG_NAME_LINE_PX + TAG_DETAIL_LINE_PX / 2;
+        line(tag.detail, fontSpec(TAG_DETAIL_PX, family), tag.alert ? palette.alert : palette.dataDim, mid, tag.trend);
+      }
     }
   }
 
-  /** Each range ring's distance, once, where it crosses a fixed bearing from the airport. */
+  /** Whether a ring's distance or a runway's number would sit on a label or an aircraft. */
+  function crowded(box: Box): boolean {
+    if (tagBoxes.some((other) => overlaps(other, box))) return true;
+    for (let i = 0; i < shown.length; i += 1) {
+      if (shown[i] && markInRect({ id: "", x: xs[i], y: ys[i], r: rs[i] + 1 }, box)) return true;
+    }
+    return false;
+  }
+
+  /** Quiet lettering that belongs to the map: ring distances and runway numbers. */
+  function noteText(text: string, x: number, y: number) {
+    ctx.fillStyle = scene.palette.compass;
+    ctx.fillText(text, x, y);
+  }
+
+  /** Each range ring's distance, once, outside it on a fixed bearing from the airport. */
   function drawRingLabels(affine: Affine) {
-    const font = scene.font;
-    const spacing = scene.settings.ringSpacing;
-    if (!font || !(spacing > 0)) return;
+    const family = scene.tagFamily;
+    const { spacingNm: spacing, maxNm } = scopeRings(scene.settings, scene.preset);
+    if (!family || !(spacing > 0)) return;
     const [lng, lat] = scene.centre;
     const key = `${lng},${lat},${spacing}`;
     if (!ringSpots || ringSpots.key !== key) {
       const rings: { text: string; nm: number; points: LngLat[] }[] = [];
-      for (let nm = spacing; nm <= SCOPE_RING_MAX_NM + 1e-9; nm += spacing) {
+      for (let nm = spacing; nm <= maxNm + 1e-9; nm += spacing) {
         rings.push({
           text: ringLabelText(nm),
           nm,
@@ -1801,46 +1764,77 @@ export function createScopeRenderer(
     const ppn = pxPerNm(affine, lat);
     // The farthest corner: a ring wider than this is wholly off screen.
     const reach = Math.hypot(Math.max(cx, cssW - cx), Math.max(cy, cssH - cy));
-    const h = font.labelSizePx + 2;
+    const h = NOTE_PX + 4;
+    const spec = fontSpec(NOTE_PX, family);
     const view = { w: cssW, h: cssH };
     const placed: Box[] = [];
-    ctx.font = fontSpec(font.labelSizePx, font.family);
+    ctx.font = spec;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     for (const ring of ringSpots.rings) {
       const radius = ring.nm * ppn;
       if (radius > reach) break;
-      const w = ring.text.length * font.labelCharW + 4;
+      const w = textWidth(spec, ring.text) + 8;
       // Lettering needs room: a ring this tight round the airport is left plain.
       if (radius < w) continue;
-      const centres = ring.points.map(([plng, plat]) => ({
-        x: affine.ax * mercatorX(plng, lng) + affine.bx,
-        y: affine.ay * mercatorY(plat) + affine.by,
-      }));
+      // Just outside the ring, so its line never runs through its own distance.
+      const centres = ring.points.map(([plng, plat]) => {
+        const x = affine.ax * mercatorX(plng, lng) + affine.bx;
+        const y = affine.ay * mercatorY(plat) + affine.by;
+        const dx = (x - cx) / radius;
+        const dy = (y - cy) / radius;
+        const out = 2 + (Math.abs(dx) * w + Math.abs(dy) * h) / 2;
+        return { x: x + dx * out, y: y + dy * out };
+      });
       const box = firstClearBox(centres, w, h, view, scene.chrome);
       // Rings packed close at long range: every other one says its distance.
       if (!box || placed.some((other) => overlaps(other, box))) continue;
       placed.push(box);
-      // An aircraft's label passing over says more than the ring does.
-      if (underLabel(box)) continue;
-      haloText(ring.text, box.x + w / 2, box.y + h / 2, scene.palette.compass, PLAIN_HALO_PX);
+      // An aircraft or its label passing over says more than the ring does.
+      if (crowded(box)) continue;
+      noteText(ring.text, box.x + w / 2, box.y + h / 2);
     }
+  }
+
+  /** The other airports' codes, centred under their runways, wherever nothing else is. */
+  function drawAirportNames(points: readonly ScopeLabelPoint[], affine: Affine) {
+    const family = scene.tagFamily;
+    if (!family) return;
+    const spec = fontSpec(NOTE_PX, family);
+    const placed: Box[] = [];
+    ctx.font = spec;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const point of points) {
+      if (point.kind !== "airport" || !point.label) continue;
+      const x = affine.ax * mercatorX(point.lng, scene.centre[0]) + affine.bx;
+      const y = affine.ay * mercatorY(point.lat) + affine.by;
+      const w = textWidth(spec, point.label) + 4;
+      const h = NOTE_PX + 4;
+      const box = firstClearBox([{ x, y: y + 14 }, { x, y: y - 14 }], w, h, { w: cssW, h: cssH }, [...scene.chrome, ...placed]);
+      if (!box || crowded(box)) continue;
+      placed.push(box);
+      noteText(point.label, box.x + w / 2, box.y + h / 2);
+    }
+  }
+
+  function runwaysNumbered(affine: Affine): boolean {
+    return Math.min(cssW, cssH) / 2 / pxPerNm(affine, scene.centre[1]) <= RUNWAY_NUMBERS_MAX_NM * 1.02;
   }
 
   /** The scope's runway ends, numbered just short of each threshold, close in. */
   function drawRunwayNumbers(affine: Affine) {
-    const font = scene.font;
+    const family = scene.tagFamily;
     const ends = scene.runwayEnds;
-    if (!font || ends.length === 0 || !scene.settings.maps.rwy) return;
-    const rangeNm = Math.min(cssW, cssH) / 2 / pxPerNm(affine, scene.centre[1]);
-    if (!(rangeNm <= RUNWAY_NUMBERS_MAX_NM * 1.02)) return;
-    const h = font.labelSizePx + 2;
+    if (!family || ends.length === 0 || !scene.settings.maps.rwy || !runwaysNumbered(affine)) return;
+    const h = NOTE_PX + 2;
+    const spec = fontSpec(NOTE_PX, family);
     const placed: Box[] = [];
-    ctx.font = fontSpec(font.labelSizePx, font.family);
+    ctx.font = spec;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     for (const end of ends) {
-      const w = end.ident.length * font.labelCharW + 2;
+      const w = textWidth(spec, end.ident) + 4;
       const threshold = {
         x: affine.ax * mercatorX(end.lng, scene.centre[0]) + affine.bx,
         y: affine.ay * mercatorY(end.lat) + affine.by,
@@ -1850,32 +1844,9 @@ export function createScopeRenderer(
       if (offScreen(c.x, c.y, cssW, cssH, -h)) continue;
       if (placed.some((other) => overlaps(other, box)) || scene.chrome.some((other) => overlaps(other, box))) continue;
       placed.push(box);
-      if (underLabel(box)) continue;
-      haloText(end.ident, c.x, c.y, scene.palette.dataDim, PLAIN_HALO_PX);
+      if (crowded(box)) continue;
+      noteText(end.ident, c.x, c.y);
     }
-  }
-
-  /** Gathers where each label will be drawn this frame, before anything under it is. */
-  function collectLabelBoxes() {
-    labelBoxCount = 0;
-    for (const id of scene.order) {
-      const i = index.get(id);
-      const place = scene.placements.get(id);
-      if (i === undefined || !place || !shown[i] || !scene.blocks.has(id)) continue;
-      const box = (labelBoxes[labelBoxCount] ??= { x: 0, y: 0, w: 0, h: 0 });
-      box.x = xs[i] + place.rect.x;
-      box.y = ys[i] + place.rect.y;
-      box.w = place.rect.w;
-      box.h = place.rect.h;
-      labelBoxCount += 1;
-    }
-  }
-
-  function underLabel(box: Box): boolean {
-    for (let k = 0; k < labelBoxCount; k += 1) {
-      if (overlaps(labelBoxes[k], box)) return true;
-    }
-    return false;
   }
 
   /**
@@ -1883,7 +1854,7 @@ export function createScopeRenderer(
    * out, reports 4 s apart sit closer than a dot is wide and the trail
    * hides under its own mark, so every second, third or fourth is drawn:
    * the trail stays dotted and a few marks long, and the gaps still grow
-   * with speed.
+   * with speed. Only traffic using this airport has one.
    */
   function drawPlainHistory(affine: Affine) {
     const r = HISTORY_RADIUS_PX.plain;
@@ -1892,6 +1863,7 @@ export function createScopeRenderer(
     const shadeCount = trails[0].length;
     const paths: (Path2D | null)[] = new Array<Path2D | null>(trails.length * shadeCount).fill(null);
     for (let i = 0; i < history.length; i += 1) {
+      if (KINDS[kinds[i]] === "passing") continue;
       const dots = history[i];
       const n = Math.min(PLAIN_TRAIL_DOTS, Math.ceil(dots.length / 2 / stride));
       if (n === 0) continue;
@@ -1915,123 +1887,6 @@ export function createScopeRenderer(
         ctx.fillStyle = trails[set][shade];
         ctx.fill(path);
       }
-    }
-  }
-
-  /** One plain label to its own canvas: a bold name over a lighter line, haloed or on a plate. */
-  function renderPlainSprite(block: DataBlock, align: PlainAlign, plate: boolean): Sprite | null {
-    const font = scene.font;
-    const metrics = metricsOf(block);
-    if (!font || !metrics || !(metrics.w > 0) || metrics.lines.length === 0) return null;
-    const padX = plate ? PLATE_PAD_X_PX : PLAIN_SPRITE_PAD_PX;
-    const padY = plate ? PLATE_PAD_Y_PX : PLAIN_SPRITE_PAD_PX;
-    const w = metrics.w + padX * 2;
-    const h = metrics.h + padY * 2;
-    const sprite = document.createElement("canvas");
-    sprite.width = Math.max(1, Math.ceil(w * dpr));
-    sprite.height = Math.max(1, Math.ceil(h * dpr));
-    const g = sprite.getContext("2d");
-    if (!g) return null;
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.textAlign = "left";
-    g.textBaseline = "middle";
-    g.lineJoin = "round";
-
-    const background = scene.palette.background;
-    if (plate) {
-      g.fillStyle = background;
-      g.fillRect(0, 0, w, h);
-      g.strokeStyle = scene.palette.map;
-      g.lineWidth = 1;
-      g.strokeRect(0.5, 0.5, w - 1, h - 1);
-    }
-    for (const pass of plate ? ["ink"] : ["halo", "ink"]) {
-      block.lines.forEach((line, row) => {
-        const lm = metrics.lines[row];
-        const lettering = lineLettering(font, lm.style);
-        g.font = fontSpec(lettering.sizePx, font.family, lettering.weight);
-        const left = Math.round((padX + lineOffset(align, metrics.w, lm.w)) * dpr) / dpr;
-        const mid = padY + lm.y + lm.h / 2;
-        const arrowWidth = Math.max(1, lettering.sizePx / 10);
-        let col = 0;
-        for (const segment of line) {
-          const ink = colour(segment.color, plate);
-          const runs: ArrowRun[] = lettering.arrows
-            ? [{ col: 0, text: segment.text, arrow: null }]
-            : splitArrows(segment.text);
-          for (const run of runs) {
-            const x = left + (col + plainCells(segment.text.slice(0, run.col))) * lettering.charW;
-            if (run.arrow) {
-              const cx = x + lettering.charW / 2;
-              if (pass === "halo") strokeArrow(g, cx, mid, run.arrow, lettering.sizePx, background, arrowWidth + PLAIN_HALO_PX - 1);
-              else strokeArrow(g, cx, mid, run.arrow, lettering.sizePx, ink, arrowWidth);
-            } else if (run.text.trim()) {
-              if (pass === "halo") {
-                g.lineWidth = PLAIN_HALO_PX;
-                g.strokeStyle = background;
-              } else {
-                g.fillStyle = ink;
-              }
-              // Piece by piece between commas, each comma in half a cell.
-              let at = x;
-              for (const piece of run.text.split(/(,)/)) {
-                if (!piece) continue;
-                if (pass === "halo") g.strokeText(piece, at, mid);
-                else g.fillText(piece, at, mid);
-                at += plainCells(piece) * lettering.charW;
-              }
-            }
-          }
-          col += plainCells(segment.text);
-        }
-      });
-    }
-    return { canvas: sprite };
-  }
-
-  function plainSpriteFor(block: DataBlock, align: PlainAlign, plate: boolean): Sprite | null {
-    const key = `plain\u001b${block.key}\u001b${align}${plate ? "P" : "-"}`;
-    const cached = sprites.get(key);
-    if (cached) return cached;
-    const sprite = renderPlainSprite(block, align, plate);
-    if (sprite) sprites.set(key, sprite, sprite.canvas.width * sprite.canvas.height);
-    return sprite;
-  }
-
-  function drawPlainBlocks() {
-    if (!scene.font) return;
-    for (const id of scene.order) {
-      const i = index.get(id);
-      const block = scene.blocks.get(id);
-      const place = scene.placements.get(id);
-      if (i === undefined || !block || !place || !shown[i]) continue;
-      const metrics = metricsOf(block);
-      if (!metrics) continue;
-      const tx = xs[i];
-      const ty = ys[i];
-      const plate = id === scene.selectedId || id === scene.hoverId;
-      const align = plainAlign(place);
-      const { leaderStart: from, leaderEnd: to } = place;
-      if (Math.hypot(to.x - from.x, to.y - from.y) >= 1) {
-        ctx.strokeStyle = plate ? scene.palette.dataDim : inksNow().leader;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(tx + from.x, ty + from.y);
-        ctx.lineTo(tx + to.x, ty + to.y);
-        ctx.stroke();
-      }
-      const sprite = plainSpriteFor(block, align, plate);
-      if (!sprite) continue;
-      const bx = tx + place.rect.x;
-      const by = ty + place.rect.y;
-      ctx.drawImage(
-        sprite.canvas,
-        snap(bx - (plate ? PLATE_PAD_X_PX : PLAIN_SPRITE_PAD_PX)),
-        snap(by - (plate ? PLATE_PAD_Y_PX : PLAIN_SPRITE_PAD_PX)),
-        sprite.canvas.width / dpr,
-        sprite.canvas.height / dpr,
-      );
-      drawnBlocks.push({ id, x: bx, y: by, w: place.rect.w, h: place.rect.h, lines: plate ? null : metrics, align });
     }
   }
 
@@ -2073,9 +1928,9 @@ export function createScopeRenderer(
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  /** A steady ring for an emergency, a thin one for the pick, a dashed one for the key's example. */
+  /** A steady ring for an emergency, a thin one for the pick. */
   function drawMarkRings() {
-    const { selectedId, exampleId, heldEmergencies, palette } = scene;
+    const { selectedId, heldEmergencies, palette } = scene;
     const ring = (i: number, extra: number) => {
       const r = rs[i] + MARK_RING_GAP_PX + extra;
       ctx.moveTo(xs[i] + r, ys[i]);
@@ -2096,22 +1951,8 @@ export function createScopeRenderer(
       ctx.beginPath();
       ring(selected, heldEmergencies.has(selectedId ?? "") ? 3 : 0);
       ctx.strokeStyle = palette.highlight;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    }
-    const example = exampleId ? index.get(exampleId) : undefined;
-    if (example !== undefined && shown[example]) {
-      // A slow breath of the ring, so the eye finds it; steady under reduced motion.
-      const phase = (Date.now() % EXAMPLE_PULSE_MS) / EXAMPLE_PULSE_MS;
-      ctx.globalAlpha = scene.reducedMotion ? 1 : 0.65 + 0.35 * (0.5 + 0.5 * Math.cos(phase * Math.PI * 2));
-      ctx.beginPath();
-      ring(example, example === selected ? 6 : 3);
-      ctx.setLineDash([3, 3]);
-      ctx.strokeStyle = palette.highlight;
       ctx.lineWidth = 1.25;
       ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.globalAlpha = 1;
     }
   }
 
@@ -2122,10 +1963,8 @@ export function createScopeRenderer(
       if (next.palette !== prev.palette || next.font !== prev.font || next.preset !== prev.preset) {
         sprites.clear();
       }
-      if (next.font !== prev.font) {
-        metricsCache.clear();
-        plainCompass = null;
-      }
+      if (next.tagFamily !== prev.tagFamily) widths.clear();
+      tagsFresh = true;
       if (next.targets !== prev.targets || next.centre[0] !== prev.centre[0]) cacheTargets();
       else if (next.activities !== prev.activities) cacheKinds();
     },
@@ -2152,17 +1991,20 @@ export function createScopeRenderer(
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const plain = scene.preset === "plain";
       const affine = view ? affineFromMap(view, scene.centre) : null;
-      labelBoxCount = 0;
       if (plain) {
-        // Furniture gives way to labels, so where they fall is known first.
+        tagBoxes = [];
+        // The map's own lettering gives way to labels, so where they fall is known first.
         if (affine && scene.ready) {
           project(affine, playbackMs);
-          collectLabelBoxes();
+          placePlainTags(affine);
         }
-        drawPlainCompass();
       } else drawCompass();
       if (!view || !affine) return;
-      if (scene.settings.maps.labels) drawMapLabels(view.getLabelPoints(), affine);
+      if (scene.settings.maps.labels) {
+        const points = view.getLabelPoints();
+        if (plain) drawAirportNames(points, affine);
+        else drawMapLabels(points, affine);
+      }
       if (plain) {
         drawRingLabels(affine);
         drawRunwayNumbers(affine);
@@ -2174,9 +2016,11 @@ export function createScopeRenderer(
       drawPtl(affine);
       drawRbl(affine);
       if (plain) {
-        drawPlainBlocks();
         drawMarks();
         drawMarkRings();
+        drawPlainTags(false);
+        // The picked one last: its plate covers whatever it lies on.
+        drawPlainTags(true);
         return;
       }
       drawBlocks();
@@ -2208,7 +2052,7 @@ export function createScopeRenderer(
           y >= b.y - BLOCK_HIT_SLOP_PX &&
           y <= b.y + b.h + BLOCK_HIT_SLOP_PX
         ) {
-          if (!b.lines || hitsLine(b, b.lines, x, y)) return { id: b.id, part: "block" };
+          return { id: b.id, part: "block" };
         }
       }
       return null;
@@ -2221,7 +2065,11 @@ export function createScopeRenderer(
       return { target: { x: xs[i], y: ys[i] }, rect: { ...place.rect } };
     },
 
-    measureFont(family, sizePx, leadSizePx) {
+    tagged() {
+      return new Set(tagPlaces.keys());
+    },
+
+    measureFont(family, sizePx) {
       return measureScopeFont(
         (spec, text) => {
           ctx.font = spec;
@@ -2229,7 +2077,6 @@ export function createScopeRenderer(
         },
         family,
         sizePx,
-        leadSizePx,
       );
     },
 
@@ -2239,17 +2086,15 @@ export function createScopeRenderer(
 
     clearSprites() {
       sprites.clear();
-      metricsCache.clear();
+      widths.clear();
       compass = null;
-      plainCompass = null;
       ringSpots = null;
     },
 
     destroy() {
       sprites.clear();
-      metricsCache.clear();
+      widths.clear();
       compass = null;
-      plainCompass = null;
       ringSpots = null;
     },
   };

@@ -17,7 +17,7 @@ import { useScopeSettings } from "@/hooks/use-scope-settings";
 import type { Airport } from "@/lib/airports";
 import { scopePath } from "@/lib/scope/seo";
 import { isControllerPreset, type ScopeAirport } from "@/lib/scope/types";
-import { plainPlaceName } from "./plain/plain-bar";
+import { plainPlaceName } from "./plain/plain-controls";
 
 type AirportSearch = {
   search: (query: string, limit?: number) => Airport[];
@@ -251,7 +251,7 @@ function PlainSiteRow({
           <span className="min-w-0 truncate">{city}</span>
           {current ? <CurrentGlyph /> : null}
         </span>
-        <span className="scope-plain-site-code scope-text text-label text-muted-foreground">{iata}</span>
+        <span className="scope-plain-site-code text-label text-muted-foreground">{iata}</span>
         {detail ? (
           <span className="scope-plain-site-detail truncate text-label text-muted-foreground">{detail}</span>
         ) : null}

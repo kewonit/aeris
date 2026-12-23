@@ -5,16 +5,12 @@ import type { ScopeColorKey, ScopePalette, ScopePresetId, ScopeSettings } from "
  * variables, so they live here as hex, and reach the controls as CSS
  * variables through paletteCssVars().
  *
- * Plain, the default: a scope for someone who has never seen one, on a
- * near-black glass with a slight cool cast so it is visibly not STARS.
- * Lettering is off-white at 7:1 or better and its second line at 4.5:1,
- * WCAG's two levels. Rings and map lines sit between 1.5 and 3:1, so the
- * furniture never out-shouts the data. Colour says what an aircraft is
- * doing, on its mark and trail only: arriving and departing start from
- * the app's own --arrival and --departure (globals.css), so the scope
- * agrees with the airport card, and passing over is a neutral grey. One
- * vermilion is kept for emergencies. Selection is brightness and a ring,
- * never a new hue.
+ * Plain, the default: the main map's own look, for someone who has never
+ * seen a radar. Land and water are CARTO's dark style as the homepage
+ * draws it, and the lettering, panels, arrivals and departures are the
+ * app's dark tokens (globals.css), so the two pages read as one. Traffic
+ * that is not using this airport is a neutral grey, and map lines stay
+ * under every word.
  *
  * Terminal: the FAA's STARS colour table (DOT/FAA/TC-08/15, Table 1):
  * black glass, grey map and rings, blue targets with five fading history
@@ -28,54 +24,50 @@ import type { ScopeColorKey, ScopePalette, ScopePresetId, ScopeSettings } from "
  * both controller looks paint arriving, departing and passing as target.
  */
 
-const PLAIN_GLASS = "#0B0F14";
-const PLAIN_PASSING = "#8A9099";
+const PLAIN_LAND = "#0E0E0E";
+const PLAIN_PASSING = "#7E7D84";
 
 const PLAIN: ScopePalette = {
-  background: PLAIN_GLASS,
-  // Runways and centrelines are the strongest furniture, rings and
-  // coastlines the weakest, and all of it stays under the dimmest text.
-  // The weakest still have to be found at a glance: a 1 px ring under
-  // 2:1 vanishes on most screens, and with it the sense of a radar.
-  map: "#5A626D",
-  mapDim: "#414954",
-  ring: "#464E59",
-  airway: "#48505B",
-  symbol: "#4A525D",
-  compass: "#545C67",
+  background: PLAIN_LAND,
+  water: "#2C353C",
+  map: "#626168",
+  mapDim: "#3A3A3F",
+  ring: "#424248",
+  airway: "#4A4A50",
+  symbol: "#5A595F",
+  // Ring distances and runway numbers.
+  compass: "#8A898F",
   target: PLAIN_PASSING,
-  data: "#E6E9EE",
+  data: "#F5F5F3",
   dataSelected: "#FFFFFF",
-  dataDim: "#9AA2AD",
-  alert: "#FF6A3D",
-  // Pale yellow, well clear of the departing amber.
+  dataDim: "#A3A2A8",
+  alert: "#FF7B72",
   caution: "#EFE29A",
-  vector: "#6F7782",
-  rbl: "#E6E9EE",
-  jRing: "#7A828D",
-  highlight: "#FFFFFF",
-  // The app's arrival green, lifted. At the app's own lightness it reads
-  // as the departing amber to protanopes and deuteranopes, and turned
-  // cyan it reads as the passing grey; lighter, it stays apart from both.
-  arriving: "#6DF5C2",
+  vector: "#8A898F",
+  rbl: "#F5F5F3",
+  jRing: "#8A898F",
+  highlight: "#F5F5F3",
+  arriving: "#76EEAE",
   departing: "#F0B45A",
   passing: PLAIN_PASSING,
   weatherLow: "#397373",
   weatherHigh: "#7C7C40",
-  list: "#E6E9EE",
-  listDim: "#9AA2AD",
-  clock: "#E6E9EE",
-  dcbBg: "#141A21",
-  dcbButton: "#1D242D",
-  dcbButtonOn: "#2A333E",
-  dcbText: "#E6E9EE",
-  dcbTextDim: "#8A929D",
+  list: "#F5F5F3",
+  listDim: "#A3A2A8",
+  clock: "#F5F5F3",
+  dcbBg: "#121214",
+  dcbButton: "#1B1B1E",
+  dcbButtonOn: "#2A2A2E",
+  dcbText: "#F5F5F3",
+  dcbTextDim: "#8A898F",
   // The trail is drawn in each aircraft's own colour; this is the fallback.
-  history: historyShades(PLAIN_PASSING, PLAIN_GLASS),
+  history: historyShades(PLAIN_PASSING, PLAIN_LAND),
 };
 
 const TERMINAL: ScopePalette = {
   background: "#000000",
+  // Only the plain look fills its water.
+  water: "#000000",
   map: "#8C8C8C",
   mapDim: "#6A6A6A",
   ring: "#6E6E6E",
@@ -110,6 +102,7 @@ const TERMINAL: ScopePalette = {
 
 const ENROUTE: ScopePalette = {
   background: "#1E1F21",
+  water: "#1E1F21",
   map: "#6B6B70",
   mapDim: "#4A4B50",
   ring: "#55565B",
@@ -153,7 +146,7 @@ export const SCOPE_PALETTES: Readonly<Record<ScopePresetId, ScopePalette>> = {
 export const SCOPE_THEME_COLOR = PLAIN.background;
 
 /** Colours dimmed by the MAP brightness setting. */
-const MAP_GROUP: readonly ScopeColorKey[] = ["map", "mapDim", "ring", "airway", "symbol", "compass"];
+const MAP_GROUP: readonly ScopeColorKey[] = ["water", "map", "mapDim", "ring", "airway", "symbol", "compass"];
 /** Colours dimmed by the DATA brightness setting. */
 const DATA_GROUP: readonly ScopeColorKey[] = [
   "target",

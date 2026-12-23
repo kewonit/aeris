@@ -47,6 +47,7 @@ test("every colour in both palettes is six-digit hex", () => {
 // Every colour key, written out so a key added to the type fails to compile here.
 const EVERY_KEY: Record<ScopeColorKey, true> = {
   background: true,
+  water: true,
   map: true,
   mapDim: true,
   ring: true,
@@ -118,7 +119,7 @@ test("plain lettering reads at 7:1, and its second line and marks at 4.5:1", () 
 });
 
 test("plain map lines and rings stay quieter than any text", () => {
-  const furniture = ["map", "mapDim", "ring", "airway", "symbol", "compass"] as const;
+  const furniture = ["map", "mapDim", "ring", "airway", "symbol"] as const;
   for (const key of furniture) {
     const ratio = onGlass(key);
     assert.ok(ratio >= 1.3 && ratio <= 3.2, `${key} ${ratio.toFixed(2)}`);
@@ -129,6 +130,11 @@ test("plain map lines and rings stay quieter than any text", () => {
       assert.ok(ratio > onGlass("ring") && ratio > onGlass("mapDim"), key);
     }
   }
+});
+
+test("ring distances and runway numbers can be read, but stay quieter than the labels", () => {
+  assert.ok(onGlass("compass") >= 4.5);
+  assert.ok(onGlass("compass") < onGlass("dataDim"));
 });
 
 test("the plain look's panels letter at 4.5:1 or better", () => {

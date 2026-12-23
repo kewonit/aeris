@@ -89,7 +89,7 @@ test("each feed is named by its controller, with its own name and frequency afte
   const html = panel();
   const approach = row(html, "Approach");
   assert.match(approach, /aria-label="Approach, NY Approach \(Final\), 128\.125"/);
-  assert.match(approach, /scope-text text-label text-muted-foreground">NY Approach \(Final\), 128\.125</);
+  assert.match(approach, /scope-plain-comm-detail text-label text-muted-foreground">NY Approach \(Final\), 128\.125</);
   const tower = row(html, "Tower");
   assert.match(tower, /aria-label="Tower, from Newark, Newark Tower, 118\.300"/);
   assert.match(tower, />Tower<span class="text-muted-foreground"> from Newark<\/span>/);

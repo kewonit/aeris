@@ -6,7 +6,6 @@ import type {
   SymbolLayerSpecification,
 } from "maplibre-gl";
 import { UNDISPUTED_BORDERS } from "@/components/atc/tower-map-style";
-import { SCOPE_PALETTES } from "@/lib/scope/palette";
 import { RANGE_MIN } from "@/lib/scope/settings";
 import type {
   ScopeColorKey,
@@ -14,6 +13,7 @@ import type {
   ScopeMapToggles,
   ScopePalette,
   ScopePresetId,
+  ScopeSettings,
   ScopeSymbolKind,
 } from "@/lib/scope/types";
 
@@ -74,22 +74,15 @@ export const SCOPE_AIRSPACE_MAX_ZOOM = 14;
 
 /* ── The empty style ───────────────────────────────────────────────────── */
 
-/**
- * Black glass and nothing else: no glyphs or sprite to fetch. The glass
- * colour is a placeholder the palette overwrites on load.
- */
-export const SCOPE_BLANK_STYLE: StyleSpecification = {
-  version: 8,
-  projection: { type: "mercator" },
-  sources: {},
-  layers: [
-    {
-      id: "scope-glass",
-      type: "background",
-      paint: { "background-color": SCOPE_PALETTES.terminal.background },
-    },
-  ],
-};
+/** Glass of one colour and nothing else: no glyphs or sprite to fetch. */
+export function scopeBlankStyle(background: string): StyleSpecification {
+  return {
+    version: 8,
+    projection: { type: "mercator" },
+    sources: {},
+    layers: [{ id: "scope-glass", type: "background", paint: { "background-color": background } }],
+  };
+}
 
 /* ── Symbols ───────────────────────────────────────────────────────────── */
 
@@ -115,6 +108,7 @@ const FIX_KINDS = SCOPE_SYMBOL_KINDS.filter((k) => SYMBOL_GROUP[k] === "fix");
 
 export const SCOPE_LAYER_IDS = [
   "scope-glass",
+  "scope-sea",
   "scope-wx",
   "scope-coast",
   "scope-water",
@@ -154,6 +148,7 @@ type SymbolDef = {
 };
 type LayerDef =
   | { type: "background"; color: ScopeColorKey }
+  | { type: "fill"; source: ScopeSourceId; sourceLayer: string; filter: FilterSpecification; color: ScopeColorKey }
   | { type: "raster"; source: ScopeSourceId }
   | LineDef
   | SymbolDef;
@@ -178,6 +173,13 @@ export function scopeFixFilter(maxTier: number): FilterSpecification {
 
 const LAYERS: Record<ScopeLayerId, LayerDef> = {
   "scope-glass": { type: "background", color: "background" },
+  "scope-sea": {
+    type: "fill",
+    source: SCOPE_SOURCES.carto,
+    sourceLayer: "water",
+    filter: POLYGONS,
+    color: "water",
+  },
   "scope-wx": { type: "raster", source: SCOPE_SOURCES.wx },
   "scope-coast": {
     type: "line",
@@ -299,20 +301,24 @@ const LAYERS: Record<ScopeLayerId, LayerDef> = {
 };
 
 /**
- * The plain view's quieter map. A visitor needs the home field's runways
- * and little else: they are drawn heavier than anything, and other
- * airports, navaids, fixes, airways and airspace step down to the dimmest
- * map colour. Only what differs from the layer's own look is given.
+ * The plain view's map is the main map's: land and water filled, with no
+ * outlines, and this airport's runways the only lines a visitor needs.
  */
 const PLAIN_LOOK: Partial<Record<ScopeLayerId, { color?: ScopeColorKey; width?: number }>> = {
   "scope-runways": { width: 3 },
-  "scope-runways-other": { color: "mapDim", width: 1.5 },
-  "scope-airports": { color: "mapDim" },
-  "scope-fixes": { color: "mapDim" },
-  "scope-navaids": { color: "mapDim" },
-  "scope-airways": { color: "mapDim" },
-  "scope-airspace": { color: "mapDim" },
+  "scope-runways-other": { color: "symbol", width: 1.5 },
 };
+
+/** The controller looks outline the land; the plain one fills the water instead. */
+const PLAIN_HIDDEN: ReadonlySet<ScopeLayerId> = new Set([
+  "scope-coast",
+  "scope-water",
+  "scope-border",
+  "scope-border-in",
+  "scope-centrelines",
+  "scope-airports",
+]);
+const PLAIN_ONLY: ReadonlySet<ScopeLayerId> = new Set(["scope-sea"]);
 
 function layerColor(id: ScopeLayerId, preset: ScopePresetId | undefined): ScopeColorKey | null {
   const def = LAYERS[id];
@@ -350,7 +356,7 @@ export function scopeBeforeId(
 
 export type ScopeLayerToggles = Pick<
   ScopeMapToggles,
-  "geo" | "rwy" | "fix" | "nav" | "awy" | "airspace"
+  "geo" | "rwy" | "fix" | "nav" | "awy" | "airspace" | "labels"
 > & {
   /** Range rings: spacing above zero. */
   rings: boolean;
@@ -358,8 +364,10 @@ export type ScopeLayerToggles = Pick<
 };
 
 /** The layers each MAPS toggle shows and hides. */
-export const SCOPE_LAYER_GROUPS: Readonly<Record<keyof ScopeLayerToggles, readonly ScopeLayerId[]>> = {
-  geo: ["scope-coast", "scope-water", "scope-border", "scope-border-in"],
+export const SCOPE_LAYER_GROUPS: Readonly<
+  Record<Exclude<keyof ScopeLayerToggles, "labels">, readonly ScopeLayerId[]>
+> = {
+  geo: ["scope-sea", "scope-coast", "scope-water", "scope-border", "scope-border-in"],
   rwy: ["scope-runways", "scope-runways-other", "scope-centrelines", "scope-airports"],
   fix: ["scope-fixes"],
   nav: ["scope-navaids"],
@@ -369,8 +377,14 @@ export const SCOPE_LAYER_GROUPS: Readonly<Record<keyof ScopeLayerToggles, readon
   wx: ["scope-wx"],
 };
 
-/** Whether each layer is shown; the glass always is. */
-export function scopeLayerVisibility(toggles: ScopeLayerToggles): Record<ScopeLayerId, boolean> {
+/**
+ * Whether each layer is shown; the glass always is. The plain view draws
+ * other airports only when it is asked to name them.
+ */
+export function scopeLayerVisibility(
+  toggles: ScopeLayerToggles,
+  preset?: ScopePresetId,
+): Record<ScopeLayerId, boolean> {
   const out = Object.fromEntries(SCOPE_LAYER_IDS.map((id) => [id, true])) as Record<
     ScopeLayerId,
     boolean
@@ -378,6 +392,9 @@ export function scopeLayerVisibility(toggles: ScopeLayerToggles): Record<ScopeLa
   for (const [group, ids] of Object.entries(SCOPE_LAYER_GROUPS)) {
     for (const id of ids) out[id] = toggles[group as keyof ScopeLayerToggles];
   }
+  const plain = preset === "plain";
+  for (const id of plain ? PLAIN_HIDDEN : PLAIN_ONLY) out[id] = false;
+  if (plain) out["scope-runways-other"] = toggles.rwy && toggles.labels;
   return out;
 }
 
@@ -397,12 +414,22 @@ export type ScopeLayerContext = {
 /** A layer's full spec, in the palette, shown or hidden as the toggles say. */
 export function scopeLayer(id: ScopeLayerId, ctx: ScopeLayerContext): LayerSpecification {
   const def = LAYERS[id];
-  const visibility = scopeLayerVisibility(ctx.toggles)[id] ? "visible" : "none";
+  const visibility = scopeLayerVisibility(ctx.toggles, ctx.preset)[id] ? "visible" : "none";
   const color = ctx.palette[layerColor(id, ctx.preset) ?? "map"];
 
   switch (def.type) {
     case "background":
       return { id, type: "background", paint: { "background-color": color } };
+    case "fill":
+      return {
+        id,
+        type: "fill",
+        source: def.source,
+        "source-layer": def.sourceLayer,
+        filter: def.filter,
+        layout: { visibility },
+        paint: { "fill-color": color },
+      };
     case "raster":
       return {
         id,
@@ -460,6 +487,7 @@ export function scopeLayer(id: ScopeLayerId, ctx: ScopeLayerContext): LayerSpeci
 
 const COLOR_PROPERTY = {
   background: "background-color",
+  fill: "fill-color",
   line: "line-color",
   symbol: "icon-color",
 } as const;
@@ -517,6 +545,26 @@ export function pickVectorSource(
     return { tiles, minzoom: Math.max(0, minzoom), maxzoom: Math.max(minzoom, maxzoom) };
   }
   return null;
+}
+
+/* ── Range rings ───────────────────────────────────────────────────────── */
+
+const PLAIN_RING_STEPS = [1, 2, 5, 10, 20, 50, 100] as const;
+
+/**
+ * How far apart the range rings are and where they stop. A controller sets
+ * the spacing; the plain view has two, in round numbers that fit its range,
+ * enough to judge a distance by.
+ */
+export function scopeRings(
+  settings: Pick<ScopeSettings, "range" | "ringSpacing">,
+  preset: ScopePresetId,
+): { spacingNm: number; maxNm: number } {
+  if (preset !== "plain" || !(settings.ringSpacing > 0)) {
+    return { spacingNm: settings.ringSpacing, maxNm: SCOPE_RING_MAX_NM };
+  }
+  const spacingNm = PLAIN_RING_STEPS.findLast((step) => step * 2 <= settings.range) ?? PLAIN_RING_STEPS[0];
+  return { spacingNm, maxNm: spacingNm * 2 };
 }
 
 /* ── Camera and view helpers ───────────────────────────────────────────── */

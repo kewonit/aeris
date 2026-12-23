@@ -4,7 +4,6 @@ import type { RouteAirport } from "@/lib/route-lookup";
 import {
   EMERGENCY_REASSURANCE,
   climbLine,
-  controllerRows,
   emergencyLines,
   feetFigure,
   heightFraction,
@@ -68,7 +67,7 @@ test("the broadcast callsign is shown only when it is not what the aircraft is c
   assert.equal(panelCallsign(target({ callsign: "JBU309" })), "JBU309");
   assert.equal(panelCallsign(target({ callsign: " baw117 " })), "BAW117");
   assert.equal(panelCallsign(target({ callsign: "N123AB" })), null);
-  assert.equal(panelCallsign(target({ callsign: "EZY12AB" })), null);
+  assert.equal(panelCallsign(target({ callsign: "EZY12AB" })), "EZY12AB");
   assert.equal(panelCallsign(target({ callsign: null })), null);
 });
 
@@ -162,24 +161,11 @@ test("an emergency is told calmly, only once shown, and never for a hijack code"
   assert.equal(emergencyLines(target(), true), null);
 });
 
-test("the controller's rows are the strip's own", () => {
-  assert.deepEqual(controllerRows(target(), null), [
-    ["DAL1234"],
-    ["B739", "WTC M", "N801DZ", "SQ 4521"],
-    ["ALT 045", "SEL 030", "GS 250", "VS -1200"],
-    ["ADS-B 2S"],
-  ]);
-  const bare = controllerRows(target({ callsign: null, registration: null, typeCode: null, wake: null, squawk: null }), null);
-  assert.deepEqual(bare[0], ["A1B2C3"]);
-  assert.ok(bare.every((row) => row.length > 0));
-});
-
 test("no panel string uses a middle dot", () => {
   const strings = [
     routeWords(panelRoute(JFK, ATL, "JFK", "departing")!),
     typeLine("Airbus A320", target()),
     EMERGENCY_REASSURANCE,
-    ...controllerRows(target(), null).flat(),
   ];
   for (const s of strings) assert.doesNotMatch(s ?? "", /·/);
 });

@@ -1,18 +1,12 @@
 /* The plain view's flight panel: a side panel on a wide screen, a sheet on a phone. */
 
 /*
- * An annotation over the instrument, so it is set in the app's sans type
- * on a solid card, with the scope's mono face kept for live figures and
- * a controller's codes. The aircraft's colour appears only on its marks
- * (the dot before the sentence, the plane on the route and on the height
- * scale), and the danger colour only on an emergency's ring, never on
- * words. Figures change every second where they stand; the panel itself
- * slides in once.
- *
- * It sits in the glass, under the top bar. Beside the glass it stops
- * above the controls at the foot (--scope-plain-foot-gap, and the
- * controls' own height, --scope-plain-foot-h) and stays under them, so
- * the layers menu opens over it; as a phone's sheet it covers them.
+ * The aircraft's colour appears only on its marks (the dot before the
+ * sentence, the plane on the route and on the height scale), and the
+ * danger colour only on an emergency's ring, never on words. Figures
+ * change every second where they stand; the panel itself slides in once.
+ * It keeps clear of the controls above and below it; as a phone's sheet
+ * it covers the ones at the foot.
  */
 @layer theme, base, components, utilities;
 
@@ -23,22 +17,18 @@
     --scope-plain-panel-mark: var(--scope-passing);
     --scope-plain-panel-pad: 20px;
     position: absolute;
-    top: 12px;
-    right: max(12px, env(safe-area-inset-right));
-    bottom: calc(
-      var(--scope-plain-foot-gap, 24px) + var(--scope-plain-foot-h, 36px) + 12px + env(safe-area-inset-bottom)
-    );
+    top: var(--scope-plain-head);
+    left: 16px;
     z-index: 15;
     display: flex;
     flex-direction: column;
-    width: 340px;
-    max-width: calc(100% - 16px);
+    width: 320px;
+    max-height: calc(100% - var(--scope-plain-head) - var(--scope-plain-foot));
     overflow: hidden;
     border: 1px solid var(--border);
     border-radius: var(--scope-panel-radius);
-    background: var(--card);
+    background: var(--background);
     color: var(--foreground);
-    font-family: var(--font-sans), system-ui, sans-serif;
     animation: scope-plain-panel-in 240ms var(--scope-ease) both;
   }
 
@@ -53,14 +43,13 @@
   @keyframes scope-plain-panel-in {
     from {
       opacity: 0;
-      transform: translateX(16px);
+      transform: translateX(-16px);
     }
   }
 
   @keyframes scope-plain-sheet-in {
     from {
-      opacity: 0;
-      transform: translateY(24px);
+      transform: translateY(calc(100% + 8px + env(safe-area-inset-bottom)));
     }
   }
 
@@ -92,16 +81,15 @@
     width: 32px;
     height: 32px;
     padding: 0;
-    border: 1px solid var(--border);
     border-radius: 50%;
-    background: var(--card);
-    color: var(--foreground);
+    background: var(--background);
+    color: var(--muted-foreground);
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
   }
 
   .scope-root[data-preset="plain"] .scope-plain-panel-close:hover {
-    background: var(--accent);
+    color: var(--foreground);
   }
 
   /* ── What it is ──────────────────────────────────────────────────── */
@@ -122,8 +110,8 @@
     width: 40px;
     height: 40px;
     overflow: hidden;
-    border-radius: 6px;
-    background: var(--scope-select);
+    border-radius: var(--radius-md);
+    background: white;
   }
 
   .scope-root[data-preset="plain"] .scope-plain-panel-name {
@@ -257,7 +245,7 @@
     height: 16px;
     overflow: visible;
     fill: currentColor;
-    stroke: var(--card);
+    stroke: var(--background);
     stroke-width: 2.5px;
     paint-order: stroke;
   }
@@ -434,7 +422,7 @@
     color: var(--muted-foreground);
   }
 
-  /* ── For controllers, and onward ─────────────────────────────────── */
+  /* ── Onward ─────────────────────────────────── */
 
   .scope-root[data-preset="plain"] .scope-plain-panel-foot {
     display: flex;
@@ -443,45 +431,6 @@
 
   .scope-root[data-preset="plain"] .scope-plain-panel-foot > * {
     border-top: 1px solid var(--border);
-  }
-
-  .scope-root[data-preset="plain"] .scope-plain-panel-codes summary {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    min-height: 44px;
-    list-style: none;
-    cursor: pointer;
-  }
-
-  .scope-root[data-preset="plain"] .scope-plain-panel-codes summary::-webkit-details-marker {
-    display: none;
-  }
-
-  .scope-root[data-preset="plain"] .scope-plain-panel-chevron {
-    flex: none;
-    color: var(--subtle);
-    transition: rotate 150ms var(--scope-ease);
-  }
-
-  .scope-root[data-preset="plain"] .scope-plain-panel-codes[open] .scope-plain-panel-chevron {
-    rotate: 180deg;
-  }
-
-  .scope-root[data-preset="plain"] .scope-plain-panel-rows {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding-bottom: 14px;
-    color: var(--muted-foreground);
-  }
-
-  .scope-root[data-preset="plain"] .scope-plain-panel-rows p {
-    display: flex;
-    flex-wrap: wrap;
-    column-gap: 2ch;
-    margin: 0;
   }
 
   .scope-root[data-preset="plain"] .scope-plain-panel-follow {
@@ -497,10 +446,6 @@
   .scope-root[data-preset="plain"] .scope-plain-panel-follow:hover {
     text-decoration: underline;
     text-underline-offset: 3px;
-  }
-
-  .scope-root[data-preset="plain"] .scope-plain-panel-follow-arrow {
-    color: var(--subtle);
   }
 
   /* ── Wide screens, touch, phones, reduced motion ─────────────────── */
@@ -519,12 +464,6 @@
 
   /* A finger's controls are 44 px, at the foot and on the close button. */
   @media (pointer: coarse) {
-    .scope-root[data-preset="plain"] .scope-plain-panel {
-      bottom: calc(
-        var(--scope-plain-foot-gap, 24px) + var(--scope-plain-foot-h, 44px) + 12px + env(safe-area-inset-bottom)
-      );
-    }
-
     .scope-root[data-preset="plain"] .scope-plain-panel-close {
       top: 6px;
       right: 6px;
@@ -543,21 +482,18 @@
     .scope-root[data-preset="plain"] .scope-plain-panel {
       --scope-plain-panel-pad: 16px;
       top: auto;
-      right: 0;
-      bottom: 0;
-      left: 0;
+      right: 8px;
+      bottom: calc(8px + env(safe-area-inset-bottom));
+      left: 8px;
       z-index: 25;
       width: auto;
-      max-width: none;
-      max-height: 60vh;
-      max-height: 60dvh;
-      border-width: 1px 0 0;
-      border-radius: var(--scope-panel-radius) var(--scope-panel-radius) 0 0;
-      animation-name: scope-plain-sheet-in;
+      max-height: 55dvh;
+      border-radius: var(--radius-xl);
+      animation: scope-plain-sheet-in 400ms cubic-bezier(0.32, 0.72, 0, 1) both;
     }
 
     .scope-root[data-preset="plain"] .scope-plain-panel-body {
-      padding-bottom: calc(12px + env(safe-area-inset-bottom));
+      padding-bottom: 12px;
     }
   }
 
@@ -566,8 +502,7 @@
       animation: none;
     }
 
-    .scope-root[data-preset="plain"] .scope-plain-photo-frame img,
-    .scope-root[data-preset="plain"] .scope-plain-panel-chevron {
+    .scope-root[data-preset="plain"] .scope-plain-photo-frame img {
       transition: none;
     }
   }

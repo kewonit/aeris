@@ -42,7 +42,13 @@ import { bearingDeg, distanceNm } from "@/lib/scope/geo";
 import { commLabel, isOnAir, toAtcFeed } from "@/lib/scope/comm";
 import { typeNameForCode } from "@/lib/scope/type-names";
 import { emergencyAlertId } from "@/lib/scope/ssa";
-import { runwayEnds as endsOfRunways, type ActivityKind, type RunwayEnd } from "@/lib/scope/activity";
+import {
+  runwayEnds as endsOfRunways,
+  kindForRoute,
+  type ActivityKind,
+  type NeighbourField,
+  type RunwayEnd,
+} from "@/lib/scope/activity";
 import {
   isControllerPreset,
   type ControllerPresetId,
@@ -65,8 +71,8 @@ import { FlightStrip } from "./chrome/flight-strip";
 import { LiveRegion } from "./chrome/live-region";
 import { ScopeCredits } from "./chrome/scope-credits";
 import { markScopeKeySeen, ScopeKey, useScopeKeySeen } from "./chrome/scope-key";
-import { PLAIN_COUNT_WORDS, PlainBar } from "./chrome/plain/plain-bar";
-import { PlainGlass, usePlainView } from "./chrome/plain/plain-chrome";
+import { PlainChrome, usePlainView } from "./chrome/plain/plain-chrome";
+import { PLAIN_COUNT_WORDS } from "./chrome/plain/plain-controls";
 
 // MapLibre and the canvas engine only run in the browser.
 const ScopeMap = dynamic(() => import("./scope-map"), { ssr: false });
@@ -84,12 +90,13 @@ const MemoScopeCredits = memo(ScopeCredits);
 const EMPTY_RBL: ScopeRbl = { lines: [], pending: null, armed: false };
 /** What focus goes back to in the plain bar when a panel it opened closes. */
 const PLAIN_OPENER: Record<DcbPanel, string> = {
-  site: ".scope-plain-place",
-  comm: ".scope-plain-radio",
-  help: ".scope-plain-ask",
+  site: "[data-opens='site']",
+  comm: "[data-opens='comm']",
+  help: "[data-opens='help']",
 };
 const METAR_REFRESH_MS = 10 * 60_000;
 const NO_RUNWAY_ENDS: readonly RunwayEnd[] = [];
+const NO_KNOWN_KINDS: ReadonlyMap<string, ActivityKind> = new Map();
 
 /** The video map's entry for the scope's own airport, by ICAO or IATA code. */
 function isScopeAirport(ref: ScopeAirportRef, airport: Pick<ScopeAirport, "icao" | "iata">): boolean {
@@ -213,14 +220,24 @@ export function RadarScope({
   );
   // Runway ends arrive with the video map: the scope's own, and those of
   // the large and medium airports round it.
-  const homeRunwayEnds = useMemo(() => {
-    const home = videoMap.airports.find((ref) => isScopeAirport(ref, airport));
-    return home ? endsOfRunways(home.runways) : NO_RUNWAY_ENDS;
-  }, [videoMap.airports, airport]);
-  const otherRunwayEnds = useMemo(() => {
-    const others = videoMap.airports.filter((ref) => ref.size <= 1 && !isScopeAirport(ref, airport));
-    return others.length > 0 ? others.flatMap((ref) => endsOfRunways(ref.runways)) : NO_RUNWAY_ENDS;
-  }, [videoMap.airports, airport]);
+  const homeRef = useMemo(
+    () => videoMap.airports.find((ref) => isScopeAirport(ref, airport)) ?? null,
+    [videoMap.airports, airport],
+  );
+  const homeRunwayEnds = useMemo(() => (homeRef ? endsOfRunways(homeRef.runways) : NO_RUNWAY_ENDS), [homeRef]);
+  const neighbours = useMemo(
+    (): NeighbourField[] =>
+      videoMap.airports
+        .filter((ref) => ref.size <= 1 && !isScopeAirport(ref, airport))
+        .map((ref) => ({
+          code: ref.iata ?? ref.ident,
+          major: ref.size === 0,
+          lng: ref.lng,
+          lat: ref.lat,
+          runwayEnds: endsOfRunways(ref.runways),
+        })),
+    [videoMap.airports, airport],
+  );
   const availability = useMemo(
     () => ({
       fix: videoMap.fixes.length > 0,
@@ -254,7 +271,7 @@ export function RadarScope({
   useEffect(() => {
     if (!isPlain && !keySeen && (selectedId !== null || panel === "help")) markScopeKeySeen();
   }, [isPlain, keySeen, selectedId, panel]);
-  const plain = usePlainView({ active: isPlain, sweep, rangeNm: settings.range, map, airportLng: airport.lng });
+  const plain = usePlainView({ active: isPlain, sweep, map, airportLng: airport.lng });
 
   const selectedTarget = useMemo(
     () => (selectedId ? (targets.find((t) => t.id === selectedId) ?? null) : null),
@@ -267,6 +284,12 @@ export function RadarScope({
     [flights, selectedId],
   );
   const routeInfo = useRouteInfo(selectedFlight);
+  // A picked aircraft's route settles what it is doing here, better than its flying can.
+  const [knownKinds, setKnownKinds] = useState<ReadonlyMap<string, ActivityKind>>(NO_KNOWN_KINDS);
+  const pickedKind = kindForRoute(airport.iata, routeInfo.origin?.iata, routeInfo.destination?.iata);
+  if (selectedFlight && pickedKind && knownKinds.get(selectedFlight.icao24) !== pickedKind) {
+    setKnownKinds(new Map(knownKinds).set(selectedFlight.icao24, pickedKind));
+  }
   const route = useMemo(
     () =>
       routeInfo.origin || routeInfo.destination
@@ -286,13 +309,10 @@ export function RadarScope({
 
   /* ── Selection and tools ──────────────────────────────────────────── */
 
-  const { keyOpen: plainKeyOpen, closeKey: closePlainKey } = plain;
   const select = useCallback(
     (id: string | null) => {
       setSelectedId(id);
       if (!id) return;
-      // The plain view's key has done its job once an aircraft is picked.
-      if (plainKeyOpen) closePlainKey();
       const target = targets.find((t) => t.id === id);
       if (target) {
         const activity = isPlain ? (sweep?.activities.get(id) ?? null) : undefined;
@@ -313,7 +333,7 @@ export function RadarScope({
         return next;
       });
     },
-    [targets, sweep, airport.iata, isPlain, plainKeyOpen, closePlainKey],
+    [targets, sweep, airport.iata, isPlain],
   );
 
   const addRblEnd = useCallback(
@@ -475,7 +495,7 @@ export function RadarScope({
 
   /* ── The plain view ───────────────────────────────────────────────── */
 
-  const { counts: plainCounts, setFilter: setPlainFilterState, keyShowing: plainKeyShowing } = plain;
+  const { counts: plainCounts, setFilter: setPlainFilterState } = plain;
   const setPlainFilter = useCallback(
     (kind: ActivityKind | null) => {
       setPlainFilterState(kind);
@@ -484,31 +504,12 @@ export function RadarScope({
     [setPlainFilterState, plainCounts],
   );
 
-  // Escape backs out one step at a time: a panel, the key, the filter, the pick.
+  // Escape backs out one step at a time: a panel, the filter, the pick.
   const plainEscape = useCallback(() => {
     if (panel) setPanel(null);
-    else if (plainKeyShowing) closePlainKey();
     else if (plainFilter) setPlainFilter(null);
     else setSelectedId(null);
-  }, [panel, plainKeyShowing, closePlainKey, plainFilter, setPlainFilter]);
-
-  const { firstVisit: plainFirstVisit, showKey: showPlainKeyState } = plain;
-  // The key explains a ringed aircraft of its own; a picked one would compete.
-  const showPlainKey = useCallback(() => {
-    setSelectedId(null);
-    showPlainKeyState();
-  }, [showPlainKeyState]);
-
-  /*
-   * The "?" in the plain bar. On a first visit, once the key has gone it
-   * brings the key back, and with the key up it opens the help; on later
-   * visits it opens the help, whose first answer brings the key. Either is
-   * at most two presses away.
-   */
-  const askPlain = useCallback(() => {
-    if (plainFirstVisit && !plainKeyOpen) showPlainKey();
-    else setPanel("help");
-  }, [plainFirstVisit, plainKeyOpen, showPlainKey]);
+  }, [panel, plainFilter, setPlainFilter]);
 
   const toControllerView = useCallback(() => {
     if (panel === "help") setPanel(null);
@@ -556,6 +557,7 @@ export function RadarScope({
         siteRequestRef.current = null;
         setAirport(next);
         setSelectedId(null);
+        setKnownKinds(NO_KNOWN_KINDS);
         setSweep(null);
         setRbl(EMPTY_RBL);
         setAcked(new Set());
@@ -697,39 +699,23 @@ export function RadarScope({
       : describeScope(shownCount, settings.range, airport.iata);
   const armedHint = rbl.armed ? (rbl.pending ? "MEASURE: PICK THE SECOND POINT" : "MEASURE: PICK THE FIRST POINT") : null;
   const featuredSites = useMemo(() => featured, [featured]);
-  const plainBarAirport = useMemo(
-    () => ({ iata: airport.iata, name: airport.name, city: airport.city }),
-    [airport.iata, airport.name, airport.city],
-  );
   const toggleSitePanel = useCallback(() => setPanel((p) => (p === "site" ? null : "site")), []);
   const toggleCommPanel = useCallback(() => setPanel((p) => (p === "comm" ? null : "comm")), []);
+  const openHelp = useCallback(() => setPanel("help"), []);
   const closePanel = useCallback(() => setPanel(null), []);
   const clearSelection = useCallback(() => setSelectedId(null), []);
 
   return (
     <main
       ref={rootRef}
-      className={`scope-root scope-text fixed inset-0 flex flex-col overflow-hidden ${scopeMono.variable}`}
+      // The plain view is a page of the app, in its dark tokens and type; a controller's is its own console.
+      className={`scope-root ${isPlain ? "dark font-sans" : "scope-text"} fixed inset-0 flex flex-col overflow-hidden ${scopeMono.variable}`}
       data-preset={preset}
       style={rootStyle}
       aria-label={`${airport.iata} radar scope`}
     >
       <h1 className="sr-only">{scopeDocumentTitle(airport)}</h1>
-      {isPlain ? (
-        <PlainBar
-          airport={plainBarAirport}
-          counts={plainCounts}
-          filter={plainFilter}
-          onFilter={setPlainFilter}
-          onOpenAirport={toggleSitePanel}
-          airportOpen={panel === "site"}
-          backHref={`/city/${airport.iata.toLowerCase()}`}
-          radio={{ available: comm.available, playing: isOnAir(atc), open: panel === "comm" }}
-          onRadio={toggleCommPanel}
-          onKey={askPlain}
-          onControllerView={toControllerView}
-        />
-      ) : (
+      {isPlain ? null : (
         <MemoDcb
           preset={preset}
           settings={settings}
@@ -775,10 +761,11 @@ export function RadarScope({
           palette={palette}
           airport={canvasAirport}
           runwayEnds={homeRunwayEnds}
-          otherRunwayEnds={otherRunwayEnds}
+          major={homeRef?.size === 0}
+          neighbours={neighbours}
+          knownKinds={knownKinds}
           qnhHpa={metar?.altim ?? null}
           activityFilter={plainFilter}
-          exampleId={plain.exampleId}
           selectedId={selectedId}
           rbl={isPlain ? EMPTY_RBL : rbl}
           ackedAlertIds={acked}
@@ -792,22 +779,30 @@ export function RadarScope({
         />
 
         {isPlain ? (
-          <PlainGlass
+          <PlainChrome
             glassRef={glassRef}
             map={map}
             airport={airport}
+            backHref={`/city/${airport.iata.toLowerCase()}`}
+            airportOpen={panel === "site"}
+            onOpenAirport={toggleSitePanel}
+            radio={{ available: comm.available, playing: isOnAir(atc), open: panel === "comm" }}
+            onRadio={toggleCommPanel}
+            onHelp={openHelp}
+            onControllerView={toControllerView}
             settings={settings}
             onUpdate={update}
             offCentre={offCentre}
             onRecentre={recentre}
             feed={{ online, rateLimited, source: shownSource ?? source }}
+            airspaceShown={settings.maps.airspace && airspaceAvailable}
             sweep={sweep}
-            onControllerView={toControllerView}
+            counts={plainCounts}
+            filter={plainFilter}
+            onFilter={setPlainFilter}
             selected={selectedTarget ? { target: selectedTarget, flight: selectedFlight } : null}
             route={routeInfo}
             onClosePanel={clearSelection}
-            example={plain.example}
-            onCloseKey={closePlainKey}
           />
         ) : (
           <>
@@ -857,15 +852,15 @@ export function RadarScope({
                 onClose={() => setSelectedId(null)}
               />
             )}
+
+            <MemoScopeCredits
+              showAirspace={settings.maps.airspace && airspaceAvailable}
+              showWeatherRadar={settings.wx}
+              flightSource={shownSource ?? null}
+              showGeography={settings.maps.geo}
+            />
           </>
         )}
-
-        <MemoScopeCredits
-          showAirspace={settings.maps.airspace && airspaceAvailable}
-          showWeatherRadar={settings.wx}
-          flightSource={shownSource ?? null}
-          showGeography={settings.maps.geo}
-        />
 
         {panel === "site" && (
           <SitePanel
@@ -881,7 +876,11 @@ export function RadarScope({
         )}
         {panel === "help" &&
           (isPlain ? (
-            <PlainHelp onClose={closePanel} onShowKey={showPlainKey} radioAvailable={comm.available} />
+            <PlainHelp
+              onClose={closePanel}
+              onControllerView={toControllerView}
+              radioAvailable={comm.available}
+            />
           ) : (
             <HelpSheet preset={preset} onClose={() => setPanel(null)} />
           ))}

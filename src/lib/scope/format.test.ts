@@ -368,220 +368,51 @@ test("a block's key changes only when what it draws changes", () => {
   assert.notEqual(key(bare, { selected: true }), key(bare));
 });
 
-/* ── The plain label ──────────────────────────────────────────────────── */
+/* ── The plain view's names ───────────────────────────────────────────── */
 
-function plain(t: ScopeTarget, c: Partial<FormatContext> = {}): DataBlock {
-  return block(t, { preset: "plain", ...c });
-}
-
-const jetBlue = (over: Partial<ScopeTarget> = {}) =>
-  target({
-    callsign: "JBU309",
-    altitudeFt: 3_040,
-    trend: -1,
-    groundSpeedKt: 163,
-    typeCode: "A320",
-    wake: "M",
-    ...over,
-  });
-
-test("a plain label is the flight's name over its height and speed", () => {
-  const b = plain(jetBlue());
-  assert.deepEqual(lines(b), ["JetBlue 309", "↓ 3,000 ft  160 kt"]);
-  assert.deepEqual(b.styles, ["lead", "body"]);
-  assert.equal(b.level, "standard");
-  assert.equal(b.plaque, false);
-  assert.deepEqual(b.lines, [
-    [{ text: "JetBlue 309", color: "data" }],
-    [{ text: "↓ 3,000 ft  160 kt", color: "dataDim" }],
-  ]);
-});
-
-test("a plain label's height rounds to the hundred and its speed to the ten", () => {
-  const second = (over: Partial<ScopeTarget>) => lines(plain(jetBlue({ trend: 0, ...over })))[1];
-  assert.equal(second({ altitudeFt: 36_049, groundSpeedKt: 484 }), "36,000 ft  480 kt");
-  assert.equal(second({ altitudeFt: 36_050, groundSpeedKt: 485 }), "36,100 ft  490 kt");
-  assert.equal(second({ altitudeFt: 950, groundSpeedKt: 4 }), "1,000 ft  0 kt");
-  assert.equal(second({ altitudeFt: 40 }), "0 ft  160 kt");
-  // Below sea level on a low-pressure day, it never reads negative.
-  assert.equal(second({ altitudeFt: -250 }), "0 ft  160 kt");
-});
-
-test("level flight has no arrow; climbing and descending do", () => {
-  const second = (trend: ScopeTarget["trend"]) => lines(plain(jetBlue({ trend })))[1];
-  assert.equal(second(0), "3,000 ft  160 kt");
-  assert.equal(second(1), "↑ 3,000 ft  160 kt");
-  assert.equal(second(-1), "↓ 3,000 ft  160 kt");
-});
-
-test("an unknown height or speed is left out, never guessed", () => {
-  assert.deepEqual(lines(plain(jetBlue({ altitudeFt: null }))), ["JetBlue 309", "160 kt"]);
-  assert.deepEqual(lines(plain(jetBlue({ altitudeFt: Number.NaN }))), ["JetBlue 309", "160 kt"]);
-  assert.deepEqual(lines(plain(jetBlue({ groundSpeedKt: null }))), ["JetBlue 309", "↓ 3,000 ft"]);
-  const neither = plain(jetBlue({ altitudeFt: null, groundSpeedKt: null }));
-  assert.deepEqual(lines(neither), ["JetBlue 309"]);
-  assert.deepEqual(neither.styles, ["lead"]);
-});
-
-test("a coasting aircraft is dimmed and drops its speed", () => {
-  const b = plain(jetBlue({ status: "coast" }));
-  assert.deepEqual(lines(b), ["JetBlue 309", "↓ 3,000 ft"]);
-  assert.ok(b.lines.every((line) => line.every((s) => s.color === "dataDim")));
-  assert.ok(plain(jetBlue({ status: "coast" }), { selected: true }).lines[0].every((s) => s.color === "dataDim"));
-});
-
-test("the short tier is the name alone, in its boarding-pass form", () => {
-  const b = plain(jetBlue(), { plainTier: "short" });
-  assert.deepEqual(lines(b), ["B6 309"]);
-  assert.deepEqual(b.styles, ["lead"]);
-  assert.equal(lines(plain(target({ callsign: "BAW117" }), { plainTier: "short" }))[0], "BA 117");
-  assert.equal(lines(plain(target({ callsign: "N24614" }), { plainTier: "short" }))[0], "N24614");
-  // The default tier is full.
-  assert.equal(plain(jetBlue()).lines.length, 2);
-  assert.equal(plain(jetBlue(), { plainTier: "full" }).key, plain(jetBlue()).key);
-});
-
-test("a selected aircraft always gets the full label, brighter", () => {
-  const b = plain(jetBlue(), { selected: true, plainTier: "short" });
-  assert.equal(b.level, "full");
-  assert.deepEqual(lines(b), ["JetBlue 309", "↓ 3,000 ft  160 kt"]);
-  assert.deepEqual(b.lines[0], [{ text: "JetBlue 309", color: "dataSelected" }]);
-  assert.deepEqual(b.lines[1], [{ text: "↓ 3,000 ft  160 kt", color: "dataDim" }]);
-});
+const named = (callsign: string | null, registration: string | null = null) =>
+  plainName(target({ callsign, registration }));
 
 test("the plain name falls back to the callsign, then the registration, then nothing", () => {
-  assert.equal(plainName(target({ callsign: "BAW11" }), "long"), "British Airways 11");
-  assert.equal(plainName(target({ callsign: " jbu309 " }), "long"), "JetBlue 309");
-  assert.equal(plainName(target({ callsign: "DAL0045" }), "short"), "DL 45");
-  // No airline match: the callsign as broadcast, in both forms.
-  assert.equal(plainName(target({ callsign: "N24614" }), "long"), "N24614");
-  assert.equal(plainName(target({ callsign: "N24614" }), "short"), "N24614");
+  assert.equal(named("BAW11"), "British Airways 11");
+  assert.equal(named(" jbu309 "), "JetBlue 309");
+  assert.equal(named("DAL0045"), "Delta 45");
+  // No airline match: the callsign as broadcast.
+  assert.equal(named("N24614"), "N24614");
   // An airline without a flight number is not "British Airways".
-  assert.equal(plainName(target({ callsign: "BAW" }), "long"), "BAW");
-  // An alphanumeric callsign is not a ticketed flight number.
-  assert.equal(plainName(target({ callsign: "BAW5L" }), "long"), "British Airways 5L");
-  assert.equal(plainName(target({ callsign: "BAW5L" }), "short"), "BAW5L");
-  assert.equal(plainName(target({ callsign: "BAW45L" }), "long"), "BAW45L");
+  assert.equal(named("BAW"), "BAW");
   // No callsign: the registration. Neither: nothing, never the address.
-  assert.equal(plainName(target({ callsign: null, registration: "N801DZ" }), "long"), "N801DZ");
-  assert.equal(plainName(target({ callsign: "  ", registration: " G-EUPT " }), "short"), "G-EUPT");
-  assert.equal(plainName(target({ callsign: null, registration: null }), "long"), null);
-  assert.equal(plainName(target({ callsign: null, registration: "" }), "short"), null);
+  assert.equal(named(null, "N801DZ"), "N801DZ");
+  assert.equal(named("  ", " G-EUPT "), "G-EUPT");
+  assert.equal(named(null), null);
+  assert.equal(named(null, ""), null);
 });
 
 test("an airline goes by the name people say, and its flight number", () => {
-  assert.equal(plainName(target({ callsign: "AAL1234" }), "long"), "American 1234");
-  assert.equal(plainName(target({ callsign: "DAL1523" }), "long"), "Delta 1523");
-  assert.equal(plainName(target({ callsign: "UAL2759" }), "long"), "United 2759");
-  assert.equal(plainName(target({ callsign: "RPA4591" }), "long"), "Republic 4591");
-  assert.equal(plainName(target({ callsign: "SIA3210" }), "long"), "Singapore 3210");
+  assert.equal(named("AAL1234"), "American 1234");
+  assert.equal(named("DAL1523"), "Delta 1523");
+  assert.equal(named("UAL2759"), "United 2759");
+  assert.equal(named("RPA4591"), "Republic 4591");
+  assert.equal(named("SIA3210"), "Singapore 3210");
   // Names that are already what people say stay whole.
-  assert.equal(plainName(target({ callsign: "EDV5284" }), "long"), "Endeavor Air 5284");
-  // The short form is the boarding pass's, as before.
-  assert.equal(plainName(target({ callsign: "DAL1523" }), "short"), "DL 1523");
+  assert.equal(named("EDV5284"), "Endeavor Air 5284");
+  // An alphanumeric callsign keeps its airline's name: "EZY92AG" says nothing to a visitor.
+  assert.equal(named("EZY92AG"), "easyJet 92AG");
+  assert.equal(named("BAW5L"), "British Airways 5L");
 });
 
-test("a name over 18 characters takes the short form", () => {
-  assert.equal(PLAIN_NAME_MAX_CHARS, 18);
-  // "British Airways 11" is exactly 18.
-  assert.equal(plainName(target({ callsign: "BAW11" }), "long"), "British Airways 11");
-  assert.equal(plainName(target({ callsign: "BAW117" }), "long"), "BA 117");
-  assert.equal(plainName(target({ callsign: "VIR15" }), "long"), "Virgin Atlantic 15");
-  assert.equal(plainName(target({ callsign: "VIR153" }), "long"), "VS 153");
-  assert.equal(plainName(target({ callsign: "JZA532" }), "long"), "QK 532");
-  // Too long and no airline code: the callsign.
-  assert.equal(plainName(target({ callsign: "BGA1" }), "long"), "BGA1");
-  assert.deepEqual(lines(plain(target({ callsign: "UBA101", trend: 0 }))), ["UB 101", "18,000 ft  310 kt"]);
-});
-
-test("an aircraft with nothing to call it keeps its mark and no label", () => {
-  const nameless = target({ callsign: null, registration: null });
-  assert.equal(formatBlock(nameless, ctx({ preset: "plain" })), null);
-  assert.equal(formatBlock(nameless, ctx({ preset: "plain", selected: true })), null);
-  // A private aircraft shows its registration.
-  assert.deepEqual(lines(plain(target({ callsign: null, registration: "N801DZ", trend: 0 }))), [
-    "N801DZ",
-    "18,000 ft  310 kt",
-  ]);
-});
-
-test("a plain label never carries a code, a blink or a time-share", () => {
-  const busy = target({
-    callsign: "UAL899",
-    squawk: "7700",
-    emergency: "emergency",
-    ident: true,
-    vfr: true,
-    selectedAltFt: 24_000,
-    trend: 1,
-  });
-  for (const selected of [false, true]) {
-    for (const nowMs of [0, 500, 2_500]) {
-      for (const alert of ["none", "active", "acked"] as const) {
-        for (const emergencyShown of [false, true]) {
-          const b = plain(busy, { selected, nowMs, alert, emergencyShown });
-          for (const line of lines(b)) {
-            assert.doesNotMatch(line, /7700|B77W|\bEM\b|\bCA\b|\bID\b|S240|31H|·/, line);
-          }
-          assert.ok(b.lines.every((line) => line.every((s) => !s.blink)));
-          assert.equal(b.key, plain(busy, { selected, nowMs: nowMs + 1_000, alert, emergencyShown }).key);
-        }
-      }
-    }
+test("no plain name is longer than a label can hold", () => {
+  assert.equal(PLAIN_NAME_MAX_CHARS, 20);
+  for (const callsign of ["BAW117", "BAW2345", "VIR153", "JZA532", "BGA1", "UBA101", "CSN303", "THY4", "AAL1234"]) {
+    const name = named(callsign);
+    assert.ok(name && name.length <= PLAIN_NAME_MAX_CHARS, `${callsign}: ${name}`);
   }
 });
 
-test("a plain label is lettered in the data colours, never in an activity colour", () => {
-  const colours = new Set(
-    [plain(jetBlue()), plain(jetBlue(), { selected: true }), plain(jetBlue(), { plainTier: "short" })]
-      .flatMap((b) => b.lines.flat().map((s) => s.color)),
-  );
-  assert.deepEqual([...colours].sort(), ["data", "dataDim", "dataSelected"]);
-});
-
-test("a held emergency adds one steady word, never the code", () => {
-  const t = jetBlue({ squawk: "7700", emergency: "emergency" });
-  const b = plain(t, { emergencyShown: true });
-  assert.deepEqual(lines(b), ["JetBlue 309", "↓ 3,000 ft  160 kt", "priority"]);
-  assert.deepEqual(b.lines[2], [{ text: "priority", color: "alert" }]);
-  assert.deepEqual(b.styles, ["lead", "body", "body"]);
-  // Not yet held: nothing.
-  assert.deepEqual(lines(plain(t)), ["JetBlue 309", "↓ 3,000 ft  160 kt"]);
-  // On a short label it still shows, under the name.
-  assert.deepEqual(lines(plain(t, { emergencyShown: true, plainTier: "short" })), ["B6 309", "priority"]);
-  // A hijack code, and an emergency already over, get nothing.
-  assert.equal(plain(jetBlue({ squawk: "7500", emergency: "hijack" }), { emergencyShown: true }).lines.length, 2);
-  assert.equal(plain(jetBlue(), { emergencyShown: true }).lines.length, 2);
-});
-
-test("a plain label's key changes only when what it draws changes", () => {
-  const key = (t: ScopeTarget, c: Partial<FormatContext> = {}) => plain(t, c).key;
-  const base = key(jetBlue());
-  assert.equal(key(jetBlue({ altitudeFt: 3_020, groundSpeedKt: 158, squawk: "1234" })), base);
-  assert.equal(key(jetBlue({ lng: 2, lat: 50, typeCode: "B738" })), base);
-  assert.notEqual(key(jetBlue({ altitudeFt: 3_100 })), base);
-  assert.notEqual(key(jetBlue({ trend: 0 })), base);
-  assert.notEqual(key(jetBlue(), { selected: true }), base);
-  assert.notEqual(key(jetBlue(), { plainTier: "short" }), base);
-  // The lettering is part of the drawing: the same text as a controller's
-  // body line is a different sprite.
-  const named = target({ callsign: "N24614", altitudeFt: null, groundSpeedKt: null });
-  const lead = plain(named);
-  assert.deepEqual(lead.styles, ["lead"]);
-  assert.notEqual(lead.key, blockKeyOfBody(lead));
-});
-
-/** The key the same lines would have with no lettering given. */
-function blockKeyOfBody(b: DataBlock): string {
-  return b.lines.map((line) => line.map((s) => `${s.text}\u001f${s.color}\u001f0`).join("\u001e")).join("\u001d");
-}
-
-test("the plain preset leaves the controller labels as they were", () => {
+test("the plain view has no data block, and the controller labels are as they were", () => {
   const t = target();
+  assert.equal(formatBlock(t, ctx({ preset: "plain" })), null);
+  assert.equal(formatBlock(t, ctx({ preset: "plain", selected: true })), null);
   assert.deepEqual(lines(block(t)), ["UAL899", "180  31H "]);
-  assert.equal(block(t).styles, undefined);
-  assert.equal(block(t, { preset: "enroute" }).styles, undefined);
-  // Plain-only context changes nothing for a controller.
-  assert.equal(block(t, { plainTier: "short", emergencyShown: true }).key, block(t).key);
   assert.equal(emergencyLabel("radio", "plain"), "RF");
 });

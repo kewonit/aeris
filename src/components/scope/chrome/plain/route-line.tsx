@@ -48,7 +48,7 @@ function City({ end, side }: { end: RouteEnd | null; side: "from" | "to" }) {
 
 function Code({ end, side }: { end: RouteEnd | null; side: "from" | "to" }) {
   return (
-    <span className="scope-plain-route-code scope-text" data-side={side}>
+    <span className="scope-plain-route-code" data-side={side}>
       {end?.code ?? ""}
     </span>
   );
@@ -70,7 +70,7 @@ export function RouteLine({ origin, destination, loading, hereIata, hereCity = "
           ))}
           <span className="scope-plain-route-line" />
           {(["from", "to"] as const).map((side) => (
-            <span key={side} className="scope-plain-route-code scope-text" data-side={side}>
+            <span key={side} className="scope-plain-route-code" data-side={side}>
               <span className="scope-plain-route-skeleton" data-short="" />
             </span>
           ))}

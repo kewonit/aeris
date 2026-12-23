@@ -1,4 +1,4 @@
-import type { Activity, ActivityCounts, QueuePlace } from "./activity";
+import type { Activity, ActivityKind, ActivityCounts, QueuePlace } from "./activity";
 import { airlineFlightName } from "./format";
 import { compassPoint } from "./geo";
 import { emergencyWords } from "./ssa";
@@ -61,12 +61,24 @@ function placeWords(target: ScopeTarget, airportIata: string): string {
   return `${nm} ${nm === 1 ? "mile" : "miles"} ${compassWords(target.bearingDeg)} of ${airportIata}`;
 }
 
+const COLOUR_WORDS: Record<ActivityKind, string> = {
+  arriving: "Green is landing here",
+  departing: "Amber is leaving here",
+  passing: "Grey is passing by, or using another airport",
+};
+
+/** What a mark's colour says, the colour named so the words carry it too. */
+export function colourWords(kind: ActivityKind): string {
+  return COLOUR_WORDS[kind];
+}
+
 /** What the aircraft is doing, in a word or three, for the announcement. */
 function activityWords(activity: Activity): string {
   if (activity.kind === "arriving") {
     return activity.runway ? `lined up for runway ${activity.runway}` : "arriving";
   }
-  return activity.kind === "departing" ? "departing" : "passing over";
+  if (activity.kind === "departing") return "departing";
+  return activity.elsewhere ? `using ${activity.elsewhere}` : "passing";
 }
 
 /**
@@ -131,6 +143,8 @@ export function ordinal(n: number): string {
   }
 }
 
+/** An aircraft on the ground this close is at the airport, whose far runways can be miles from its centre. */
+const ON_FIELD_NM = 4;
 /** Within this, an aircraft is over the airport rather than some way from it. */
 const OVER_AIRPORT_NM = 1;
 
@@ -175,6 +189,7 @@ export function activitySentence(
   const of = `${nauticalMiles(target.distanceNm)} ${direction} of ${airportIata}`;
   const altitude = knownAltitude(target);
   const height = altitude === null ? null : feetWords(altitude);
+  if (activity?.onGround && target.distanceNm < ON_FIELD_NM) return `On the ground at ${airportIata}.`;
 
   switch (activity?.kind) {
     case "arriving": {
@@ -189,6 +204,7 @@ export function activitySentence(
       return over ? `${verb}, over ${airportIata}.` : `${verb} from ${airportIata}, ${away}.`;
     }
     case "passing":
+      if (activity.elsewhere) return `Flying to or from ${activity.elsewhere}, ${of}.`;
       if (over) return height ? `Passing over ${airportIata} at ${height}.` : `Passing over ${airportIata}.`;
       return height ? `Passing over at ${height}, ${of}.` : `Passing over, ${of}.`;
     default:
@@ -197,9 +213,9 @@ export function activitySentence(
   }
 }
 
-/** "6 landing, 4 leaving, 48 passing over": the top bar's counts, read aloud. */
+/** "6 landing, 4 leaving, 48 passing": the counts, read aloud. */
 export function countsWords(counts: ActivityCounts): string {
-  return `${grouped(counts.arriving)} landing, ${grouped(counts.departing)} leaving, ${grouped(counts.passing)} passing over`;
+  return `${grouped(counts.arriving)} landing, ${grouped(counts.departing)} leaving, ${grouped(counts.passing)} passing`;
 }
 
 /*
@@ -266,8 +282,8 @@ export function describeScope(count: number, rangeNm: number, airportIata: strin
 }
 
 /**
- * "48 aircraft on the radar around JFK: 6 landing, 4 leaving, 38 passing
- * over." The plain view's summary of what is on the glass, as its counts
+ * "48 aircraft on the radar around JFK: 6 landing, 4 leaving, 38
+ * passing." The plain view's summary of what is on the glass, as its counts
  * are, with no word of typing: it has no field to type into.
  */
 export function describePlainScope(counts: ActivityCounts, airportIata: string): string {

@@ -9,11 +9,13 @@ import {
   createActivityState,
   finalFor,
   heightAboveFieldFt,
+  kindForRoute,
   landingQueue,
   minutesToRun,
   runwayEnds,
   updateActivities,
   type ActivityContext,
+  type NeighbourField,
   type RunwayEnd,
 } from "./activity";
 import { bearingDeg, distanceNm } from "./geo";
@@ -138,15 +140,11 @@ test("a cruiser overhead is passing over, whichever way it points", () => {
   assert.equal(coarseKind(at("a", 10, 0, { trackDeg: 270, altitudeFt: 36_000 }), CTX), "passing");
   assert.equal(coarseKind(at("b", 10, 0, { trackDeg: 90, altitudeFt: 36_000 }), CTX), "passing");
   // Descending toward the field, but far too high to land from here.
-  assert.equal(
-    coarseKind(at("c", 6, 0, { trackDeg: 270, altitudeFt: 30_000, verticalRateFpm: -1_500 }), CTX),
-    "passing",
-  );
+  const high = at("c", 6, 0, { trackDeg: 270, altitudeFt: 30_000, verticalRateFpm: -1_500 });
+  assert.equal(classifyActivity(high, CTX).kind, "passing");
   // Climbing away, but higher than any climb from this field would have reached.
-  assert.equal(
-    coarseKind(at("d", 5, 0, { trackDeg: 90, altitudeFt: 30_000, verticalRateFpm: 800 }), CTX),
-    "passing",
-  );
+  const above = at("d", 5, 0, { trackDeg: 90, altitudeFt: 30_000, verticalRateFpm: 800 });
+  assert.equal(classifyActivity(above, CTX).kind, "passing");
 });
 
 test("with no track, the vertical rate alone decides", () => {
@@ -155,24 +153,98 @@ test("with no track, the vertical rate alone decides", () => {
   assert.equal(coarseKind(at("c", 10, 0, { trackDeg: null, altitudeFt: 4_000 }), CTX), "passing");
 });
 
-test("lined up with a neighbour's runway is not arriving here", () => {
-  // A neighbour 12 nm east, landing north.
-  const neighbour: RunwayEnd = { ident: "36", lng: lngAt(12), lat: latAt(0), headingDeg: 0 };
-  const t = at("a", 12, -6, { altitudeFt: 1_900, verticalRateFpm: -700, groundSpeedKt: 140, trackDeg: 0 });
-  assert.equal(classifyActivity(t, { ...CTX, runwayEnds: [] }).kind, "arriving");
-  assert.equal(classifyActivity(t, { ...CTX, runwayEnds: [], otherRunwayEnds: [neighbour] }).kind, "passing");
+/** Another airport `x` nm east, with one runway landing north. */
+const neighbour = (code: string, x: number, major = true): NeighbourField => ({
+  code,
+  major,
+  lng: lngAt(x),
+  lat: latAt(0),
+  runwayEnds: [{ ident: "36", lng: lngAt(x), lat: latAt(0), headingDeg: 0 }],
 });
 
-test("the first answer shows at once and a new one has to hold", () => {
+test("lined up with a neighbour's runway is not arriving here", () => {
+  const t = at("a", 12, -6, { altitudeFt: 1_900, verticalRateFpm: -700, groundSpeedKt: 140, trackDeg: 0 });
+  assert.equal(classifyActivity(t, { ...CTX, runwayEnds: [] }).kind, "arriving");
+  const seen = classifyActivity(t, { ...CTX, runwayEnds: [], neighbours: [neighbour("LGA", 12)] });
+  assert.equal(seen.kind, "passing");
+  assert.equal(seen.elsewhere, "LGA");
+});
+
+test("a climb belongs to the major airport it fits: low over a neighbour, it left the neighbour", () => {
+  const ctx = { ...CTX, neighbours: [neighbour("LGA", -12)] };
+  // 3 nm beyond the neighbour and still low: it cannot have come from here.
+  const theirs = at("a", -15, 0, { trackDeg: 270, altitudeFt: 1_800, verticalRateFpm: 2_000 });
+  assert.equal(classifyActivity(theirs, ctx).elsewhere, "LGA");
+  // The same place, as high as a climb from here would be.
+  const ours = at("b", -15, 0, { trackDeg: 270, altitudeFt: 7_500, verticalRateFpm: 2_000 });
+  assert.equal(classifyActivity(ours, ctx).kind, "departing");
+});
+
+test("a small field nearby keeps its own light aircraft, but never takes an airliner passing it", () => {
+  const ctx = { ...CTX, neighbours: [neighbour("FRG", 12, false)] };
+  const over = { trackDeg: 270, altitudeFt: 2_500, verticalRateFpm: -500, groundSpeedKt: 160 };
+  assert.equal(classifyActivity(at("n", 12, 2, { ...over, callsign: "N123AB" }), ctx).elsewhere, "FRG");
+  assert.equal(classifyActivity(at("d", 12, 2, { ...over, callsign: "DAL123" }), ctx).kind, "arriving");
+});
+
+test("at a major airport a private jet counts only once it is really using it", () => {
+  const major = { ...CTX, major: true };
+  const inbound = { trackDeg: 270, altitudeFt: 8_000, verticalRateFpm: -1_200 };
+  assert.equal(classifyActivity(at("a", 20, 0, { ...inbound, callsign: "DAL123" }), major).kind, "arriving");
+  for (const callsign of ["EJA589", "N123AB", null]) {
+    assert.equal(classifyActivity(at("b", 20, 0, { ...inbound, callsign }), major).kind, "passing", `${callsign}`);
+    assert.equal(classifyActivity(at("b", 20, 0, { ...inbound, callsign }), CTX).kind, "arriving", `${callsign}`);
+  }
+  // Lined up with a runway, it is landing here whoever it is.
+  assert.equal(classifyActivity(onFinal("c", 6, { callsign: "EJA589" }), major).runway, "36");
+});
+
+test("a published route settles what the picture alone cannot", () => {
+  const t = at("a", 20, 0, { trackDeg: 270, altitudeFt: 8_000, verticalRateFpm: -1_200 });
+  assert.equal(classifyActivity(t, CTX).kind, "arriving");
+  assert.equal(classifyActivity(t, { ...CTX, known: new Map([["a", "passing" as const]]) }).kind, "passing");
+
+  assert.equal(kindForRoute("JFK", "ATL", "JFK"), "arriving");
+  assert.equal(kindForRoute("JFK", "JFK", "ATL"), "departing");
+  assert.equal(kindForRoute("JFK", "BOS", "LGA"), "passing");
+  // A round trip, or a route with an end missing, settles nothing.
+  assert.equal(kindForRoute("JFK", "JFK", "JFK"), null);
+  assert.equal(kindForRoute("JFK", null, "JFK"), null);
+});
+
+test("the first answer shows at once and, once settled, a new one has to hold", () => {
   const state = createActivityState();
   const inbound = at("a", 20, 0, { trackDeg: 270, altitudeFt: 8_000, verticalRateFpm: -1_200 });
   // The same aircraft levels off and turns away for a moment.
   const wobble = { ...inbound, trackDeg: 90, verticalRateFpm: 0 };
 
   assert.equal(updateActivities(state, [inbound], CTX, 1_000).get("a")?.kind, "arriving");
-  assert.equal(updateActivities(state, [wobble], CTX, 2_000).get("a")?.kind, "arriving");
-  assert.equal(updateActivities(state, [wobble], CTX, 2_000 + ACTIVITY_HOLD_MS - 1).get("a")?.kind, "arriving");
-  assert.equal(updateActivities(state, [wobble], CTX, 2_000 + ACTIVITY_HOLD_MS).get("a")?.kind, "departing");
+  assert.equal(updateActivities(state, [inbound], CTX, 9_000).get("a")?.kind, "arriving");
+  assert.equal(updateActivities(state, [wobble], CTX, 10_000).get("a")?.kind, "arriving");
+  assert.equal(updateActivities(state, [wobble], CTX, 10_000 + ACTIVITY_HOLD_MS - 1).get("a")?.kind, "arriving");
+  assert.equal(updateActivities(state, [wobble], CTX, 10_000 + ACTIVITY_HOLD_MS).get("a")?.kind, "departing");
+});
+
+test("a new aircraft's rough first reports are corrected at once", () => {
+  const state = createActivityState();
+  const unsure = at("a", 20, 0, { trackDeg: null, altitudeFt: 8_000, verticalRateFpm: null });
+  const inbound = { ...unsure, trackDeg: 270, verticalRateFpm: -1_200 };
+  assert.equal(updateActivities(state, [unsure], CTX, 1_000).get("a")?.kind, "passing");
+  assert.equal(updateActivities(state, [inbound], CTX, 3_000).get("a")?.kind, "arriving");
+});
+
+test("a jet rolling out is on the ground before it says so, once the day's pressure is known", () => {
+  const seen = (over: Partial<ScopeTarget>, qnhHpa: number | null = 1023.25) =>
+    updateActivities(createActivityState(), [at("a", 0, 0.5, { groundSpeedKt: 100, ...over })], { ...CTX, qnhHpa }, 0)
+      .get("a")?.onGround;
+  // 10 hPa of high pressure: the runway reads about -273 ft.
+  assert.equal(seen({ altitudeFt: -250 }), true);
+  // Reading zero, it is really 273 ft up; unless the feed itself said "ground", which is exactly zero.
+  assert.equal(seen({ altitudeFt: 25 }), false);
+  assert.equal(seen({ altitudeFt: 0 }), true);
+  // Just lifted off, or no pressure to go by.
+  assert.equal(seen({ altitudeFt: -225, verticalRateFpm: 1_500 }), false);
+  assert.equal(seen({ altitudeFt: -250 }, null), false);
 });
 
 test("a wobble that ends before the hold changes nothing", () => {
@@ -180,10 +252,10 @@ test("a wobble that ends before the hold changes nothing", () => {
   const inbound = at("a", 20, 0, { trackDeg: 270, altitudeFt: 8_000, verticalRateFpm: -1_200 });
   const wobble = { ...inbound, trackDeg: 90, verticalRateFpm: 0 };
   updateActivities(state, [inbound], CTX, 1_000);
-  updateActivities(state, [wobble], CTX, 2_000);
-  updateActivities(state, [inbound], CTX, 5_000);
+  updateActivities(state, [wobble], CTX, 10_000);
+  updateActivities(state, [inbound], CTX, 13_000);
   // The earlier wobble's clock does not carry over to a later one.
-  assert.equal(updateActivities(state, [wobble], CTX, 2_000 + ACTIVITY_HOLD_MS).get("a")?.kind, "arriving");
+  assert.equal(updateActivities(state, [wobble], CTX, 10_000 + ACTIVITY_HOLD_MS).get("a")?.kind, "arriving");
 });
 
 test("a runway is named once the aircraft has held its centreline for a few seconds", () => {

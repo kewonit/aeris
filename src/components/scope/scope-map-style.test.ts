@@ -7,12 +7,12 @@ import {
   fixTierForRange,
   labelPointsInView,
   pickVectorSource,
-  SCOPE_BLANK_STYLE,
   SCOPE_DATA_SOURCES,
   SCOPE_LAYER_GROUPS,
   SCOPE_LAYER_IDS,
   SCOPE_SOURCES,
   scopeBeforeId,
+  scopeBlankStyle,
   scopeLayer,
   scopeLayerSource,
   scopeLayersForSource,
@@ -20,12 +20,14 @@ import {
   scopeLineWidths,
   scopeOffCentre,
   scopePaintUpdates,
+  scopeRings,
   wrapLngNear,
   type ScopeLayerToggles,
   type ScopeMapPoint,
 } from "./scope-map-style";
 
 const ALL_ON: ScopeLayerToggles = {
+  labels: true,
   geo: true,
   rwy: true,
   fix: true,
@@ -135,6 +137,7 @@ test("paint updates colour every map layer from the palette", () => {
 test("ring, runway and symbol layers are ordered above the geography", () => {
   const at = (id: (typeof SCOPE_LAYER_IDS)[number]) => SCOPE_LAYER_IDS.indexOf(id);
   const under = [
+    "scope-sea",
     "scope-wx",
     "scope-coast",
     "scope-water",
@@ -155,7 +158,9 @@ test("ring, runway and symbol layers are ordered above the geography", () => {
   const top = Math.max(...under.map(at));
   for (const id of over) assert.ok(at(id) > top, id);
   assert.equal(at("scope-glass"), 0);
-  assert.equal(SCOPE_BLANK_STYLE.layers[0].id, "scope-glass");
+  const [glass] = scopeBlankStyle("#0E0E0E").layers;
+  assert.equal(glass.id, "scope-glass");
+  assert.deepEqual(glass.paint, { "background-color": "#0E0E0E" });
 });
 
 test("a layer added late goes under the next layer up that is on the map", () => {
@@ -249,15 +254,30 @@ test("label points follow the toggles, the fix tier and the view", () => {
   );
 });
 
-test("the plain view quiets everything but the home runways, which it draws heaviest", () => {
-  const palette = SCOPE_PALETTES.plain;
-  const colour = (preset?: "plain" | "terminal") =>
-    new Map(scopePaintUpdates(palette, preset).map(([id, , value]) => [id, value]));
-  const plain = colour("plain");
-  for (const id of ["scope-airports", "scope-navaids", "scope-fixes", "scope-airways", "scope-airspace", "scope-runways-other"] as const) {
-    assert.equal(plain.get(id), palette.mapDim, id);
+test("the plain view fills the water and outlines nothing; the controller looks do the opposite", () => {
+  const plain = scopeLayerVisibility(ALL_ON, "plain");
+  assert.equal(plain["scope-sea"], true);
+  for (const id of ["scope-coast", "scope-water", "scope-border", "scope-border-in", "scope-centrelines", "scope-airports"] as const) {
+    assert.equal(plain[id], false, id);
   }
-  assert.equal(plain.get("scope-runways"), colour().get("scope-runways"));
+  assert.equal(plain["scope-runways"], true);
+  for (const preset of [undefined, "terminal", "enroute"] as const) {
+    const shown = scopeLayerVisibility(ALL_ON, preset);
+    for (const id of SCOPE_LAYER_IDS) assert.equal(shown[id], id !== "scope-sea", `${preset} ${id}`);
+  }
+});
+
+test("other airports' runways are drawn in the plain view only when it names them", () => {
+  assert.equal(scopeLayerVisibility(ALL_ON, "plain")["scope-runways-other"], true);
+  assert.equal(scopeLayerVisibility({ ...ALL_ON, labels: false }, "plain")["scope-runways-other"], false);
+  assert.equal(scopeLayerVisibility({ ...ALL_ON, labels: false }, "terminal")["scope-runways-other"], true);
+});
+
+test("the plain view draws the home runways heaviest, and the others more quietly", () => {
+  const palette = SCOPE_PALETTES.plain;
+  const colours = new Map(scopePaintUpdates(palette, "plain").map(([id, , value]) => [id, value]));
+  assert.equal(colours.get("scope-runways"), palette.map);
+  assert.equal(colours.get("scope-runways-other"), palette.symbol);
 
   const widths = new Map(scopeLineWidths("plain"));
   const heaviest = Math.max(...widths.values());
@@ -266,6 +286,19 @@ test("the plain view quiets everything but the home runways, which it draws heav
   // What scopeLayer builds agrees with the updates sent when the look changes.
   const spec = scopeLayer("scope-runways", { palette, toggles: ALL_ON, wxOpacity: 1, maxTier: 2, preset: "plain" });
   assert.equal((spec.paint as Record<string, unknown>)["line-width"], widths.get("scope-runways"));
+});
+
+test("the plain view has two rings in round numbers; a controller's are as set", () => {
+  const plain = (range: number) => scopeRings({ range, ringSpacing: 5 }, "plain");
+  assert.deepEqual(plain(40), { spacingNm: 20, maxNm: 40 });
+  assert.deepEqual(plain(30), { spacingNm: 10, maxNm: 20 });
+  assert.deepEqual(plain(5), { spacingNm: 2, maxNm: 4 });
+  assert.deepEqual(plain(250), { spacingNm: 100, maxNm: 200 });
+  // Closer in than its smallest step, it still draws one.
+  assert.equal(plain(1).spacingNm, 1);
+  // Turned off, they are off in every look.
+  assert.equal(scopeRings({ range: 40, ringSpacing: 0 }, "plain").spacingNm, 0);
+  assert.equal(scopeRings({ range: 40, ringSpacing: 5 }, "terminal").spacingNm, 5);
 });
 
 test("the controller looks keep their map exactly", () => {

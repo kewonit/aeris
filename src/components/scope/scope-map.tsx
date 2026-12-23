@@ -46,7 +46,6 @@ import {
   SCOPE_AIRPORT_MIN_ZOOM,
   SCOPE_AIRSPACE_MAX_ZOOM,
   SCOPE_AIRSPACE_MIN_ZOOM,
-  SCOPE_BLANK_STYLE,
   SCOPE_CARTO_MAX_ZOOM,
   SCOPE_CARTO_STYLE_URL,
   SCOPE_DATA_SOURCES,
@@ -55,10 +54,10 @@ import {
   SCOPE_MIN_RANGE_NM,
   SCOPE_PAN_LIMIT_NM,
   SCOPE_RANGE_TOLERANCE,
-  SCOPE_RING_MAX_NM,
   SCOPE_SOURCES,
   SCOPE_SYMBOL_KINDS,
   scopeBeforeId,
+  scopeBlankStyle,
   scopeFixFilter,
   scopeLayer,
   scopeLayersForSource,
@@ -66,6 +65,7 @@ import {
   scopeLineWidths,
   scopeOffCentre,
   scopePaintUpdates,
+  scopeRings,
   wrapLngNear,
   type ScopeLayerContext,
   type ScopeSourceId,
@@ -223,10 +223,11 @@ export default function ScopeMap({
 
   const { lat, lng, icao, iata } = airport;
   const { range, ringSpacing, wx } = settings;
-  const { geo, rwy, fix, nav, awy, airspace } = settings.maps;
+  const { geo, rwy, fix, nav, awy, airspace, labels } = settings.maps;
   const wxBrite = settings.brite.wx;
   const nearRange = range <= NEAR_RANGE_NM;
   const plain = preset === "plain";
+  const { spacingNm: ringNm, maxNm: ringMaxNm } = scopeRings(settings, preset);
 
   useEffect(() => {
     callbacksRef.current = { onReady, onRangeChange, onOffCentreChange };
@@ -251,8 +252,7 @@ export default function ScopeMap({
 
     const map = new maplibregl.Map({
       container,
-      // A copy: MapLibre keeps the object it is given.
-      style: structuredClone(SCOPE_BLANK_STYLE),
+      style: scopeBlankStyle(paletteRef.current.background),
       center: [home.lng, home.lat],
       zoom: rangeNmToZoom(settingsRef.current.range, home.lat, startPx),
       minZoom: rangeNmToZoom(SCOPE_MAX_RANGE_NM, home.lat, startPx),
@@ -399,7 +399,6 @@ export default function ScopeMap({
         map.addSource(source, { type: "geojson", data: EMPTY });
         addSourceLayers(map, source, ctx);
       }
-      map.setPaintProperty("scope-glass", "background-color", paletteRef.current.background);
       void loadGeography();
       setReady(true);
       callbacksRef.current.onReady(handle);
@@ -472,9 +471,9 @@ export default function ScopeMap({
     setData(
       map,
       SCOPE_SOURCES.rings,
-      ringSpacing > 0 ? buildRangeRings({ lat, lng }, ringSpacing, SCOPE_RING_MAX_NM) : EMPTY,
+      ringNm > 0 ? buildRangeRings({ lat, lng }, ringNm, ringMaxNm) : EMPTY,
     );
-  }, [ready, lat, lng, ringSpacing]);
+  }, [ready, lat, lng, ringNm, ringMaxNm]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -511,21 +510,15 @@ export default function ScopeMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!ready || !map) return;
-    const visible = scopeLayerVisibility({
-      geo,
-      rwy,
-      fix,
-      nav,
-      awy,
-      airspace,
-      rings: ringSpacing > 0,
-      wx,
-    });
+    const visible = scopeLayerVisibility(
+      { geo, rwy, fix, nav, awy, airspace, labels, rings: ringSpacing > 0, wx },
+      preset,
+    );
     for (const id of SCOPE_LAYER_IDS) {
       if (id === "scope-glass" || !map.getLayer(id)) continue;
       map.setLayoutProperty(id, "visibility", visible[id] ? "visible" : "none");
     }
-  }, [ready, geo, rwy, fix, nav, awy, airspace, ringSpacing, wx]);
+  }, [ready, preset, geo, rwy, fix, nav, awy, airspace, labels, ringSpacing, wx]);
 
   // ── Palette, brightness and look ───────────────────────────────────
   useEffect(() => {

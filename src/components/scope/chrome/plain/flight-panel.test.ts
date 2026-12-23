@@ -88,7 +88,7 @@ test("the name row gives the name, the callsign beside it, then the type and its
   assert.match(text, /Boeing 737-900, airliner/);
   // A callsign that is the name already is not repeated.
   const bare = visible(render({ target: target({ callsign: "N123AB", registration: "N123AB" }), typeName: null, route: { origin: null, destination: null, loading: false } }));
-  assert.equal(bare.match(/N123AB/g)?.length, 2, "once as the name, once in the controller rows");
+  assert.equal(bare.match(/N123AB/g)?.length, 1);
 });
 
 test("one sentence says what the aircraft is doing, with its colour only on a mark", () => {
@@ -159,17 +159,6 @@ test("height and speed are drawn, with the rate when climbing or descending", ()
     createElement(HeightBar, { altitudeFt: null, verticalRateFpm: null, trend: 0, groundSpeedKt: null, groundFt: null }),
   ));
   assert.equal(unknown.match(/Not known/g)?.length, 2);
-});
-
-test("the controller's rows sit inside a closed disclosure", () => {
-  const html = render();
-  const details = html.match(/<details class="scope-plain-panel-codes">([\s\S]*?)<\/details>/)?.[1];
-  assert.ok(details, "a closed details element");
-  assert.match(details, /<summary[^>]*>For controllers/);
-  for (const code of ["DAL1234", "B739", "WTC M", "N801DZ", "SQ 4521", "ALT 045", "SEL 030", "GS 250", "VS -1200", "ADS-B 2S"]) {
-    assert.ok(details.includes(`<span>${code}</span>`), `${code} is in the disclosure`);
-  }
-  assert.doesNotMatch(html.replace(details, ""), /SQ 4521|ALT 045/);
 });
 
 test("the panel links to flying along on the main map", () => {

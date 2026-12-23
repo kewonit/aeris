@@ -4,9 +4,7 @@ import { SCOPE_THEME_COLOR } from "@/lib/scope/palette";
 import "./scope.css";
 import "./scope-panels.css";
 import "./scope-plain.css";
-import "./scope-plain-bar.css";
 import "./scope-plain-panel.css";
-import "./scope-plain-key.css";
 import "./scope-plain-panels.css";
 
 /** The scope is always dark glass, whatever the site's theme. */

@@ -1,25 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { markRadiusPx } from "@/lib/scope/marks";
-import type { DataBlock } from "@/lib/scope/types";
 import {
   affineFromPoints,
-  blockMetrics,
   firstClearBox,
-  hitsLine,
-  lineOffset,
-  measureScopeFont,
   mercatorX,
   mercatorY,
-  PLAIN_COMMA_CELLS,
   PLAIN_HISTORY_DOTS,
-  PLAIN_NARROW_PX,
   PLAIN_TRAIL_DOTS,
   PLAIN_TRAIL_MAX_STRIDE,
-  plainAlign,
-  plainCells,
-  plainCompassLayout,
-  plainLeadSizePx,
   provisionalView,
   ringLabelText,
   runwayClearBoxes,
@@ -61,77 +50,6 @@ test("before the map loads, aircraft are placed where the map will open", () => 
 
 /* The plain view. */
 
-/** A monospaced face whose bold is wider, as B612 Mono's is not, so a mix-up shows. */
-const measure = (spec: string, text: string) => {
-  const size = Number(/(\d+(?:\.\d+)?)px/.exec(spec)?.[1] ?? 0);
-  const bold = spec.startsWith("700");
-  return text.length * size * (bold ? 0.7 : 0.6);
-};
-const FONT = measureScopeFont(measure, "mono", 12, 14);
-
-function plainBlock(lead: string, body: string): DataBlock {
-  return {
-    level: "full",
-    lines: [[{ text: lead, color: "data" }], [{ text: body, color: "dataDim" }]],
-    styles: ["lead", "body"],
-    plaque: false,
-    key: `${lead}|${body}`,
-  };
-}
-
-test("the name line is lettered bold and a step larger than the line under it", () => {
-  assert.equal(FONT.leadSizePx, 14);
-  assert.equal(FONT.leadCharW, 14 * 0.7);
-  assert.equal(FONT.charW, 12 * 0.6);
-  assert.ok(FONT.leadLineH > FONT.lineH);
-  assert.equal(plainLeadSizePx(12, 1280), 14);
-  assert.equal(plainLeadSizePx(12, PLAIN_NARROW_PX - 1), 13);
-  assert.equal(plainLeadSizePx(16, 1280), 18);
-});
-
-test("each line of a plain label is measured in its own lettering", () => {
-  const m = blockMetrics(plainBlock("JetBlue 1888", "↓ 2,600 ft  160 kt"), FONT);
-  assert.equal(m.lines.length, 2);
-  assert.equal(m.lines[0].style, "lead");
-  assert.equal(m.lines[0].w, 12 * FONT.leadCharW);
-  // "↓ 2,600 ft  160 kt" is 18 characters, its comma in half a cell.
-  assert.equal(m.lines[1].w, 17.5 * FONT.charW);
-  assert.equal(m.lines[1].y, FONT.leadLineH);
-  assert.equal(m.w, Math.max(m.lines[0].w, m.lines[1].w));
-  assert.equal(m.h, FONT.leadLineH + FONT.lineH);
-  // A block with no styles is all body, as the controller looks draw it.
-  const bare = blockMetrics({ ...plainBlock("AB", "CDE"), styles: undefined }, FONT);
-  assert.deepEqual(
-    bare.lines.map((l) => l.w),
-    [2 * FONT.charW, 3 * FONT.charW],
-  );
-});
-
-test("a plain label keeps its lines to the side its leader meets", () => {
-  const rect = { x: 20, y: -10, w: 100, h: 30 };
-  assert.equal(plainAlign({ rect, leaderEnd: { x: 20, y: 0 } }), "left");
-  assert.equal(plainAlign({ rect, leaderEnd: { x: 120, y: 0 } }), "right");
-  assert.equal(plainAlign({ rect, leaderEnd: { x: 70, y: 20 } }), "center");
-  assert.equal(lineOffset("left", 100, 60), 0);
-  assert.equal(lineOffset("right", 100, 60), 40);
-  assert.equal(lineOffset("center", 100, 60), 20);
-});
-
-test("a pick lands on a label's lettering, not the empty corner beside a short line", () => {
-  const metrics = { w: 100, h: 30, lines: [{ style: "lead" as const, w: 40, y: 0, h: 16 }, { style: "body" as const, w: 100, y: 16, h: 14 }] };
-  const right = { x: 0, y: 0, w: 100, align: "right" as const };
-  // The short name sits at the right: its left end is empty glass.
-  assert.equal(hitsLine(right, metrics, 80, 8), true);
-  assert.equal(hitsLine(right, metrics, 20, 8), false);
-  assert.equal(hitsLine(right, metrics, 20, 22), true);
-  const left = { ...right, align: "left" as const };
-  assert.equal(hitsLine(left, metrics, 20, 8), true);
-  assert.equal(hitsLine(left, metrics, 80, 8), false);
-  // A little slop round the lettering, no more.
-  assert.equal(hitsLine(left, metrics, 41, 8), true);
-  assert.equal(hitsLine(left, metrics, 50, 8), false);
-});
-
 test("a plain mark's reach follows its size; the controller looks keep their symbol", () => {
   assert.equal(targetRadiusPx("plain", { wake: "L", rotorcraft: false }, 50), 5.5);
   assert.equal(targetRadiusPx("plain", { wake: "H", rotorcraft: false }, 50), 9);
@@ -168,36 +86,6 @@ test("a ring's distance goes at the first spot on screen and clear of the panels
   assert.deepEqual(firstClearBox(spots, 40, 14, view, [panel]), { x: 80, y: 243, w: 40, h: 14 });
   assert.equal(firstClearBox(spots.slice(0, 2), 40, 14, view, [panel]), null);
   assert.deepEqual(firstClearBox(spots, 40, 14, view, []), { x: 280, y: 43, w: 40, h: 14 });
-});
-
-test("the plain compass is four letters at the middle of each edge, stepping out from under panels", () => {
-  const text = { charW: 7, lineH: 13 };
-  const labels = plainCompassLayout(400, 300, text);
-  assert.deepEqual(
-    labels.map((l) => l.text),
-    ["N", "E", "S", "W"],
-  );
-  const n = labels[0];
-  assert.ok(Math.abs(n.x + n.w / 2 - 200) < 1e-9);
-  // A bar across the top: N moves down below it, the others stay.
-  const bar = { x: 0, y: 0, w: 400, h: 40 };
-  const moved = plainCompassLayout(400, 300, text, [bar]);
-  assert.ok(moved[0].y >= 40);
-  assert.deepEqual(moved.slice(1), labels.slice(1));
-  assert.deepEqual(plainCompassLayout(0, 300, text), []);
-});
-
-test("a plain label's comma takes half a cell, so 2,800 does not read as 2, 800", () => {
-  assert.equal(PLAIN_COMMA_CELLS, 0.5);
-  assert.equal(plainCells("2,800 ft"), 7.5);
-  assert.equal(plainCells("12,345,678"), 9);
-  assert.equal(plainCells("JetBlue 309"), 11);
-  // A controller's block, with no line styles, keeps its strict grid.
-  const bare = blockMetrics({ ...plainBlock("1,000", "2,000"), styles: undefined }, FONT);
-  assert.deepEqual(
-    bare.lines.map((l) => l.w),
-    [5 * FONT.charW, 5 * FONT.charW],
-  );
 });
 
 test("a plain trail spreads its dots out as the map zooms out, up to a limit", () => {

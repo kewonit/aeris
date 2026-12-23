@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { Activity, ActivityContext, ActivityKind } from "./activity";
-import { forcedFull, letteredTier, plainLabelable, plainTiers, type PlainLabelContext } from "./plain-labels";
-import type { PlainTier, ScopeTarget } from "./types";
+import type { Activity, ActivityContext } from "./activity";
+import { plainHeight, plainTags, type PlainLabelContext, type PlainTag } from "./plain-labels";
+import type { ScopeTarget } from "./types";
 
 const FIELD: ActivityContext = { origin: [-73.7789, 40.6398], fieldElevationFt: 13, runwayEnds: [] };
 
@@ -37,85 +37,117 @@ function target(id: string, over: Partial<ScopeTarget> = {}): ScopeTarget {
   };
 }
 
-function activity(kind: ActivityKind): Activity {
-  return { kind } as Activity;
-}
+const ARRIVING: Activity = { kind: "arriving", runway: null, toThresholdNm: null };
+const DEPARTING: Activity = { kind: "departing", runway: null, toThresholdNm: null };
+const PASSING: Activity = { kind: "passing", runway: null, toThresholdNm: null };
 
-function context(over: Partial<PlainLabelContext> = {}): PlainLabelContext {
+/** The scope with every aircraft doing the same thing, unless told otherwise. */
+function context(over: Partial<PlainLabelContext> & { doing?: Record<string, Activity> } = {}): PlainLabelContext {
+  const { doing = {}, ...rest } = over;
   return {
-    activities: new Map(),
+    activities: new Map(Object.entries(doing)),
     queue: new Map(),
     held: new Set(),
     selectedId: null,
     hoverId: null,
-    exampleId: null,
+    filter: null,
+    shown: new Set(),
     field: FIELD,
-    ...over,
+    ...rest,
   };
 }
 
-const everywhere = () => true;
+const ids = (tags: readonly PlainTag[]) => tags.map((t) => t.id);
+const only = (t: ScopeTarget, over: Parameters<typeof context>[0] = {}) => {
+  const tags = plainTags([t], context({ doing: { [t.id]: ARRIVING }, ...over }));
+  assert.equal(tags.length, 1);
+  return tags[0];
+};
 
-test("the picked, pointed at, explained and distressed aircraft are lettered in full", () => {
-  const ctx = context({ selectedId: "s", hoverId: "h", exampleId: "e", held: new Set(["m"]) });
-  for (const id of ["s", "h", "e", "m"]) {
-    assert.equal(forcedFull(id, ctx), true, id);
-    assert.equal(letteredTier(id, new Map(), ctx), "full", id);
-  }
-  assert.equal(forcedFull("other", ctx), false);
-});
-
-test("otherwise an aircraft is lettered at the sweep's tier, or not at all", () => {
-  const tiers = new Map<string, PlainTier>([
-    ["a", "full"],
-    ["b", "short"],
-  ]);
-  const ctx = context();
-  assert.equal(letteredTier("a", tiers, ctx), "full");
-  assert.equal(letteredTier("b", tiers, ctx), "short");
-  assert.equal(letteredTier("c", tiers, ctx), null);
-});
-
-test("an aircraft with no name, or hidden by height, has no label unless picked", () => {
-  assert.equal(plainLabelable(target("a"), false), true);
-  assert.equal(plainLabelable(target("a", { callsign: null, registration: "N12345" }), false), true);
-  assert.equal(plainLabelable(target("a", { callsign: null, registration: null }), false), false);
-  assert.equal(plainLabelable(target("a", { filtered: true }), false), false);
-  assert.equal(plainLabelable(target("a", { filtered: true }), true), true);
-});
-
-test("the deal spends the budget on aircraft on screen, the closest first", () => {
-  const targets = [
-    target("far", { distanceNm: 30 }),
-    target("near", { distanceNm: 3 }),
-    target("mid", { distanceNm: 12 }),
-    target("off", { distanceNm: 1 }),
-  ];
-  const { tiers, priorities } = plainTiers(targets, (t) => t.id !== "off", context(), { full: 1, short: 1 });
-  assert.equal(tiers.get("near"), "full");
-  assert.equal(tiers.get("mid"), "short");
-  assert.equal(tiers.has("far"), false);
-  assert.equal(tiers.has("off"), false);
-  assert.equal(priorities.has("off"), false);
-});
-
-test("a filter deals labels only to its own kind", () => {
-  const targets = [target("arr", { distanceNm: 20 }), target("dep", { distanceNm: 2 })];
-  const ctx = context({
-    activities: new Map([
-      ["arr", activity("arriving")],
-      ["dep", activity("departing")],
-    ]),
+test("a label is the flight's name over its height, with an arrow while that changes", () => {
+  const t = target("a", { callsign: "JBU309", altitudeFt: 3_040, trend: -1 });
+  assert.deepEqual(only(t), {
+    id: "a",
+    name: "JetBlue 309",
+    detail: "3,000 ft",
+    trend: -1,
+    alert: false,
+    forced: false,
   });
-  const { tiers } = plainTiers(targets, everywhere, ctx, { full: 5, short: 5 }, { filter: "arriving" });
-  assert.equal(tiers.get("arr"), "full");
-  assert.equal(tiers.has("dep"), false);
+  assert.equal(only({ ...t, trend: 0 }).trend, 0);
+  // An unknown height is left out, never guessed, and its arrow with it.
+  const unknown = only({ ...t, altitudeFt: null });
+  assert.equal(unknown.detail, null);
+  assert.equal(unknown.trend, 0);
 });
 
-test("a label held last sweep keeps its place against a slightly closer newcomer", () => {
-  const targets = [target("held", { distanceNm: 10 }), target("new", { distanceNm: 9.5 })];
-  const previous = new Map<string, PlainTier>([["held", "full"]]);
-  const { tiers } = plainTiers(targets, everywhere, context(), { full: 1, short: 0 }, { previous });
-  assert.equal(tiers.get("held"), "full");
-  assert.equal(tiers.has("new"), false);
+test("heights round to the hundred, and nothing in the air is at zero", () => {
+  assert.equal(plainHeight(36_049), "36,000 ft");
+  assert.equal(plainHeight(36_050), "36,100 ft");
+  assert.equal(plainHeight(-250), "100 ft");
+  assert.equal(plainHeight(25), "100 ft");
+  assert.equal(plainHeight(null), null);
+  assert.equal(plainHeight(Number.NaN), null);
+});
+
+test("an aircraft on the ground says so, with no height or arrow", () => {
+  const t = target("a", { altitudeFt: -25, trend: -1, groundSpeedKt: 100 });
+  const tag = only(t, { doing: { a: { ...ARRIVING, onGround: true } } });
+  assert.equal(tag.detail, "On the ground");
+  assert.equal(tag.trend, 0);
+});
+
+test("only airline flights landing or leaving here are named unasked", () => {
+  const targets = [
+    target("arr"),
+    target("dep"),
+    target("pass"),
+    target("new"),
+    target("private", { callsign: "N123AB" }),
+    target("hidden", { filtered: true }),
+    target("parked", { altitudeFt: 0, groundSpeedKt: 0 }),
+  ];
+  const doing = { arr: ARRIVING, dep: DEPARTING, pass: PASSING, private: ARRIVING, hidden: ARRIVING, parked: DEPARTING };
+  assert.deepEqual(ids(plainTags(targets, context({ doing }))).sort(), ["arr", "dep"]);
+});
+
+test("a picked or pointed at aircraft is always named, whatever it is doing", () => {
+  const targets = [target("arr"), target("pass", { callsign: "N123AB" }), target("low", { filtered: true })];
+  const tags = plainTags(targets, context({ doing: { arr: ARRIVING }, selectedId: "pass", hoverId: "low" }));
+  assert.deepEqual(ids(tags), ["pass", "low", "arr"]);
+  assert.deepEqual(tags.map((t) => t.forced), [true, true, false]);
+  // With nothing to call it there is nothing to letter.
+  const nameless = target("x", { callsign: null, registration: null });
+  assert.deepEqual(plainTags([nameless], context({ selectedId: "x" })), []);
+});
+
+test("a held emergency says so calmly, with no code; a hijack code says nothing", () => {
+  const t = target("a", { squawk: "7700", emergency: "emergency", trend: -1 });
+  const tag = only(t, { held: new Set(["a"]) });
+  assert.equal(tag.detail, "Asked for priority");
+  assert.equal(tag.alert, true);
+  assert.equal(tag.forced, true);
+  assert.equal(tag.trend, 0);
+  // Not held yet, it is an ordinary label.
+  assert.equal(only(t).alert, false);
+  const hijack = only(target("a", { squawk: "7500", emergency: "hijack" }), { held: new Set(["a"]) });
+  assert.equal(hijack.alert, false);
+  assert.equal(hijack.detail, "6,000 ft");
+});
+
+test("a filter names only its own kind, passing aircraft included", () => {
+  const targets = [target("arr"), target("dep"), target("pass")];
+  const doing = { arr: ARRIVING, dep: DEPARTING, pass: PASSING };
+  assert.deepEqual(ids(plainTags(targets, context({ doing, filter: "arriving" }))), ["arr"]);
+  assert.deepEqual(ids(plainTags(targets, context({ doing, filter: "passing" }))), ["pass"]);
+});
+
+test("the nearest comes first, but a label already shown keeps its place against a close rival", () => {
+  const held = target("held", { distanceNm: 10 });
+  const rival = target("new", { distanceNm: 9.5 });
+  const nearer = target("near", { distanceNm: 1 });
+  const doing = { held: ARRIVING, new: ARRIVING, near: ARRIVING };
+  assert.deepEqual(ids(plainTags([held, rival, nearer], context({ doing }))), ["near", "new", "held"]);
+  const shown = new Set(["held"]);
+  assert.deepEqual(ids(plainTags([held, rival, nearer], context({ doing, shown }))), ["near", "held", "new"]);
 });

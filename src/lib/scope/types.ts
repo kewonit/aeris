@@ -102,6 +102,8 @@ export type ScopeState = {
 export type ScopeColorKey =
   /* glass and video map */
   | "background"
+  /** Filled by the plain look only. */
+  | "water"
   | "map"
   | "mapDim"
   | "ring"
@@ -212,25 +214,9 @@ export type BlockSegment = {
   blink?: boolean;
 };
 
-/**
- * How a block's line is lettered. `lead` is the plain view's name line,
- * heavier and a step larger; `body` is everything else, and every line of
- * a controller's block.
- */
-export type BlockLineStyle = "lead" | "body";
-
-/**
- * How much the plain view says beside an aircraft: `full` is the name
- * over its height and speed, `short` the name alone in its shortest form.
- * With no room for either, the aircraft keeps its mark and no label.
- */
-export type PlainTier = "full" | "short";
-
 export type DataBlock = {
   level: BlockLevel;
   lines: readonly (readonly BlockSegment[])[];
-  /** One per line; absent means every line is `body`. */
-  styles?: readonly BlockLineStyle[];
   /** Drawn as a filled plaque (en-route selected label). */
   plaque: boolean;
   /** Blocks with equal keys draw identically: the sprite cache key. */

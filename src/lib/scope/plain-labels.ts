@@ -1,14 +1,16 @@
+import { lookupAirline } from "@/lib/airlines";
+
 import { heightAboveFieldFt, type Activity, type ActivityContext, type ActivityKind, type QueuePlace } from "./activity";
-import { assignTiers, plainPriority, type LabelBudget, type TierCandidate } from "./declutter";
+import { FORCED_PRIORITY, plainPriority, standing, STICKY_BONUS } from "./declutter";
 import { plainName } from "./format";
-import type { PlainTier, ScopeTarget } from "./types";
+import type { ScopeTarget, VerticalTrend } from "./types";
 
 /*
- * Which aircraft the plain view letters this sweep, and how fully: the
- * engine's side of declutter.ts. Tiers are dealt once a sweep, so a
- * picture does not reshuffle while the pointer moves; the aircraft a
- * visitor is pointing at, has picked, or is being shown by the key are
- * lettered in full on top of that at once.
+ * What the plain view's labels say, and which aircraft may have one. A
+ * visitor wants to know which flights are landing and leaving, so those
+ * are the ones named; everyone else keeps a mark, and says its name when
+ * picked or pointed at. Where the labels go, and so how many of them are
+ * drawn, is tags.ts's business.
  */
 
 export type PlainLabelContext = {
@@ -18,30 +20,51 @@ export type PlainLabelContext = {
   held: ReadonlySet<string>;
   selectedId: string | null;
   hoverId: string | null;
-  /** The aircraft the key is explaining. */
-  exampleId: string | null;
+  /** Only aircraft doing this are named, unless picked or pointed at. */
+  filter: ActivityKind | null;
+  /** Labels on screen now: they keep their place ahead of close rivals. */
+  shown: ReadonlySet<string>;
   /** For heights above the field. */
   field: ActivityContext;
 };
 
-/** Lettered in full whatever the budget: picked, pointed at, explained, or in difficulty. */
-export function forcedFull(id: string, ctx: PlainLabelContext): boolean {
-  return id === ctx.selectedId || id === ctx.hoverId || id === ctx.exampleId || ctx.held.has(id);
+export type PlainTag = {
+  id: string;
+  /** "Delta 1523". */
+  name: string;
+  /** "2,700 ft", or what an emergency has asked for; null when there is nothing to add. */
+  detail: string | null;
+  /** The arrow before the height. */
+  trend: VerticalTrend;
+  /** The detail is an emergency's. */
+  alert: boolean;
+  /** Placed wherever there is room, however crowded: picked, pointed at or in difficulty. */
+  forced: boolean;
+};
+
+/** "2,700 ft", to the hundred; one just off the runway is never at "0 ft". */
+export function plainHeight(altitudeFt: number | null): string | null {
+  if (altitudeFt === null || !Number.isFinite(altitudeFt)) return null;
+  return `${Math.max(100, Math.round(altitudeFt / 100) * 100).toLocaleString("en-US")} ft`;
 }
 
-/** Whether the plain label has anything to say: a name, or the aircraft is hidden by height. */
-export function plainLabelable(t: ScopeTarget, selected: boolean): boolean {
-  if (t.filtered && !selected) return false;
-  return plainName(t, "short") !== null;
+function plainTag(t: ScopeTarget, forced: boolean, held: boolean, onGround: boolean): PlainTag | null {
+  const name = plainName(t);
+  if (name === null) return null;
+  // A mis-set hijack code would be announced as a hijacking, so it says nothing.
+  if (held && t.emergency !== null && t.emergency !== "hijack") {
+    return { id: t.id, name, detail: "Asked for priority", trend: 0, alert: true, forced };
+  }
+  if (onGround) return { id: t.id, name, detail: "On the ground", trend: 0, alert: false, forced };
+  const detail = plainHeight(t.altitudeFt);
+  return { id: t.id, name, detail, trend: detail ? t.trend : 0, alert: false, forced };
 }
 
 /** An aircraft's place in the plain view's label order (declutter.ts). */
 export function plainPriorityOf(t: ScopeTarget, ctx: PlainLabelContext): number {
-  const forcedExample = t.id === ctx.exampleId;
   return plainPriority({
     selected: t.id === ctx.selectedId,
-    // The key's example ranks with the aircraft under the pointer.
-    hovered: t.id === ctx.hoverId || forcedExample,
+    hovered: t.id === ctx.hoverId,
     emergencyShown: ctx.held.has(t.id),
     activity: ctx.activities.get(t.id),
     queue: ctx.queue.get(t.id),
@@ -53,39 +76,24 @@ export function plainPriorityOf(t: ScopeTarget, ctx: PlainLabelContext): number 
   });
 }
 
-/**
- * Each on-screen aircraft's tier for this sweep, and its priority. Those
- * off screen, hidden by height or without a name spend no budget.
- */
-export function plainTiers(
-  targets: readonly ScopeTarget[],
-  onScreen: (t: ScopeTarget) => boolean,
-  ctx: PlainLabelContext,
-  budget: LabelBudget,
-  opts: { previous?: ReadonlyMap<string, PlainTier>; filter?: ActivityKind | null } = {},
-): { tiers: Map<string, PlainTier>; priorities: Map<string, number> } {
-  const candidates: TierCandidate[] = [];
-  const priorities = new Map<string, number>();
-  for (const t of targets) {
-    const selected = t.id === ctx.selectedId;
-    if (!plainLabelable(t, selected)) continue;
-    if (!selected && !onScreen(t)) continue;
-    const priority = plainPriorityOf(t, ctx);
-    priorities.set(t.id, priority);
-    candidates.push({ id: t.id, priority, kind: ctx.activities.get(t.id)?.kind ?? "passing" });
-  }
-  return {
-    tiers: assignTiers(candidates, budget, { previous: opts.previous, filter: opts.filter ?? null }),
-    priorities,
-  };
+/** Whether an aircraft is worth naming unasked: an airline flight landing or leaving here. */
+function named(t: ScopeTarget, ctx: PlainLabelContext): boolean {
+  if (t.filtered || lookupAirline(t.callsign) === null) return false;
+  if (standing({ groundSpeedKt: t.groundSpeedKt, rotorcraft: t.rotorcraft, heightAboveFieldFt: null })) return false;
+  const kind = ctx.activities.get(t.id)?.kind ?? "passing";
+  return ctx.filter ? kind === ctx.filter : kind !== "passing";
 }
 
-/** The tier an aircraft is lettered at now: full when forced, else the sweep's, else none. */
-export function letteredTier(
-  id: string,
-  tiers: ReadonlyMap<string, PlainTier>,
-  ctx: PlainLabelContext,
-): PlainTier | null {
-  if (forcedFull(id, ctx)) return "full";
-  return tiers.get(id) ?? null;
+/** The labels to try, most important first. */
+export function plainTags(targets: readonly ScopeTarget[], ctx: PlainLabelContext): PlainTag[] {
+  const ranked: { tag: PlainTag; rank: number }[] = [];
+  for (const t of targets) {
+    const priority = plainPriorityOf(t, ctx);
+    const forced = priority >= FORCED_PRIORITY;
+    if (!forced && !named(t, ctx)) continue;
+    const tag = plainTag(t, forced, ctx.held.has(t.id), ctx.activities.get(t.id)?.onGround === true);
+    if (tag) ranked.push({ tag, rank: priority + (ctx.shown.has(t.id) ? STICKY_BONUS : 0) });
+  }
+  ranked.sort((a, b) => b.rank - a.rank || (a.tag.id < b.tag.id ? -1 : 1));
+  return ranked.map(({ tag }) => tag);
 }

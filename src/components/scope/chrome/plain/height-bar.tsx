@@ -50,7 +50,7 @@ function Figure({ value, short, long }: { value: string | null; short: string; l
   if (value === null) return <p className="scope-plain-figure text-small text-muted-foreground">Not known</p>;
   return (
     <p className="scope-plain-figure">
-      <span className="scope-plain-figure-value scope-text">{value}</span> <Unit short={short} long={long} />
+      <span className="scope-plain-figure-value">{value}</span> <Unit short={short} long={long} />
     </p>
   );
 }
@@ -76,7 +76,7 @@ export function HeightBar({ altitudeFt, verticalRateFpm, trend, groundSpeedKt, g
         {TICKS.filter((ft) => LABELLED[ft]).map((ft) => (
           <span
             key={ft}
-            className="scope-plain-height-label scope-text"
+            className="scope-plain-height-label"
             style={{ bottom: pct(ft / HEIGHT_SCALE_TOP_FT) }}
           >
             {LABELLED[ft]}

@@ -1,13 +1,11 @@
 /* The plain view's airport search and radio: the two panels it shares with the controller view. */
 
 /*
- * The same surface as the flight panel: the app's sans on a solid card,
- * a hairline edge, --scope-panel-radius, with the scope's mono face kept
- * for codes and frequencies. The airport search hangs under the place
- * name it opens from and the radio under its button; on a phone the
- * search takes the whole glass and the radio is a sheet along the bottom.
- * Both enter once, briefly, and not at all with reduced motion. The
- * controller view's panels are styled in scope.css and scope-panels.css.
+ * The same surface as the app's own panels. The airport search hangs
+ * under the place name it opens from and the radio under its button; on a
+ * phone the search takes the whole screen and the radio is a sheet along
+ * the bottom. Both enter once, briefly. The controller view's panels are
+ * styled in scope.css and scope-panels.css.
  */
 @layer theme, base, components, utilities;
 
@@ -16,7 +14,7 @@
   .scope-root[data-preset="plain"] .scope-plain-comm {
     --scope-plain-pad: 20px;
     position: absolute;
-    top: 12px;
+    top: var(--scope-plain-head);
     z-index: 30;
     display: flex;
     flex-direction: column;
@@ -25,6 +23,8 @@
     overflow: hidden;
     border: 1px solid var(--border);
     border-radius: var(--scope-panel-radius);
+    background: var(--background);
+    box-shadow: var(--lift);
     outline: none;
     animation: scope-plain-drop-in 200ms var(--scope-ease) both;
   }
@@ -36,13 +36,6 @@
     }
   }
 
-  @keyframes scope-plain-rise-in {
-    from {
-      opacity: 0;
-      transform: translateY(24px);
-    }
-  }
-
   @keyframes scope-plain-fade-in {
     from {
       opacity: 0;
@@ -51,17 +44,13 @@
 
   /* Both stop above the controls at the foot, as the flight panel does. */
   .scope-root[data-preset="plain"] .scope-plain-site {
-    left: max(12px, env(safe-area-inset-left));
-    bottom: calc(
-      var(--scope-plain-foot-gap, 24px) + var(--scope-plain-foot-h, 36px) + 12px + env(safe-area-inset-bottom)
-    );
+    left: 16px;
+    max-height: calc(100% - var(--scope-plain-head) - var(--scope-plain-foot));
   }
 
   .scope-root[data-preset="plain"] .scope-plain-comm {
-    right: max(12px, env(safe-area-inset-right));
-    max-height: calc(
-      100% - 24px - var(--scope-plain-foot-gap, 24px) - var(--scope-plain-foot-h, 36px) - env(safe-area-inset-bottom)
-    );
+    right: 16px;
+    max-height: calc(100% - var(--scope-plain-head) - var(--scope-plain-foot));
   }
 
   .scope-root[data-preset="plain"] .scope-plain-site-head,
@@ -108,7 +97,7 @@
     padding: 0 12px 0 34px;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    background: var(--scope-bg);
+    background: var(--card);
     color: var(--foreground);
     caret-color: var(--foreground);
     outline: none;
@@ -120,8 +109,8 @@
   }
 
   .scope-root[data-preset="plain"] .scope-plain-site-input:focus-visible {
-    border-color: var(--scope-highlight);
-    outline: 1px solid var(--scope-highlight);
+    border-color: var(--tint);
+    outline: 1px solid var(--tint);
     outline-offset: 0;
   }
 
@@ -215,7 +204,7 @@
 
   .scope-root[data-preset="plain"] .scope-plain-site-row:focus-visible {
     background: var(--accent);
-    outline: 2px solid var(--scope-highlight);
+    outline: 2px solid var(--tint);
     outline-offset: -2px;
   }
 
@@ -339,7 +328,7 @@
     border: 1px solid var(--foreground);
     border-radius: var(--radius-sm);
     background: var(--foreground);
-    color: var(--card);
+    color: var(--background);
     font-weight: var(--font-weight-medium);
     cursor: pointer;
     touch-action: manipulation;
@@ -476,12 +465,12 @@
   }
 
   .scope-root[data-preset="plain"] .scope-plain-comm-slider input:focus-visible::-webkit-slider-thumb {
-    outline: 2px solid var(--scope-highlight);
+    outline: 2px solid var(--tint);
     outline-offset: 2px;
   }
 
   .scope-root[data-preset="plain"] .scope-plain-comm-slider input:focus-visible::-moz-range-thumb {
-    outline: 2px solid var(--scope-highlight);
+    outline: 2px solid var(--tint);
     outline-offset: 2px;
   }
 
@@ -518,7 +507,7 @@
   .scope-root[data-preset="plain"] .scope-plain-comm-link:focus-visible,
   .scope-root[data-preset="plain"] .scope-plain-comm-feed:focus-visible,
   .scope-root[data-preset="plain"] .scope-plain-comm-listen:focus-visible {
-    outline: 2px solid var(--scope-highlight);
+    outline: 2px solid var(--tint);
     outline-offset: 2px;
   }
 
@@ -551,18 +540,6 @@
 
   /* A finger needs 44 px; iOS zooms into a field lettered under 16 px. */
   @media (pointer: coarse) {
-    .scope-root[data-preset="plain"] .scope-plain-site {
-      bottom: calc(
-        var(--scope-plain-foot-gap, 24px) + var(--scope-plain-foot-h, 44px) + 12px + env(safe-area-inset-bottom)
-      );
-    }
-
-    .scope-root[data-preset="plain"] .scope-plain-comm {
-      max-height: calc(
-        100% - 24px - var(--scope-plain-foot-gap, 24px) - var(--scope-plain-foot-h, 44px) - env(safe-area-inset-bottom)
-      );
-    }
-
     .scope-root[data-preset="plain"] .scope-plain-site-input {
       height: 44px;
       font-size: 16px;
@@ -604,6 +581,7 @@
     .scope-root[data-preset="plain"] .scope-plain-site {
       top: 0;
       bottom: 0;
+      max-height: none;
       border: 0;
       border-radius: 0;
       animation-name: scope-plain-fade-in;
@@ -616,14 +594,12 @@
 
     .scope-root[data-preset="plain"] .scope-plain-comm {
       top: auto;
-      bottom: 0;
-      max-height: 85vh;
+      right: 8px;
+      bottom: calc(8px + env(safe-area-inset-bottom));
+      left: 8px;
       max-height: 85dvh;
-      border-width: 1px 0 0;
-      border-radius: var(--scope-panel-radius) var(--scope-panel-radius) 0 0;
-      padding-bottom: env(safe-area-inset-bottom);
-      animation-name: scope-plain-rise-in;
-      animation-duration: 240ms;
+      border-radius: var(--radius-xl);
+      animation: scope-plain-sheet-in 400ms cubic-bezier(0.32, 0.72, 0, 1) both;
     }
   }
 

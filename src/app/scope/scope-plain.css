@@ -1,32 +1,175 @@
-/* The plain view's surface tokens, for the panels, sheets and bar laid over its glass. */
+/* The plain view: the app's own dark tokens and type, over a map drawn like the main one. */
 
 /*
- * The plain view's explanations are built from the app's own token
- * classes (bg-card, text-muted-foreground, border-border), so this file
- * only points those tokens at a quiet dark set that sits on the plain
- * glass: cards a step lighter than it, a hairline edge, off-white text
- * and a dimmer line at 4.5:1 or better on the card. The lettering comes
- * from the palette's undimmed colours, so turning the glass down never
- * dims a sentence. --arrival and --departure follow the scope, so the
- * app's arrival and departure classes match the marks on the glass.
- * Nothing here styles a component.
+ * The page puts the app's `dark` class on the scope, so every colour here
+ * is the homepage's. Only the canvas and the map, which cannot read CSS
+ * variables, keep copies of them (lib/scope/palette.ts).
  */
 @layer theme, base, components, utilities;
 
 @layer components {
   .scope-root[data-preset="plain"] {
-    --foreground: var(--scope-dcb-text);
-    --muted-foreground: var(--scope-data-dim);
-    --subtle: var(--scope-dcb-text-dim);
-    --card: var(--scope-dcb-bg);
-    --accent: var(--scope-dcb-btn);
-    --border: color-mix(in srgb, var(--scope-dcb-text) 12%, var(--scope-dcb-bg));
-    --tint: var(--scope-highlight);
-    --danger: var(--scope-alert);
-    --arrival: var(--scope-arriving);
-    --departure: var(--scope-departing);
-    /* Shared by the annotation layer; the instrument itself stays square and still. */
-    --scope-panel-radius: 12px;
-    --scope-ease: cubic-bezier(0.2, 0, 0, 1);
+    --scope-panel-radius: var(--radius-lg);
+    /* Off the mark at once, then a long settle: the curve in lib/motion.ts. */
+    --scope-ease: cubic-bezier(0.23, 1, 0.32, 1);
+    /* What panels leave clear for the controls above and below them. */
+    --scope-plain-head: 60px;
+    --scope-plain-foot: 60px;
+    line-height: 1.55;
+  }
+
+  /* ── The layers menu ─────────────────────────────────────────────── */
+
+  .scope-plain-pop {
+    transform-origin: calc(100% - 18px) 0;
+    transition:
+      opacity 180ms var(--scope-ease),
+      scale 180ms var(--scope-ease);
+  }
+
+  @starting-style {
+    .scope-plain-pop:not([data-instant]) {
+      opacity: 0;
+      scale: 0.96;
+    }
+  }
+
+  .scope-plain-switch {
+    position: relative;
+    flex: none;
+    width: 30px;
+    height: 18px;
+    border-radius: 9999px;
+    background: var(--border);
+    transition: background-color 150ms ease;
+  }
+
+  .scope-plain-switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--muted-foreground);
+    transition:
+      translate 180ms var(--scope-ease),
+      background-color 150ms ease;
+  }
+
+  [aria-checked="true"] > .scope-plain-switch {
+    background: var(--tint);
+  }
+
+  [aria-checked="true"] > .scope-plain-switch::after {
+    background: var(--background);
+    translate: 12px 0;
+  }
+
+  /* ── Help ────────────────────────────────────────────────────────── */
+
+  .scope-plain-close {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    transition: color 150ms ease;
+  }
+
+  .scope-plain-button {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+    padding: 0 14px;
+    border: 1px solid var(--border);
+    border-radius: 9999px;
+    color: var(--foreground);
+    font-weight: var(--font-weight-medium);
+    cursor: pointer;
+  }
+
+  .scope-plain-help-card {
+    padding: 16px 0;
+  }
+
+  .scope-plain-help-card + .scope-plain-help-card,
+  .scope-plain-help-card + .scope-plain-disclosure {
+    border-top: 1px solid var(--border);
+  }
+
+  .scope-plain-disclosure > summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    list-style: none;
+    cursor: pointer;
+  }
+
+  .scope-plain-disclosure > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .scope-plain-chevron {
+    flex: none;
+    color: var(--muted-foreground);
+    transition: rotate 150ms var(--scope-ease);
+  }
+
+  .scope-plain-disclosure[open] .scope-plain-chevron {
+    rotate: 90deg;
+  }
+
+  .scope-plain-kbd {
+    display: inline-block;
+    min-width: 22px;
+    padding: 1px 6px;
+    border-radius: var(--radius-sm);
+    background: var(--accent);
+    color: var(--foreground);
+    font-family: var(--font-mono);
+    font-size: var(--text-caption);
+    line-height: 18px;
+    text-align: center;
+  }
+
+  @media (hover: hover) {
+    .scope-plain-close:hover {
+      color: var(--foreground);
+    }
+
+    .scope-plain-button:hover {
+      background: var(--accent);
+    }
+  }
+
+  @media (pointer: coarse) {
+    .scope-plain-close,
+    .scope-plain-button {
+      min-width: 44px;
+      min-height: 44px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .scope-plain-pop {
+      transition-property: opacity;
+    }
+
+    .scope-plain-switch::after,
+    .scope-plain-chevron {
+      transition: none;
+    }
+
+    @starting-style {
+      .scope-plain-pop:not([data-instant]) {
+        scale: 1;
+      }
+    }
   }
 }

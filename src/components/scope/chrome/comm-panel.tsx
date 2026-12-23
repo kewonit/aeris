@@ -23,7 +23,7 @@ import {
   toAtcFeed,
 } from "@/lib/scope/comm";
 import { isControllerPreset, type ScopeAirport, type ScopeFeed } from "@/lib/scope/types";
-import { plainPlaceName } from "./plain/plain-bar";
+import { plainPlaceName } from "./plain/plain-controls";
 
 export type CommPanelProps = {
   airport: ScopeAirport;
@@ -219,7 +219,7 @@ export function CommPanel({ airport, atc, onClose, className = "", variant }: Co
                         {kind}
                         {from ? <span className="text-muted-foreground"> {from}</span> : null}
                       </span>
-                      <span className="scope-plain-comm-detail scope-text text-label text-muted-foreground">
+                      <span className="scope-plain-comm-detail text-label text-muted-foreground">
                         {detail}
                       </span>
                       {isCurrent ? (

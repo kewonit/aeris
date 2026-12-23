@@ -1,11 +1,9 @@
 import { lookupAirline, lookupAirlineIata, parseFlightNumber } from "@/lib/airlines";
 import type {
   BlockLevel,
-  BlockLineStyle,
   BlockSegment,
   DataBlock,
   EmergencyKind,
-  PlainTier,
   ScopeColorKey,
   ScopePresetId,
   ScopeTarget,
@@ -41,10 +39,6 @@ export type FormatContext = {
   alert: "none" | "active" | "acked";
   /** The target's emergency has been acknowledged, so its label stops blinking. */
   emergencyAcked?: boolean;
-  /** Plain look only: how much the label says. Default `full`; a selected target is always `full`. */
-  plainTier?: PlainTier;
-  /** Plain look only: the emergency has held long enough to be shown, calmly. */
-  emergencyShown?: boolean;
 };
 
 /**
@@ -372,7 +366,7 @@ function enrouteLines(t: ScopeTarget, level: BlockLevel, ctx: FormatContext): Li
  * Past this many characters an airline's name gives way to its code: a
  * label that long would reach across a phone's glass.
  */
-export const PLAIN_NAME_MAX_CHARS = 18;
+export const PLAIN_NAME_MAX_CHARS = 20;
 
 /**
  * The name people use for an airline whose full one is long: the board
@@ -403,6 +397,15 @@ const SPOKEN_AIRLINE: Readonly<Record<string, string>> = {
   "Brussels Airlines": "Brussels",
   "Scandinavian Airlines": "SAS",
   "All Nippon Airways": "ANA",
+  "FedEx Express": "FedEx",
+  "UPS Airlines": "UPS",
+  "Aerolíneas Argentinas": "Aerolíneas",
+  "Garuda Indonesia": "Garuda",
+  "Lufthansa CityLine": "CityLine",
+  "Norwegian Air Int'l": "Norwegian",
+  "Norwegian Air Shuttle": "Norwegian",
+  "Norwegian Air Sweden": "Norwegian",
+  "TAP Air Portugal": "TAP",
 };
 
 /**
@@ -416,93 +419,36 @@ export function airlineFlightName(callsign: string | null): string | null {
 }
 
 /**
- * The aircraft as a passenger would name it. Long is the airline as
- * people say it and the flight number ("JetBlue 309", "Delta 1523"),
- * short the code on a boarding pass ("B6 309"); a long name that would
- * crowd the scope takes the short form. With no airline it is the
- * callsign as broadcast, with no callsign the registration, and with
- * neither, nothing.
+ * The aircraft as a passenger would name it: the airline as people say it
+ * and the flight as it is called on the radio ("JetBlue 309", "easyJet
+ * 92AG"). A long one drops its "Airlines", and one still too long for a
+ * label gives way to the code on a boarding pass. With no airline it is the callsign as broadcast, with
+ * no callsign the registration, and with neither, nothing.
  */
-export function plainName(
-  t: Pick<ScopeTarget, "callsign" | "registration">,
-  form: "long" | "short",
-): string | null {
-  const callsign = t.callsign?.trim() || null;
+export function plainName(t: Pick<ScopeTarget, "callsign" | "registration">): string | null {
+  const callsign = t.callsign?.trim().toUpperCase() || null;
   if (!callsign) return t.registration?.trim() || null;
-  if (form === "long") {
-    const airline = lookupAirline(callsign);
-    const number = parseFlightNumber(callsign);
-    if (!airline || !number) return callsign;
-    const long = `${SPOKEN_AIRLINE[airline] ?? airline} ${number}`;
-    if (long.length <= PLAIN_NAME_MAX_CHARS) return long;
+  const airline = lookupAirline(callsign);
+  const flight = callsign.slice(3).replace(/^0+(?=.)/, "");
+  if (!airline || !/^\d[0-9A-Z]{0,3}$/.test(flight)) return callsign;
+  const spoken = SPOKEN_AIRLINE[airline] ?? airline;
+  for (const short of [spoken, spoken.replace(/ (Airlines|Airways)$/, "")]) {
+    const name = `${short} ${flight}`;
+    if (name.length <= PLAIN_NAME_MAX_CHARS) return name;
   }
   const iata = lookupAirlineIata(callsign);
-  const number = parseFlightNumber(callsign);
   // Only a numeric flight number is the one on the ticket: BAW5L is not BA 5L.
-  return iata && number && /^\d+$/.test(number) ? `${iata} ${number}` : callsign;
-}
-
-const grouped = (n: number) => n.toLocaleString("en-US");
-
-/** "↓ 3,000 ft  160 kt": height to the hundred, speed to the ten, each left out when unknown. */
-function plainMotion(t: ScopeTarget): string {
-  const parts: string[] = [];
-  if (t.altitudeFt !== null && Number.isFinite(t.altitudeFt)) {
-    const feet = `${grouped(Math.max(0, Math.round(t.altitudeFt / 100) * 100))} ft`;
-    parts.push(t.trend === 0 ? feet : `${trendChar(t.trend)} ${feet}`);
-  }
-  // A coasting aircraft's speed is a guess: its height stays, dimmed.
-  if (t.status !== "coast" && t.groundSpeedKt !== null && Number.isFinite(t.groundSpeedKt)) {
-    parts.push(`${grouped(Math.max(0, Math.round(t.groundSpeedKt / 10) * 10))} kt`);
-  }
-  return parts.join("  ");
-}
-
-/**
- * The plain label: the name over its height and speed, or the short name
- * alone when space is tight. Off-white throughout: what the aircraft is
- * doing is told by its mark's colour, and an emergency by one steady word.
- * A hijack code gets nothing, since a mis-set one would read as a hijacking.
- */
-function plainBlock(t: ScopeTarget, ctx: FormatContext): DataBlock | null {
-  if (t.filtered && !ctx.selected) return null;
-  const tier = ctx.selected ? "full" : (ctx.plainTier ?? "full");
-  const name = plainName(t, tier === "full" ? "long" : "short");
-  if (name === null) return null;
-
-  const coast = t.status === "coast";
-  const lines: Line[] = [[seg(name, coast ? "dataDim" : ctx.selected ? "dataSelected" : "data")]];
-  const styles: BlockLineStyle[] = ["lead"];
-  if (tier === "full") {
-    const motion = plainMotion(t);
-    if (motion) {
-      lines.push([seg(motion, "dataDim")]);
-      styles.push("body");
-    }
-  }
-  if (ctx.emergencyShown && t.emergency !== null && t.emergency !== "hijack") {
-    lines.push([seg("priority", "alert")]);
-    styles.push("body");
-  }
-  return {
-    level: ctx.selected ? "full" : "standard",
-    lines,
-    styles,
-    plaque: false,
-    key: blockKey(lines, false, styles),
-  };
+  return iata && /^\d+$/.test(flight) ? `${iata} ${flight}` : callsign;
 }
 
 /**
  * The sprite cache key: text, colour and blink of every segment, line by
- * line, the plaque, and the lettering of each line when it is given.
- * Nothing else, so equal keys draw identically and a key changes only
- * when the drawing does.
+ * line, and the plaque. Nothing else, so equal keys draw identically and
+ * a key changes only when the drawing does.
  */
 function blockKey(
   lines: readonly (readonly BlockSegment[])[],
   plaque: boolean,
-  styles?: readonly BlockLineStyle[],
 ): string {
   const body = lines
     .map((line) =>
@@ -511,12 +457,12 @@ function blockKey(
         .join("\u001e"),
     )
     .join("\u001d");
-  const lettered = styles ? `${styles.join(",")}\u001b${body}` : body;
-  return plaque ? `P\u001c${lettered}` : lettered;
+  return plaque ? `P\u001c${body}` : body;
 }
 
 export function formatBlock(t: ScopeTarget, ctx: FormatContext): DataBlock | null {
-  if (ctx.preset === "plain") return plainBlock(t, ctx);
+  // The plain view writes its own labels (plain-labels.ts).
+  if (ctx.preset === "plain") return null;
   const level = blockLevel(t, ctx.selected);
   if (level === null) return null;
   const alert = alertLine(t, ctx);

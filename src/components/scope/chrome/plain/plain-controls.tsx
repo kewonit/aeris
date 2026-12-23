@@ -5,160 +5,215 @@ import {
   useId,
   useRef,
   useState,
+  type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from "react";
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronRight,
+  CircleQuestionMark,
+  Layers as LayersIcon,
+  Locate,
+  Minus,
+  Plus,
+  Radio,
+} from "lucide-react";
+import Link from "next/link";
+import type { ActivityCounts, ActivityKind } from "@/lib/scope/activity";
+import { cn } from "@/lib/utils";
+import { MarkGlyph } from "./mark-glyph";
 
 /*
- * The plain view's few controls, floating over the glass at the foot:
- * how far out the picture reaches, a way back to the airport, three
- * layers, and one sentence on how fresh the picture is. Styles live in
- * scope-plain-bar.css.
+ * The plain view's controls, laid out and drawn as the main map's are:
+ * small rounded pieces floating over the map, with where you are at the
+ * top left, what else there is at the top right, what the traffic is
+ * doing at the bottom left and the camera at the bottom right.
+ *
+ * Every piece is marked data-scope-chrome, so the canvas never letters an
+ * aircraft underneath one.
  */
 
-export type PlainFeedState = "ok" | "connecting" | "limited" | "lost" | "offline";
-export type PlainLayerKey = "weather" | "names" | "rings";
-
-export type PlainStatus = {
-  feed: PlainFeedState;
-  /** How far the picture runs behind real time. */
-  lagMs: number | null;
-  provider: string | null;
-};
-
-export type PlainControlsProps = {
-  rangeNm: number;
-  /** Zooming out is possible: the range can grow. */
-  canWiden: boolean;
-  /** Zooming in is possible: the range can shrink. */
-  canNarrow: boolean;
-  /** +1 zooms out (a wider range), -1 in. */
-  onRange: (step: 1 | -1) => void;
-  offCentre: boolean;
-  onRecentre: () => void;
-  layers: Record<PlainLayerKey, boolean>;
-  onLayer: (key: PlainLayerKey, on: boolean) => void;
-  status: PlainStatus;
-  /**
-   * On a phone the bar has no room for the controller view switch, so it
-   * sits at the foot of the layers menu instead. Desktop keeps it in the bar.
-   */
-  onControllerView?: () => void;
-};
+const SURFACE = "border border-border bg-background";
+/** A finger's reach round a small control, without drawing it any larger. */
+const TOUCH_REACH = "relative pointer-coarse:before:absolute pointer-coarse:before:-inset-1 pointer-coarse:before:content-['']";
+const ROUND_BUTTON = cn(
+  "aeris-press grid size-9 place-items-center rounded-full text-muted-foreground hover:text-foreground",
+  SURFACE,
+  TOUCH_REACH,
+);
 
 /* ── Words ────────────────────────────────────────────────────────────── */
 
-/** Under this the delay is too small to be worth saying. */
-const LAG_SAID_MS = 2_000;
-/** From here the delay reads better in minutes. */
-const LAG_MINUTES_MS = 120_000;
+/** Each activity's word, in the order the counts show them. */
+export const PLAIN_COUNT_WORDS: readonly { kind: ActivityKind; word: string }[] = [
+  { kind: "arriving", word: "landing" },
+  { kind: "departing", word: "leaving" },
+  { kind: "passing", word: "passing" },
+];
 
-/** The feed's state in one plain sentence, with the delay when it is worth saying. */
-export function plainStatusSentence(status: Pick<PlainStatus, "feed" | "lagMs">): string {
-  switch (status.feed) {
+/** Drawn in place of a count until the first sweep, the width of one digit. */
+export const PLAIN_COUNT_UNSET = "–";
+
+export type PlainPlace = { iata: string; name: string; city: string };
+
+/**
+ * The airport as the page names it: the city a visitor knows, then the
+ * code on their ticket. With no city it falls back to the airport's name.
+ */
+export function plainPlaceName(airport: PlainPlace): { place: string; code: string } {
+  const code = airport.iata.trim().toUpperCase();
+  const place = (airport.city || airport.name).trim();
+  return { place: place.toUpperCase() === code ? "" : place, code };
+}
+
+export type PlainFeedState = "ok" | "connecting" | "limited" | "lost" | "offline";
+
+/** What is wrong with the feed, said plainly; null while all is well. */
+export function plainFeedNotice(feed: PlainFeedState): string | null {
+  switch (feed) {
     case "connecting":
-      return "Connecting…";
+      return "Finding aircraft…";
     case "limited":
-      return "Fewer aircraft than usual: the data source is limiting requests";
+      return "Showing fewer aircraft for now";
     case "lost":
-      return "Connection lost. Trying again.";
+      return "Connection lost, trying again";
     case "offline":
-      return "You are offline.";
-    case "ok": {
-      const lag = status.lagMs;
-      if (lag === null || !Number.isFinite(lag) || lag < LAG_SAID_MS) return "Live";
-      if (lag >= LAG_MINUTES_MS) return `Live, ${Math.round(lag / 60_000)} min behind`;
-      return `Live, ${Math.round(lag / 1000)} s behind`;
-    }
+      return "You are offline";
+    case "ok":
+      return null;
   }
 }
 
 /**
  * The feed's state from what the page knows of it, in the same order as
  * the controller view's status line: offline, limited, connecting, lost.
- * A source of "none" means every provider failed.
+ * A source of "none" means every provider failed. Until the first aircraft
+ * are drawn it is still connecting, whatever the source.
  */
-export function plainFeedState(feed: {
-  online: boolean;
-  rateLimited: boolean;
-  source: string | null;
-}): PlainFeedState {
+export function plainFeedState(
+  feed: { online: boolean; rateLimited: boolean; source: string | null },
+  drawn = true,
+): PlainFeedState {
   if (!feed.online) return "offline";
   if (feed.rateLimited) return "limited";
   if (feed.source === null) return "connecting";
   if (feed.source === "none") return "lost";
-  return "ok";
+  return drawn ? "ok" : "connecting";
 }
 
-/** The range as its readout shows it, in whole nautical miles. */
-export function plainRangeText(rangeNm: number): string {
-  return `${Math.max(1, Math.round(rangeNm))} nmi`;
+/* ── Top left: where you are ──────────────────────────────────────────── */
+
+export function PlainPlaceControls({
+  airport,
+  backHref,
+  open,
+  onOpen,
+}: {
+  airport: PlainPlace;
+  /** The Aeris map for this airport. */
+  backHref: string;
+  /** Whether the airport search is open. */
+  open: boolean;
+  onOpen: () => void;
+}) {
+  const { place, code } = plainPlaceName(airport);
+  return (
+    <div className="scope-plain-top-left flex min-w-0 items-center gap-2" data-scope-chrome="">
+      <Link href={backHref} className={cn(ROUND_BUTTON, "shrink-0")} aria-label="Back to the Aeris map" title="Back to the map">
+        <ArrowLeft className="size-4" aria-hidden="true" />
+      </Link>
+      <button
+        type="button"
+        className={cn(
+          "aeris-press flex h-9 min-w-0 items-center gap-1.5 rounded-full pr-3 pl-4 text-foreground",
+          SURFACE,
+          TOUCH_REACH,
+        )}
+        data-opens="site"
+        aria-label={`${place ? `${place} ` : ""}${code}, change airport`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        title="Change airport"
+        onClick={onOpen}
+      >
+        {place ? <span className="truncate font-medium">{place}</span> : null}
+        <span className={place ? "text-muted-foreground" : "font-medium"}>{code}</span>
+        <ChevronDown className="size-3.5 shrink-0 text-subtle" aria-hidden="true" />
+      </button>
+    </div>
+  );
 }
+
+/* ── Top right: radio, layers, help ───────────────────────────────────── */
+
+export type PlainLayerKey = "weather" | "airports" | "rings";
 
 const LAYERS: readonly { key: PlainLayerKey; label: string }[] = [
-  { key: "weather", label: "Weather" },
-  { key: "names", label: "Place names" },
   { key: "rings", label: "Distance rings" },
+  { key: "airports", label: "Other airports" },
+  { key: "weather", label: "Rain" },
 ];
 
-/* ── Glyphs ───────────────────────────────────────────────────────────── */
+export type PlainMenuProps = {
+  radio: { available: boolean; playing: boolean; open: boolean };
+  onRadio: () => void;
+  onHelp: () => void;
+  layers: Record<PlainLayerKey, boolean>;
+  onLayer: (key: PlainLayerKey, on: boolean) => void;
+  onControllerView: () => void;
+};
 
-function Crosshair() {
+export function PlainMenuControls({ radio, onRadio, onHelp, layers, onLayer, onControllerView }: PlainMenuProps) {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" className="shrink-0">
-      <g fill="none" stroke="currentColor" strokeWidth={1.25} strokeLinecap="round">
-        <circle cx="8" cy="8" r="4.5" />
-        <path d="M8 1v2.5M8 12.5V15M1 8h2.5M12.5 8H15" />
-      </g>
-      <circle cx="8" cy="8" r="1" fill="currentColor" />
-    </svg>
+    <div className="flex items-center gap-1.5 sm:gap-2" data-scope-chrome="">
+      {radio.available ? (
+        <button
+          type="button"
+          className={cn(ROUND_BUTTON, radio.playing && "text-tint hover:text-tint")}
+          data-opens="comm"
+          aria-label={radio.playing ? "Air traffic control radio, playing" : "Listen to air traffic control"}
+          aria-haspopup="dialog"
+          aria-expanded={radio.open}
+          title={radio.playing ? "The radio is on" : "Listen to air traffic control"}
+          onClick={onRadio}
+        >
+          <Radio className="size-4" aria-hidden="true" />
+        </button>
+      ) : null}
+      <LayersMenu layers={layers} onLayer={onLayer} onControllerView={onControllerView} />
+      <button
+        type="button"
+        className={ROUND_BUTTON}
+        data-opens="help"
+        aria-label="How to read this"
+        title="How to read this"
+        onClick={onHelp}
+      >
+        <CircleQuestionMark className="size-4" aria-hidden="true" />
+      </button>
+    </div>
   );
 }
 
-/** A drawn minus or plus, so both sit on the same centre whatever the face. */
-function StepGlyph({ plus = false }: { plus?: boolean }) {
-  return (
-    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" className="shrink-0">
-      <path
-        d={plus ? "M2.5 7h9M7 2.5v9" : "M2.5 7h9"}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={1.5}
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
-function LayersGlyph() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" className="shrink-0">
-      <g fill="none" stroke="currentColor" strokeWidth={1.25} strokeLinejoin="round">
-        <path d="M8 2.5 14 5.75 8 9 2 5.75Z" />
-        <path d="M2 9 8 12.25 14 9" />
-      </g>
-    </svg>
-  );
-}
-
-/* ── Layers menu ──────────────────────────────────────────────────────── */
-
-function Layers({
+function LayersMenu({
   layers,
   onLayer,
   onControllerView,
-}: Pick<PlainControlsProps, "layers" | "onLayer" | "onControllerView">) {
-  const [open, setOpen] = useState(false);
+}: Pick<PlainMenuProps, "layers" | "onLayer" | "onControllerView">) {
+  // From the keyboard it is simply there; from a press it opens out of its button.
+  const [open, setOpen] = useState<false | "key" | "press">(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const focusInRef = useRef(false);
   const menuId = useId();
 
   // A press anywhere else closes it. Focus that was inside goes back to
   // the button, so the keyboard is never left on nothing.
   useEffect(() => {
     if (!open) return;
+    if (open === "key") menuRef.current?.querySelector<HTMLElement>("button")?.focus();
     const onDown = (event: PointerEvent) => {
       const root = rootRef.current;
       if (!root || (event.target instanceof Node && root.contains(event.target))) return;
@@ -170,19 +225,6 @@ function Layers({
     return () => document.removeEventListener("pointerdown", onDown, true);
   }, [open]);
 
-  // Opened from the keyboard, focus moves to the first switch.
-  useEffect(() => {
-    if (!open || !focusInRef.current) return;
-    focusInRef.current = false;
-    menuRef.current?.querySelector<HTMLElement>("button")?.focus();
-  }, [open]);
-
-  const toggle = (event: ReactMouseEvent) => {
-    // A click from Enter or Space has no pointer detail.
-    if (!open && event.detail === 0) focusInRef.current = true;
-    setOpen(!open);
-  };
-
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
       // The page's Escape would clear the selection too; this one only closes.
@@ -193,9 +235,7 @@ function Layers({
       return;
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>("button") ?? []).filter(
-      (el) => el.getClientRects().length > 0,
-    );
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>("button") ?? []);
     const at = items.indexOf(document.activeElement as HTMLElement);
     if (at < 0) return;
     event.preventDefault();
@@ -204,10 +244,13 @@ function Layers({
     items[(at + step + items.length) % items.length].focus();
   };
 
+  const row =
+    "aeris-press flex min-h-10 w-full items-center justify-between gap-4 rounded-md px-2.5 text-left text-small text-foreground hover:bg-card pointer-coarse:min-h-11";
+
   return (
     <div
       ref={rootRef}
-      className="scope-plain-layers"
+      className="relative"
       onKeyDown={open ? onKeyDown : undefined}
       onBlur={(event) => {
         // Tabbing out of the menu closes it.
@@ -218,21 +261,24 @@ function Layers({
       <button
         ref={buttonRef}
         type="button"
-        className="scope-plain-tool"
-        aria-expanded={open}
+        className={cn(ROUND_BUTTON, open && "text-foreground")}
+        aria-label="Map layers"
+        aria-expanded={Boolean(open)}
         aria-controls={open ? menuId : undefined}
-        onClick={toggle}
+        title="Map layers"
+        // A click from Enter or Space has no pointer detail.
+        onClick={(event) => setOpen(open ? false : event.detail === 0 ? "key" : "press")}
       >
-        <LayersGlyph />
-        <span>Layers</span>
+        <LayersIcon className="size-4" aria-hidden="true" />
       </button>
       {open ? (
         <div
           ref={menuRef}
           id={menuId}
           role="group"
-          aria-label="Layers"
-          className="scope-plain-controls scope-plain-menu bg-card text-small text-foreground"
+          aria-label="Map layers"
+          className={cn("scope-plain-pop absolute top-11 right-0 z-30 w-56 rounded-lg p-1.5 shadow-lift", SURFACE)}
+          data-instant={open === "key" ? "" : undefined}
           data-scope-chrome=""
         >
           {LAYERS.map(({ key, label }) => (
@@ -241,114 +287,152 @@ function Layers({
               type="button"
               role="switch"
               aria-checked={layers[key]}
-              className="scope-plain-menu-item"
+              className={row}
               onClick={() => onLayer(key, !layers[key])}
             >
-              <span>{label}</span>
-              <span className="scope-plain-switch-track" aria-hidden="true">
-                <span className="scope-plain-switch-knob" />
-              </span>
+              {label}
+              <span className="scope-plain-switch" aria-hidden="true" />
             </button>
           ))}
-          {onControllerView ? (
-            <div className="scope-plain-menu-foot sm:hidden">
-              <button type="button" className="scope-plain-menu-item" onClick={onControllerView}>
-                Controller view
-              </button>
-            </div>
-          ) : null}
+          <div className="mx-2.5 my-1.5 h-px bg-border" />
+          <button type="button" className={row} onClick={onControllerView}>
+            Controller view
+            <ChevronRight className="size-4 text-subtle" aria-hidden="true" />
+          </button>
         </div>
       ) : null}
     </div>
   );
 }
 
-/* ── The controls ─────────────────────────────────────────────────────── */
+/* ── Bottom left: what the traffic is doing ───────────────────────────── */
 
-export function PlainControls({
+export function PlainCounts({
+  counts,
+  filter,
+  onFilter,
+  feed,
+  provider,
+}: {
+  /** null until the first sweep. */
+  counts: ActivityCounts | null;
+  filter: ActivityKind | null;
+  onFilter: (kind: ActivityKind | null) => void;
+  feed: PlainFeedState;
+  provider: string | null;
+}) {
+  const notice = plainFeedNotice(feed);
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <p
+        role="status"
+        // Not through cn(), which takes a size and a colour for the same thing and drops one.
+        className={
+          notice
+            ? `rounded-full px-3.5 py-2 text-label ${feed === "connecting" ? "text-muted-foreground" : "text-warning"} ${SURFACE}`
+            : "sr-only"
+        }
+        data-scope-chrome={notice ? "" : undefined}
+      >
+        {notice}
+      </p>
+      {/* The counts are the colour key and a filter at once, so there is no separate legend to learn. */}
+      <div
+        role="group"
+        aria-label="Show only"
+        className={cn("flex h-9 items-center rounded-lg px-1.5 text-label pointer-coarse:h-11", SURFACE)}
+        title={provider ? `Aircraft from ${provider}` : undefined}
+        data-scope-chrome=""
+      >
+        {PLAIN_COUNT_WORDS.map(({ kind, word }, i) => {
+          const n = counts ? counts[kind] : null;
+          const pressed = filter === kind;
+          return (
+            <span key={kind} className="contents">
+              {i > 0 ? <span className="h-3 w-px bg-border" aria-hidden="true" /> : null}
+              <button
+                type="button"
+                className={cn(
+                  "aeris-press flex h-full items-center gap-1.5 px-2 text-muted-foreground hover:text-foreground",
+                  filter && !pressed && "opacity-45 hover:opacity-100",
+                )}
+                aria-pressed={pressed}
+                aria-label={n === null ? word : `${n} ${word}`}
+                onClick={() => onFilter(pressed ? null : kind)}
+              >
+                <MarkGlyph kind={kind} />
+                <span className="font-medium text-foreground tabular-nums">{n === null ? PLAIN_COUNT_UNSET : n}</span>
+                {word}
+              </button>
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ── Bottom right: the camera ─────────────────────────────────────────── */
+
+function CameraButton({
+  label,
+  disabled = false,
+  onClick,
+  children,
+}: Pick<ComponentProps<"button">, "onClick"> & { label: string; disabled?: boolean; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      className="aeris-press flex size-8 items-center justify-center text-subtle select-none hover:text-foreground aria-disabled:opacity-40 aria-disabled:hover:text-subtle pointer-coarse:size-11"
+      aria-label={label}
+      title={label}
+      aria-disabled={disabled || undefined}
+      onClick={disabled ? undefined : onClick}
+    >
+      {children}
+    </button>
+  );
+}
+
+export function PlainCamera({
   rangeNm,
   canWiden,
   canNarrow,
   onRange,
   offCentre,
   onRecentre,
-  layers,
-  onLayer,
-  status,
-  onControllerView,
-}: PlainControlsProps) {
-  const sentence = plainStatusSentence(status);
-  const nm = Math.max(1, Math.round(rangeNm));
-
+}: {
+  rangeNm: number;
+  /** Zooming out is possible: the range can grow. */
+  canWiden: boolean;
+  /** Zooming in is possible: the range can shrink. */
+  canNarrow: boolean;
+  /** +1 zooms out (a wider range), -1 in. */
+  onRange: (step: 1 | -1) => void;
+  offCentre: boolean;
+  onRecentre: () => void;
+}) {
   return (
-    <div className="scope-plain-foot font-sans font-normal">
-      {/* The pieces over the glass are marked, so the canvas letters no aircraft under them. */}
-      <p
-        className="scope-plain-status text-label text-muted-foreground"
-        data-scope-chrome=""
-        data-feed={status.feed}
-        title={status.provider ? `Aircraft data from ${status.provider}` : undefined}
-      >
-        {sentence}
-      </p>
-      {/* Changes of state are said once; the delay ticking over is not. */}
-      <span role="status" className="sr-only">
-        {plainStatusSentence({ feed: status.feed, lagMs: null })}
-      </span>
-
-      <div
-        role="group"
-        aria-label="Radar view"
-        className="scope-plain-controls scope-plain-tools text-small text-foreground"
-        data-scope-chrome=""
-      >
-        {offCentre ? (
-          <button
-            type="button"
-            className="scope-plain-tool"
-            aria-label="Recentre on the airport"
-            title="Recentre on the airport (Home)"
-            onClick={onRecentre}
-          >
-            <Crosshair />
-            <span className="hidden sm:inline">Recentre</span>
-          </button>
-        ) : null}
-
-        <Layers layers={layers} onLayer={onLayer} onControllerView={onControllerView} />
-
-        {/* As on any map: + goes in closer, − out farther, as the keys do. */}
-        <div className="scope-plain-range">
-          <output className="scope-plain-range-value scope-text" aria-live="polite">
-            <span aria-hidden="true">{plainRangeText(rangeNm)}</span>
-            <span className="sr-only">{`Out to ${nm} nautical miles`}</span>
-          </output>
-          <button
-            type="button"
-            className="scope-plain-step"
-            aria-label="Zoom out"
-            title="Zoom out (−)"
-            aria-disabled={canWiden ? undefined : true}
-            onClick={() => {
-              if (canWiden) onRange(1);
-            }}
-          >
-            <StepGlyph />
-          </button>
-          <button
-            type="button"
-            className="scope-plain-step"
-            aria-label="Zoom in"
-            title="Zoom in (+)"
-            aria-disabled={canNarrow ? undefined : true}
-            onClick={() => {
-              if (canNarrow) onRange(-1);
-            }}
-          >
-            <StepGlyph plus />
-          </button>
-        </div>
-      </div>
+    <div
+      role="group"
+      aria-label="Map view"
+      className={cn("flex flex-col items-center rounded-lg", SURFACE)}
+      data-scope-chrome=""
+    >
+      <CameraButton label="Zoom in" disabled={!canNarrow} onClick={() => onRange(-1)}>
+        <Plus className="size-3.5" aria-hidden="true" />
+      </CameraButton>
+      <span className="mx-auto h-px w-4 bg-card" aria-hidden="true" />
+      <CameraButton label="Zoom out" disabled={!canWiden} onClick={() => onRange(1)}>
+        <Minus className="size-3.5" aria-hidden="true" />
+      </CameraButton>
+      <span className="mx-auto my-0.5 h-px w-6 bg-border" aria-hidden="true" />
+      <CameraButton label="Centre on the airport" disabled={!offCentre} onClick={onRecentre}>
+        <Locate className="size-3.5" aria-hidden="true" />
+      </CameraButton>
+      <output className="sr-only" aria-live="polite">
+        {`Showing ${Math.max(1, Math.round(rangeNm))} nautical miles around the airport`}
+      </output>
     </div>
   );
 }
