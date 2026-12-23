@@ -683,7 +683,7 @@ export const CHANGELOG: {
       {
         title: "Radar scope",
         description:
-          "Watch any airport's traffic on a radar scope at /scope. Each aircraft is a small plane coloured by whether it is landing, leaving or passing over, and as many as the screen has room for are labelled with a name, height and speed. Pick one for its photo, its route and a sentence about what it is doing, and listen to the airport's controllers while you watch. On a first visit a key explains one real aircraft. Controller view shows the same traffic as a US approach scope or a European en-route display, with the codes controllers read. It is public ADS-B data a few seconds behind, not radar, so it is not for navigation.",
+          "Watch any airport's traffic on a radar scope at /scope. Each aircraft is a small plane, green if it is landing there, amber if it is leaving and grey if it is only passing. Flights using the airport carry their name and height, wherever there is clear space for it. Pick any aircraft for its photo, its route and a sentence about what it is doing, and listen to the airport's controllers while you watch. Controller view shows the same traffic as a US approach scope or a European en-route display, with the codes controllers read. It is public ADS-B data a few seconds behind, not radar, so it is not for navigation.",
       },
       {
         title: "Live ATC radio",
