@@ -548,3 +548,17 @@ test("an aircraft flies on down to a high runway, where no line is drawn", () =>
   assert.deepEqual(takeoff.parts, [air, ground, away]);
   assert.equal(takeoff.flown, undefined);
 });
+
+test("a false run has to outlast a trail long watched", () => {
+  const newestAltitude = (good: number, bad: number) =>
+    splitIntoParts(
+      [...Array<number>(good).fill(3_000), ...Array<number>(bad).fill(9_000)].map(
+        (alt, index) => eastbound(index, { alt }),
+      ),
+    ).at(-1)!.at(-1)!.alt;
+  assert.equal(newestAltitude(24, 7), 3_000);
+  assert.equal(newestAltitude(24, 8), 9_000);
+  // About a minute is enough, however long the trail.
+  assert.equal(newestAltitude(100, 11), 3_000);
+  assert.equal(newestAltitude(100, 12), 9_000);
+});

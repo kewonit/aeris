@@ -98,6 +98,11 @@ const JOIN_KEEP_RUN_PX = 24;
  */
 const JOIN_EASE_MS = 250;
 /**
+ * Unless its height changed by more than this, as when false heights are
+ * corrected: easing across that would draw a cliff meanwhile.
+ */
+const JOIN_EASE_MAX_RISE_METERS = 300;
+/**
  * A trail hidden by the height limit returns only once its aircraft is
  * this far below it, so one levelled off at the limit does not flicker.
  */
@@ -711,6 +716,29 @@ function isAboveCeiling(
   return altitude > limit;
 }
 
+/**
+ * Whether a lead is another shape of the same stretch of trail: they cover
+ * some of the same time, at about the same heights.
+ */
+function continuesLead(from: TrailLead, to: TrailLead): boolean {
+  let index = 0;
+  let shared = false;
+  for (const [vertex, time] of from.times.entries()) {
+    if (time < to.times[0]) continue;
+    while (index < to.times.length - 2 && to.times[index + 1] < time) index += 1;
+    const next = Math.min(index + 1, to.times.length - 1);
+    const span = to.times[next] - to.times[index];
+    const u = span > 0 ? Math.min(1, (time - to.times[index]) / span) : 0;
+    const height =
+      to.path[index][2] + (to.path[next][2] - to.path[index][2]) * u;
+    if (Math.abs(from.path[vertex][2] - height) > JOIN_EASE_MAX_RISE_METERS) {
+      return false;
+    }
+    shared = true;
+  }
+  return shared;
+}
+
 function joinFor(
   joins: Map<string, JoinState>,
   icao24: string,
@@ -724,10 +752,7 @@ function joinFor(
     return fresh;
   }
   if (join.lead !== lead) {
-    // A lead that starts after the old one ended is another stretch, with a
-    // break between them: there is no shape to ease from.
-    const { times } = join.lead;
-    join.previous = times[times.length - 1] < lead.times[0] ? null : join.lead;
+    join.previous = continuesLead(join.lead, lead) ? join.lead : null;
     join.lead = lead;
     join.changedAt = now;
   }

@@ -146,11 +146,16 @@ const REPORTED_CLIMB_MARGIN = 1.5;
 /** Allowance for coarse and late readings, whatever the time between them. */
 const ALTITUDE_NOISE_METERS = 100;
 /**
- * This many of the newest readings, each following from the one before, are
- * believed over any older ones. The aircraft is drawn from the newest, and
- * reports a few seconds apart can't agree for this long by chance.
+ * The newest readings, each following from the one before, are believed
+ * over older ones they don't follow from once there are this many: a third
+ * as many as the older ones, so that a false run has to outlast a trail
+ * long watched...
  */
-const ESTABLISHED_READINGS = 4;
+const ESTABLISHED_SHARE = 1 / 3;
+/** ...but never fewer than could agree by chance... */
+const MIN_ESTABLISHED_READINGS = 4;
+/** ...nor more than about a minute of them. */
+const MAX_ESTABLISHED_READINGS = 12;
 
 /** Whether an aircraft could have changed height by `rise` between samples. */
 function canChangeHeight(
@@ -229,10 +234,12 @@ function clearBadHeights(
 
   let newest = known.length - 1;
   while (newest > 0 && reachable(known[newest - 1], known[newest])) newest -= 1;
+  const needed = Math.min(
+    MAX_ESTABLISHED_READINGS,
+    Math.max(MIN_ESTABLISHED_READINGS, kept.size * ESTABLISHED_SHARE),
+  );
   const established =
-    to === part.length &&
-    best < newest &&
-    known.length - newest >= ESTABLISHED_READINGS;
+    to === part.length && best < newest && known.length - newest >= needed;
   if (established) {
     for (const index of known.slice(newest)) kept.add(index);
   }

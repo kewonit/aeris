@@ -1033,3 +1033,42 @@ test("landing at a high airfield, the trail stays with the aircraft all the way"
   assert.ok(heights.some((path) => Math.max(...path) < 100));
   assert.ok(heights.every((path) => Math.max(...path) - Math.min(...path) < 200));
 });
+
+test("a corrected height is taken at once, with no cliff on the way", () => {
+  const cache = createTrailRenderCache();
+  const steepest = (heights: number[], now: number) => {
+    const part = heights.map((alt, index) => ({ ...eastbound(index), alt }));
+    const layers = buildTrailLayers({
+      ...HEAD_OPTIONS,
+      flights: [
+        flight({
+          longitude: eastbound(heights.length - 1).lng,
+          baroAltitude: heights.at(-1),
+        }),
+      ],
+      aircraftSizes: new Map([["abc123", SIZE]]),
+      pitchByIcao: new Map(),
+      trailMap: new Map([
+        ["abc123", { icao24: "abc123", parts: [part], revision: now, hasHistory: false }],
+      ]),
+      selectedIcao24: null,
+      trailMinutes: 30,
+      ceilingMeters: null,
+      glow: false,
+      thickness: 2,
+      opacity: 1,
+      cache,
+      now,
+      renderTime: part.at(-1)!.t,
+    });
+    const paths = layers.flatMap((layer) =>
+      (layer.props.data as Array<{ path: number[][] }>).map((d) => d.path),
+    );
+    return Math.max(
+      ...paths.flatMap((path) => path.map(([, , z]) => Math.abs(z - heights.at(-1)!))),
+    );
+  };
+  assert.ok(steepest(Array(12).fill(9_000), 1_000) < 50);
+  // The next report shows the old heights to be false, all along the trail.
+  assert.ok(steepest(Array(13).fill(3_000), 6_000) < 50);
+});
