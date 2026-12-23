@@ -152,3 +152,16 @@ test("frames and polls are timed on the same clock", () => {
   const now = performance.now();
   assert.equal(playbackLocalTime(now), performance.timeOrigin + now);
 });
+
+test("a wrong local clock is put right by the first poll, not slewed off", () => {
+  for (const skewMs of [-45_000, -10_000, 10_000, 20_000, 45_000]) {
+    const clock = createPlaybackClock();
+    // Frames are drawn before anything is known of the providers' clock.
+    for (let frame = 0; frame < 60; frame += 1) {
+      playbackTime(clock, T0 + skewMs - 1_000 + frame * 16);
+    }
+    const local = feed(clock, 1, { skewMs });
+    // The provider answered at T0, 300 ms before.
+    assert.equal(playbackTime(clock, local), T0 - DEFAULT_PLAYBACK_DELAY_MS);
+  }
+});
