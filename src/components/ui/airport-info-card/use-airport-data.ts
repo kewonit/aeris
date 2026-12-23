@@ -27,6 +27,9 @@ export type MetarOptions = {
   refreshMs?: number;
 };
 
+/** The first wait after a fetch that left nothing to show; each further one doubles. */
+const METAR_RETRY_MS = 30_000;
+
 /**
  * Fetches METAR for the given ICAO with in-memory cache and abort on change;
  * with options.refreshMs, again on that interval.
@@ -84,15 +87,21 @@ export function useMetar(icao: string | null, options?: MetarOptions): MetarStat
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const maxAgeMs = refreshMs ?? undefined;
+    let retryMs = METAR_RETRY_MS;
     const run = () => {
       void fetchMetar(icao, maxAgeMs).then(() => {
         if (cancelled || refreshMs === null) return;
         // Wake when the observation shown turns refreshMs old, so a reading
         // another card fetched a minute ago isn't fetched again. If the
-        // fetch failed and left an old one, wait a whole interval to retry.
+        // fetch failed and left an old one, wait a whole interval to retry;
+        // with nothing to show at all, try again soon, then less and less often.
         const cachedAt = metarCache.get(icao)?.fetchedAt;
         const age = cachedAt === undefined ? Infinity : Date.now() - cachedAt;
-        const wait = age < refreshMs ? refreshMs - age : refreshMs;
+        let wait = age < refreshMs ? refreshMs - age : refreshMs;
+        if (cachedAt === undefined) {
+          wait = Math.min(retryMs, refreshMs);
+          retryMs *= 2;
+        }
         timer = setTimeout(run, wait);
       });
     };
