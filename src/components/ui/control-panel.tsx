@@ -410,7 +410,10 @@ function PanelDialog({
                 )}
                 {activeTab === "settings" && (
                   <TabContent key="settings">
-                    <SettingsContent airspaceAvailable={airspaceAvailable} />
+                    <SettingsContent
+                      airspaceAvailable={airspaceAvailable}
+                      airportIata={activeCity.iata}
+                    />
                   </TabContent>
                 )}
                 {activeTab === "shortcuts" && (

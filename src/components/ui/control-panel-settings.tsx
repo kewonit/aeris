@@ -17,6 +17,9 @@ import {
   Eye,
   CloudRain,
   Cpu,
+  ChevronRight,
+  Radar,
+  Radio,
 } from "lucide-react";
 import {
   useSettings,
@@ -37,6 +40,7 @@ import {
 } from "@/hooks/use-settings";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Slider } from "@/components/ui/slider";
+import { exploreLinks } from "@/lib/explore-links";
 import { formatAltitude } from "@/lib/unit-formatters";
 
 const SHORTCUTS = [
@@ -83,15 +87,35 @@ const UNIT_SYSTEMS: { label: string; value: UnitSystem }[] = [
 
 export function SettingsContent({
   airspaceAvailable = true,
+  airportIata,
 }: {
   airspaceAvailable?: boolean;
+  /** The airport on the map, which the pages under Explore open on. */
+  airportIata: string;
 }) {
   const { settings, update, reset } = useSettings();
+  const explore = exploreLinks(airportIata);
   const showAirspace = airspaceAvailable && settings.showAirspace;
 
   return (
     <ScrollArea className="h-full">
       <div className="space-y-0.5 p-3 pt-1">
+        {/* ── Explore ── */}
+        <SectionHeader title="Explore" />
+
+        <SettingLink
+          icon={<Radar className="h-4 w-4" />}
+          title="Radar scope"
+          description={explore.scope.description}
+          href={explore.scope.href}
+        />
+        <SettingLink
+          icon={<Radio className="h-4 w-4" />}
+          title="Live ATC radio"
+          description={explore.radio.description}
+          href={explore.radio.href}
+        />
+
         {/* ── Camera ── */}
         <SectionHeader title="Camera" />
 
@@ -595,6 +619,37 @@ function SettingRow({
       </div>
       <Toggle checked={checked} />
     </button>
+  );
+}
+
+/** A row that opens another part of Aeris, laid out like the settings around it. */
+function SettingLink({
+  icon,
+  title,
+  description,
+  href,
+}: {
+  icon: ReactNode;
+  title: string;
+  description: string;
+  href: string;
+}) {
+  return (
+    <Link
+      href={href}
+      className="flex w-full items-center gap-3.5 rounded-lg px-3 py-3 text-left transition-colors hover:bg-card active:bg-card"
+    >
+      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-card text-muted-foreground ring-1 ring-border">
+        {icon}
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="text-small font-medium text-foreground">{title}</p>
+        <p className="mt-0.5 text-caption leading-relaxed text-subtle">
+          {description}
+        </p>
+      </div>
+      <ChevronRight className="size-4 shrink-0 text-subtle" aria-hidden="true" />
+    </Link>
   );
 }
 
