@@ -29,15 +29,29 @@ const FPV_POINT_RADIUS = 2;
  */
 const MAX_EMPTY_STREAK = 3;
 
+function positionOf(
+  flights: FlightState[],
+  icao24: string,
+): { lng: number; lat: number } | null {
+  const flight = flights.find((f) => f.icao24.toLowerCase() === icao24);
+  return flight?.longitude != null && flight.latitude != null
+    ? { lng: flight.longitude, lat: flight.latitude }
+    : null;
+}
+
 /**
  * Fetches flights from whichever provider answers quickest.
  * In FPV mode the query center moves with the tracked aircraft.
  * City changes are ignored while in FPV.
+ *
+ * @param followIcao24 The aircraft the map follows, which the city's area
+ *   moves along with, or it would leave the results and end its own follow.
  */
 export function useFlights(
   city: City | null,
   fpvIcao24: string | null = null,
   fpvSeedCenter: { lng: number; lat: number } | null = null,
+  followIcao24: string | null = null,
 ) {
   const [flights, setFlights] = useState<FlightState[]>([]);
   const [loading, setLoading] = useState(false);
@@ -60,6 +74,8 @@ export function useFlights(
     fpvSeedCenter,
   );
   const fpvIcao24Ref = useRef<string | null>(fpvIcao24);
+  /** Where the followed aircraft last was, while there is one. */
+  const followCenterRef = useRef<{ lng: number; lat: number } | null>(null);
   const fpvSeedRef = useRef<string | null>(null);
   const fetchDataRef = useRef<(target: City) => void>(() => {});
 
@@ -69,6 +85,16 @@ export function useFlights(
   }, [fpvIcao24, fpvSeedCenter]);
 
   useEffect(() => {
+    if (!followIcao24) {
+      followCenterRef.current = null;
+      return;
+    }
+    // Missing from a poll or two, it is looked for where it last was.
+    const position = positionOf(flights, followIcao24);
+    if (position) followCenterRef.current = position;
+  }, [followIcao24, flights]);
+
+  useEffect(() => {
     if (!fpvIcao24) {
       fpvCenterRef.current = null;
       fpvSeedRef.current = null;
@@ -76,10 +102,8 @@ export function useFlights(
     }
     if (fpvSeedRef.current === fpvIcao24) return;
 
-    const match = flights.find((f) => f.icao24.toLowerCase() === fpvIcao24);
-    if (match?.longitude != null && match?.latitude != null) {
-      fpvCenterRef.current = { lng: match.longitude, lat: match.latitude };
-    }
+    const position = positionOf(flights, fpvIcao24);
+    if (position) fpvCenterRef.current = position;
     fpvSeedRef.current = fpvIcao24;
   }, [fpvIcao24, flights]);
 
@@ -166,8 +190,8 @@ export function useFlights(
           lon = target.coordinates[0];
           radiusDeg = FPV_POINT_RADIUS;
         } else {
-          lat = target.coordinates[1];
-          lon = target.coordinates[0];
+          lat = followCenterRef.current?.lat ?? target.coordinates[1];
+          lon = followCenterRef.current?.lng ?? target.coordinates[0];
           radiusDeg = target.radius;
         }
 
@@ -222,15 +246,8 @@ export function useFlights(
 
         // Update FPV center to follow tracked aircraft
         if (inFpv && fpvIcao24Ref.current) {
-          const tracked = result.flights.find(
-            (f) => f.icao24.toLowerCase() === fpvIcao24Ref.current,
-          );
-          if (tracked?.longitude != null && tracked?.latitude != null) {
-            fpvCenterRef.current = {
-              lng: tracked.longitude,
-              lat: tracked.latitude,
-            };
-          }
+          const position = positionOf(result.flights, fpvIcao24Ref.current);
+          if (position) fpvCenterRef.current = position;
         }
 
         scheduleNext(target, POLL_INTERVAL_MS);

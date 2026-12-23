@@ -252,9 +252,13 @@ export function buildAircraftModelLayers(
     const lastUsed = modelLastUsed.get(key);
     return lastUsed !== undefined && now - lastUsed < MODEL_DEACTIVATE_MS;
   });
+  // deck reads a layer's lighting only when it builds the model, so the
+  // unshaded aircraft are layers of their own: under one id, changing the
+  // map style would leave them lit for the style before.
+  const kind = params.onImagery ? "flight-aircraft-imagery" : "flight-aircraft";
   const aircraft = keys.map((modelKey) =>
     modelLayer(
-      `flight-aircraft-${modelKey}`,
+      `${kind}-${modelKey}`,
       modelKey,
       buckets.get(modelKey) ?? EMPTY_DATA,
       params,

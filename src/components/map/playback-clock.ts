@@ -72,6 +72,16 @@ function percentile(values: number[], share: number): number {
   return sorted[Math.min(sorted.length - 1, Math.floor(share * sorted.length))];
 }
 
+/**
+ * Local time, for observePoll and playbackTime alike. Both must be given
+ * this clock: `performance.now()` stands still while some computers sleep
+ * and `Date.now()` does not, so with one given each, traffic would be drawn
+ * as far behind as the computer had slept.
+ */
+export function playbackLocalTime(frameTime: number): number {
+  return performance.timeOrigin + frameTime;
+}
+
 /** Local time less the providers' time, or null before any poll. */
 export function clockOffsetMs(clock: PlaybackClock): number | null {
   return clock.offsets.length ? Math.min(...clock.offsets) : null;
@@ -137,9 +147,13 @@ export function observePoll(
  * clock. It advances with `now`, slewing at most 2% towards the target
  * delay, and eases into and out of that, so it never jumps, runs back, or
  * visibly changes the speed of anything drawn.
+ *
+ * It sets off with the first poll. Until then the providers' clock is not
+ * known, and ours can be minutes out, which would take as long to slew off.
  */
 export function playbackTime(clock: PlaybackClock, now: number): number {
-  const offset = clockOffsetMs(clock) ?? 0;
+  const offset = clockOffsetMs(clock);
+  if (offset === null) return now - clock.targetDelayMs;
   const target = now - offset - clock.targetDelayMs;
   if (clock.renderTime === null) {
     clock.renderTime = target;

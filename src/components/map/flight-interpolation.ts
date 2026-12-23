@@ -162,12 +162,12 @@ function reportedPart(flight: FlightState): readonly TrailSample[] {
   return part;
 }
 
-/** The newest continuous part of a trail, which the aircraft is flying. */
+/** The newest stretch of a trail, which the aircraft is flying. */
 export function newestPart(
   track: TrailTrack | undefined,
 ): readonly TrailSample[] | null {
   const parts = track?.parts;
-  const part = parts?.[parts.length - 1];
+  const part = track?.flown ?? parts?.[parts.length - 1];
   return part && part.length > 0 ? part : null;
 }
 

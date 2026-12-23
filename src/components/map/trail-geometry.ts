@@ -57,6 +57,12 @@ export type TrailLead = {
 export type TrailGeometry = {
   bodies: TrailBody[];
   lead: TrailLead | null;
+  /**
+   * The newest stretch of the part before, when the aircraft flies on from
+   * it to the last part across a break no line is drawn over, as when it
+   * lands at a high airfield. It is on this one until it has crossed.
+   */
+  approach: TrailLead | null;
 };
 
 /** The aircraft fields its colour depends on. */
@@ -74,11 +80,13 @@ export type TrailGeometryOptions = {
   appearance: TrailAppearance;
 };
 
+/** A lead's points, and the one before, for the direction it starts in. */
+type LeadCurvePoints = { points: CurvePoint[]; before: CurvePoint | null };
+
 type Curves = {
   curves: CurvePoint[][];
-  lead: CurvePoint[];
-  /** The point before the lead, for the direction the lead starts in. */
-  beforeLead: CurvePoint | null;
+  lead: LeadCurvePoints | null;
+  approach: LeadCurvePoints | null;
   fadeStart: number;
   fadeSpan: number;
   tEnd: number;
@@ -94,7 +102,7 @@ type CacheEntry = {
 
 export type TrailGeometryCache = Map<string, CacheEntry>;
 
-const EMPTY_GEOMETRY: TrailGeometry = { bodies: [], lead: null };
+const EMPTY_GEOMETRY: TrailGeometry = { bodies: [], lead: null, approach: null };
 
 function lerp(a: number, b: number, u: number): number {
   return a + (b - a) * u;
@@ -151,8 +159,11 @@ function buildCurves(track: TrailTrack, windowMs: number | null): Curves {
   const tEnd = lastPart?.[lastPart.length - 1]?.t ?? 0;
   const tStart = windowMs == null ? -Infinity : tEnd - windowMs;
   const curves: CurvePoint[][] = [];
-  let lead: CurvePoint[] = [];
-  let beforeLead: CurvePoint | null = null;
+  let lead: LeadCurvePoints | null = null;
+  let approach: LeadCurvePoints | null = null;
+  // The parts the aircraft may still be on: the last, and those before it
+  // on the path it flies.
+  const flownFrom = track.flown?.[0].t ?? lastPart?.[0].t ?? tEnd;
 
   for (const [index, part] of track.parts.entries()) {
     if (part[part.length - 1].t < tStart) continue;
@@ -162,23 +173,29 @@ function buildCurves(track: TrailTrack, windowMs: number | null): Curves {
     // newest part's body stops well behind it, and the lead runs on from
     // there to the newest sample, so the head can stop at the aircraft
     // wherever it is and slide along the lead as it flies.
-    if (index === track.parts.length - 1 && curve.length > 0) {
+    const isLast = index === track.parts.length - 1;
+    if (curve.length > 0 && part[0].t >= flownFrom) {
       const leadFrom = tEnd - LEAD_MS;
       let split = curve.findIndex((point) => point.t >= leadFrom);
-      if (split < 0) split = curve.length - 1;
-      lead = curve.slice(split);
-      beforeLead = curve[split - 1] ?? null;
-      curve = curve.slice(0, split + 1);
+      if (split < 0 && isLast) split = curve.length - 1;
+      if (split >= 0) {
+        approach = lead;
+        lead = { points: curve.slice(split), before: curve[split - 1] ?? null };
+        curve = curve.slice(0, split + 1);
+      }
     }
     if (curve.length >= 2) curves.push(curve);
   }
 
-  const fadeStart = curves[0]?.[0]?.t ?? lead[0]?.t ?? tEnd;
+  const fadeStart = Math.min(
+    curves[0]?.[0]?.t ?? tEnd,
+    (approach ?? lead)?.points[0]?.t ?? tEnd,
+  );
   const fadeShare = windowMs == null ? HISTORY_FADE_SHARE : 0.5;
   return {
     curves,
     lead,
-    beforeLead,
+    approach,
     fadeStart,
     fadeSpan: Math.max(MIN_FADE_MS, (tEnd - fadeStart) * fadeShare),
     tEnd,
@@ -198,7 +215,7 @@ function directionBetween(
 
 function project(
   icao24: string,
-  { curves, lead, beforeLead, fadeStart, fadeSpan, tEnd }: Curves,
+  { curves, lead, approach, fadeStart, fadeSpan, tEnd }: Curves,
   options: TrailGeometryOptions,
 ): TrailGeometry {
   const alphaAt = (t: number) =>
@@ -218,25 +235,26 @@ function project(
     return [r, g, b, alphaAt(point.t)];
   };
 
+  const toLead = (curve: LeadCurvePoints | null): TrailLead | null =>
+    curve && {
+      path: curve.points.map(toVertex),
+      colors: curve.points.map(toColor),
+      times: curve.points.map((point) => point.t),
+      tangents: curve.points.map((point, index) => {
+        const from = index > 0 ? curve.points[index - 1] : curve.before;
+        return from ? directionBetween(from, point) : null;
+      }),
+      headAlpha: alphaAt(tEnd),
+    };
+
   return {
     bodies: curves.map((curve) => ({
       icao24,
       path: curve.map(toVertex),
       colors: curve.map(toColor),
     })),
-    lead:
-      lead.length > 0
-        ? {
-            path: lead.map(toVertex),
-            colors: lead.map(toColor),
-            times: lead.map((point) => point.t),
-            tangents: lead.map((point, index) => {
-              const from = index > 0 ? lead[index - 1] : beforeLead;
-              return from ? directionBetween(from, point) : null;
-            }),
-            headAlpha: alphaAt(tEnd),
-          }
-        : null,
+    lead: toLead(lead),
+    approach: toLead(approach),
   };
 }
 

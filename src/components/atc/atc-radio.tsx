@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Check,
@@ -30,7 +31,7 @@ import { useIdle } from "@/hooks/use-idle";
 import type { Settings } from "@/hooks/use-settings";
 import { airportToCity } from "@/lib/airport-city";
 import type { AtcFeed, AtcStreamStatus } from "@/lib/atc-types";
-import { atcTowerPath, atcTowerTitle } from "@/lib/atc-seo";
+import { atcTowerPath, atcTowerTitle, towerAtPath } from "@/lib/atc-seo";
 import { scopePath } from "@/lib/scope/seo";
 import { SITE_NAME } from "@/lib/seo";
 import { TowerSheet } from "./tower-sheet";
@@ -315,7 +316,12 @@ export function AtcRadio({
   const dark = resolvedTheme !== "light";
 
   const byIcao = useMemo(() => new Map(airports.map((a) => [a.icao, a])), [airports]);
+  // The address names the tower. Coming Back to one picked here (see pick),
+  // Next brings back the page the visit began on, under the picked address.
+  const pathname = usePathname();
   const [icao, setIcao] = useState(() => {
+    const named = towerAtPath(airports, pathname);
+    if (named) return named.icao;
     if (initialIcao && byIcao.has(initialIcao)) return initialIcao;
     return byIcao.has(DEFAULT_TOWER) ? DEFAULT_TOWER : airports[0].icao;
   });
@@ -331,6 +337,14 @@ export function AtcRadio({
   const feed = feeds.find((f) => f.id === feedId) ?? feeds[0];
   const countryName = countries.find((c) => c.code === airport.country)?.name;
   const city = useMemo(() => airportToCity(airport), [airport]);
+
+  // Back at a tower picked here, the page's own title is the first tower's.
+  const pageIcao = useRef(icao);
+  useEffect(() => {
+    if (pageIcao.current === (initialIcao ?? DEFAULT_TOWER)) return;
+    const tower = byIcao.get(pageIcao.current);
+    if (tower) document.title = `${atcTowerTitle(tower)} | ${SITE_NAME}`;
+  }, [byIcao, initialIcao]);
 
   const { status } = atc;
   const onAir = atc.feed !== null && (status === "playing" || status === "loading");

@@ -11,6 +11,7 @@ import {
   MAX_SLEW,
   MIN_PLAYBACK_DELAY_MS,
   observePoll,
+  playbackLocalTime,
   playbackTime,
 } from "./playback-clock";
 
@@ -127,4 +128,40 @@ test("after a long sleep the drawn moment resets, never backwards", () => {
   // The clock is asked again only after a minute: it moves on with it.
   const after = playbackTime(clock, local + 60_000);
   assert.ok(after >= before + 59_000);
+});
+
+test("a clock that stopped while the computer slept catches up at the next poll", () => {
+  const clock = createPlaybackClock();
+  const beforeSleep = feed(clock, 12);
+  playbackTime(clock, beforeSleep);
+
+  // Asleep for an hour, the local clock stood still: a second passes on it
+  // while the providers' clock moves on by the hour.
+  const local = beforeSleep + 1_000;
+  const response = T0 + 11 * 5_000 + 3_600_000;
+  observePoll(clock, [flight("a0", response - 500, response)], local);
+
+  const behind = response - playbackTime(clock, local);
+  assert.ok(
+    behind >= 0 && behind <= MAX_PLAYBACK_DELAY_MS,
+    `drawn ${behind} ms behind the newest report`,
+  );
+});
+
+test("frames and polls are timed on the same clock", () => {
+  const now = performance.now();
+  assert.equal(playbackLocalTime(now), performance.timeOrigin + now);
+});
+
+test("a wrong local clock is put right by the first poll, not slewed off", () => {
+  for (const skewMs of [-45_000, -10_000, 10_000, 20_000, 45_000]) {
+    const clock = createPlaybackClock();
+    // Frames are drawn before anything is known of the providers' clock.
+    for (let frame = 0; frame < 60; frame += 1) {
+      playbackTime(clock, T0 + skewMs - 1_000 + frame * 16);
+    }
+    const local = feed(clock, 1, { skewMs });
+    // The provider answered at T0, 300 ms before.
+    assert.equal(playbackTime(clock, local), T0 - DEFAULT_PLAYBACK_DELAY_MS);
+  }
 });

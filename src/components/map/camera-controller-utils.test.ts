@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { cameraHeightMeters } from "./altitude-projection";
 import {
   centerForDrawnPoint,
+  closestFollowZoom,
   DEFAULT_PITCH,
   DEFAULT_ZOOM,
   fpvExitCamera,
@@ -14,6 +16,7 @@ import {
   centerLngLatForScreenOffset,
   isWellBelowCamera,
   projectLngLatElevationPixelDelta,
+  setZoomAnchor,
 } from "./camera-controller-utils";
 import { mapViewport, paddedCenterPoint, screenPointAt } from "./map-camera";
 
@@ -233,4 +236,73 @@ test("the camera goes straight to an aircraft as drawn, with the panel's padding
   assert.ok(center[1] > 37.6);
   // Worked out on a copy: the map's own camera is untouched.
   assert.deepEqual(map.getCenter(), { lng: -122.5, lat: 37.5 });
+});
+
+/** A zoom handler as MapLibre's: one already on ignores new options. */
+function zoomHandler() {
+  let enabled = true;
+  let around: "center" | "pointer" = "pointer";
+  return {
+    enable(options?: { around?: "center" } | boolean) {
+      if (enabled) return;
+      enabled = true;
+      around =
+        typeof options === "object" && options.around === "center"
+          ? "center"
+          : "pointer";
+    },
+    disable() {
+      enabled = false;
+    },
+    state: () => ({ enabled, around }),
+  };
+}
+
+test("zoom turns around the followed aircraft, and the pointer again after", () => {
+  const scrollZoom = zoomHandler();
+  const touchZoomRotate = zoomHandler();
+  const map = { scrollZoom, touchZoomRotate } as unknown as Parameters<
+    typeof setZoomAnchor
+  >[0];
+  for (const anchor of ["center", "pointer"] as const) {
+    setZoomAnchor(map, anchor);
+    for (const handler of [scrollZoom, touchZoomRotate]) {
+      assert.deepEqual(handler.state(), { enabled: true, around: anchor });
+    }
+  }
+});
+
+test("a high aircraft is centred exactly, however near the camera", () => {
+  const padding = { top: 0, right: 0, bottom: 0, left: 300 };
+  for (const pitch of [0, 49, 70, 80]) {
+    const map = stubMap({ center: [0, 51], zoom: 10, pitch, bearing: 27, padding });
+    const height = cameraHeightMeters(10, 51, 800, pitch);
+    for (const share of [0.2, 0.6, 0.9]) {
+      const elevation = share * height;
+      const center = centerForDrawnPoint(map as never, 0, 51, elevation, padding);
+      assert.ok(center);
+      const viewport = mapViewport(map as never, { center });
+      const drawn = screenPointAt(viewport, 0, 51, elevation)!;
+      const middle = paddedCenterPoint(viewport, padding);
+      assert.ok(
+        Math.hypot(drawn.x - middle.x, drawn.y - middle.y) < 1,
+        `pitch ${pitch}, ${share} of the camera's height`,
+      );
+    }
+  }
+});
+
+test("following stops zooming in while the camera is still above the aircraft", () => {
+  const elevation = 23_000;
+  for (const pitch of [0, 49, 80]) {
+    for (const zoom of [8, 12]) {
+      const map = stubMap({ center: [0, 51], zoom, pitch });
+      const closest = closestFollowZoom(map as never, 51, elevation);
+      const height = cameraHeightMeters(closest, 51, 800, pitch);
+      assert.ok(Math.abs(elevation / height - 0.8) < 1e-9);
+      assert.ok(isWellBelowCamera(elevation, height));
+    }
+  }
+  const low = stubMap({ center: [0, 51], zoom: 12, pitch: 49 });
+  assert.equal(closestFollowZoom(low as never, 51, 0), Infinity);
 });
