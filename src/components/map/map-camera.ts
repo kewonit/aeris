@@ -27,6 +27,8 @@ type MapLike = Pick<
 > & { getCenterElevation?: () => number };
 
 export type ViewportOverrides = {
+  /** A zoom to try instead of the map's. */
+  zoom?: number;
   /** A centre to try instead of the map's, as [lng, lat]. */
   center?: [number, number];
   /** Padding to try instead of the map's. */
@@ -55,7 +57,7 @@ export function mapViewport(
     height: canvas.clientHeight,
     longitude: ((center[0] + 540) % 360) - 180,
     latitude: center[1],
-    zoom: map.getZoom(),
+    zoom: overrides.zoom ?? map.getZoom(),
     pitch: map.getPitch(),
     bearing: map.getBearing(),
     fovy: map.getVerticalFieldOfView(),

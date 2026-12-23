@@ -253,7 +253,8 @@ export function centerLngLatForScreenOffset(
  * in the middle of the view once `padding` applies. It is worked out on a
  * copy of the camera, so one ease can go straight there; easing to the
  * ground point first and correcting for the height after made the camera
- * pull one way and then back.
+ * pull one way and then back. The point must be well below the camera (see
+ * isWellBelowCamera).
  */
 export function centerForDrawnPoint(
   map: maplibregl.Map,
@@ -261,25 +262,35 @@ export function centerForDrawnPoint(
   lat: number,
   elevationMeters: number,
   padding: maplibregl.PaddingOptions,
+  zoom: number = map.getZoom(),
 ): [number, number] | null {
   try {
     let center: [number, number] = [lng, lat];
-    // Moving the camera changes the perspective a little, so settle it in
-    // a few passes.
+    // The map's scale changes a little with latitude, so settle it in a few
+    // passes.
     for (let pass = 0; pass < 3; pass += 1) {
-      const viewport = mapViewport(map, { center, padding });
+      const viewport = mapViewport(map, { zoom, center, padding });
       const middle = paddedCenterPoint(viewport, padding);
       const drawn = screenPointAt(viewport, lng, lat, elevationMeters);
-      const ground = screenPointAt(viewport, lng, lat, 0);
-      if (!drawn || !ground) return null;
-      const dx = drawn.x - middle.x;
-      const dy = drawn.y - middle.y;
-      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) break;
-      const moved = viewport.panByPosition(
-        [lng, lat],
-        [ground.x - dx, ground.y - dy],
-      );
-      center = [moved.longitude!, moved.latitude!];
+      if (!drawn) return null;
+      if (
+        Math.abs(drawn.x - middle.x) < 0.5 &&
+        Math.abs(drawn.y - middle.y) < 0.5
+      ) {
+        break;
+      }
+      // What the middle shows at the point's own height, and so how far to
+      // move for it to show the point instead.
+      const seen = viewport.unproject([middle.x, middle.y], {
+        targetZ: elevationMeters,
+      });
+      const from = viewport.projectFlat([seen[0], seen[1]]);
+      const to = viewport.projectFlat([lng, lat]);
+      const at = viewport.projectFlat(center);
+      center = viewport.unprojectFlat([
+        at[0] + to[0] - from[0],
+        at[1] + to[1] - from[1],
+      ]) as [number, number];
     }
     return center.every(Number.isFinite) ? center : null;
   } catch {
@@ -353,4 +364,29 @@ export function framingZoom(
   const needed = elevationMeters * CAMERA_HEADROOM;
   if (!(height > 0) || needed <= 0) return DEFAULT_ZOOM;
   return Math.min(DEFAULT_ZOOM, zoom - Math.log2(needed / height));
+}
+
+/**
+ * While an aircraft is followed, the camera stays this many times its drawn
+ * height above the ground: near enough to look closely, and never down at
+ * its height, where nothing can keep it in view.
+ */
+const FOLLOW_CAMERA_HEADROOM = 1.25;
+
+/** The closest zoom at which a followed aircraft can be kept in view. */
+export function closestFollowZoom(
+  map: maplibregl.Map,
+  latitude: number,
+  elevationMeters: number,
+): number {
+  const zoom = map.getZoom();
+  const height = cameraHeightMeters(
+    zoom,
+    latitude,
+    map.getCanvas().clientHeight,
+    map.getPitch(),
+  );
+  const needed = elevationMeters * FOLLOW_CAMERA_HEADROOM;
+  if (!(height > 0) || !(needed > 0)) return Infinity;
+  return zoom - Math.log2(needed / height);
 }

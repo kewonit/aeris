@@ -219,8 +219,15 @@ function FlightTrackerInner({
     saveMapStyle(style);
   }, []);
 
+  // Following belongs to the open card: once that aircraft is no longer
+  // the one open, the camera stops following it.
+  const followingIcao24 =
+    followIcao24 !== null && followIcao24 === selectedIcao24
+      ? followIcao24
+      : null;
+
   const { flights, loading, rateLimited, retryIn, source, shownSource } =
-    useFlights(activeCity, fpvIcao24, fpvSeedCenter);
+    useFlights(activeCity, fpvIcao24, fpvSeedCenter, followingIcao24);
 
   // Both the airspace and weather radar overlays are scoped to ~2×
   // the flight fetch radius so we don't pull tiles for the entire
@@ -302,13 +309,6 @@ function FlightTrackerInner({
     if (!followIcao24) return null;
     return displayFlightMap.get(followIcao24) ?? null;
   }, [followIcao24, displayFlightMap]);
-
-  // Following belongs to the open card: once that aircraft is no longer
-  // the one open, the camera stops following it.
-  const followingIcao24 =
-    followIcao24 !== null && followIcao24 === selectedIcao24
-      ? followIcao24
-      : null;
 
   const fpvFlight = useMemo(() => {
     if (!fpvIcao24) return null;

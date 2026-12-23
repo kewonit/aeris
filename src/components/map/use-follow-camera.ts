@@ -2,10 +2,12 @@
 
 import type * as maplibregl from "maplibre-gl";
 import { useEffect, useRef, type MutableRefObject } from "react";
+import { cameraHeightMeters } from "./altitude-projection";
 import {
-  centerLngLatForScreenOffset,
+  centerForDrawnPoint,
+  closestFollowZoom,
   framingZoom,
-  projectLngLatElevationPixelDelta,
+  isWellBelowCamera,
   setZoomAnchor,
 } from "./camera-controller-utils";
 import type { FpvDrawnPosition } from "./flight-layer-constants";
@@ -15,6 +17,9 @@ const FOLLOW_MIN_ZOOM = 7.5;
 const FOLLOW_ENTRY_MS = 900;
 /** Below this, a move is too small to be worth a camera update. */
 const MOVE_EPSILON_DEG = 1e-7;
+const ZOOM_EPSILON = 0.005;
+/** Too close by less than this, as while tilting, the zoom just keeps up. */
+const ZOOM_STEP = 0.25;
 /**
  * After something else has moved the camera, the follow glides back onto
  * the aircraft over this long, closing most of the gap every GLIDE_TAU_MS.
@@ -27,29 +32,29 @@ const PAN_EVENTS = ["dragstart"] as const;
 
 /**
  * Where to put the map's center so the aircraft, drawn above its ground
- * position, sits in the middle of the view.
+ * position, sits in the middle of the view at `zoom`. Null with the camera
+ * down near the aircraft's own height, where no center does.
  */
 function centerForDrawn(
   map: maplibregl.Map,
   drawn: FpvDrawnPosition,
-): [number, number] {
+  zoom: number,
+): [number, number] | null {
   if (drawn.elevation <= 0) return [drawn.lng, drawn.lat];
-  const elevated = projectLngLatElevationPixelDelta(
+  const height = cameraHeightMeters(
+    zoom,
+    drawn.lat,
+    map.getCanvas().clientHeight,
+    map.getPitch(),
+  );
+  if (!isWellBelowCamera(drawn.elevation, height)) return null;
+  return centerForDrawnPoint(
     map,
     drawn.lng,
     drawn.lat,
     drawn.elevation,
-  );
-  const ground = projectLngLatElevationPixelDelta(map, drawn.lng, drawn.lat, 0);
-  if (!elevated || !ground) return [drawn.lng, drawn.lat];
-  const canvas = map.getCanvas();
-  const limit = Math.min(canvas.clientWidth, canvas.clientHeight) * 0.45;
-  const clamp = (value: number) => Math.max(-limit, Math.min(limit, value));
-  return (
-    centerLngLatForScreenOffset(map, drawn.lng, drawn.lat, [
-      clamp(-(elevated.dx - ground.dx)),
-      clamp(-(elevated.dy - ground.dy)),
-    ]) ?? [drawn.lng, drawn.lat]
+    map.getPadding(),
+    zoom,
   );
 }
 
@@ -57,7 +62,8 @@ function centerForDrawn(
  * Keeps the followed aircraft in the middle of the map, frame by frame,
  * where it is drawn. The camera keeps the bearing and pitch the user chose:
  * zooming and turning the map are still the user's, and panning away ends
- * the follow.
+ * the follow. It can zoom in only while the camera stays above the
+ * aircraft, which a high one keeps further out.
  */
 export function useFollowCamera(
   map: maplibregl.Map | null,
@@ -78,6 +84,7 @@ export function useFollowCamera(
       "(prefers-reduced-motion: reduce)",
     ).matches;
 
+    const previousMaxZoom = map.getMaxZoom();
     // Zoom and pinch turn around the aircraft rather than the pointer.
     setZoomAnchor(map, "center");
 
@@ -133,6 +140,9 @@ export function useFollowCamera(
     // back from wherever that left it instead of jumping.
     let held = true;
     let glideStart = 0;
+    // How far off that left it, in degrees, which is what glides away: the
+    // aircraft and the camera's angle move on meanwhile, with no lag.
+    let glideFrom: [number, number] | null = null;
     let lastTime = performance.now();
 
     const tick = (now: number) => {
@@ -164,24 +174,54 @@ export function useFollowCamera(
       if (held) {
         held = false;
         glideStart = now;
+        glideFrom = null;
         last = null;
       }
 
-      const target = centerForDrawn(map, drawn);
+      // A climb, or tilting the map, can leave the camera too close; it
+      // draws back out, and until then zooms in no further.
+      const closest = Math.min(
+        previousMaxZoom,
+        closestFollowZoom(map, drawn.lat, drawn.elevation),
+      );
+      const zoomNow = map.getZoom();
+      const tooClose = zoomNow > closest + ZOOM_EPSILON;
+      const maxZoom = Math.max(closest, zoomNow);
+      if (Math.abs(map.getMaxZoom() - maxZoom) > ZOOM_EPSILON) {
+        map.setMaxZoom(maxZoom);
+      }
+      const excess = zoomNow - closest;
+      const zoom = !tooClose
+        ? zoomNow
+        : reduceMotion || excess < ZOOM_STEP
+          ? closest
+          : closest + excess * Math.exp(-dt / GLIDE_TAU_MS);
+
+      const target = centerForDrawn(map, drawn, zoom);
+      if (!target) {
+        if (tooClose) map.jumpTo({ zoom });
+        held = true;
+        return;
+      }
       if (!reduceMotion && now - glideStart < GLIDE_MS) {
         const current = map.getCenter();
-        const k = 1 - Math.exp(-dt / GLIDE_TAU_MS);
-        const dLng = ((target[0] - current.lng + 540) % 360) - 180;
+        glideFrom ??= [
+          ((current.lng - target[0] + 540) % 360) - 180,
+          current.lat - target[1],
+        ];
+        const share = Math.exp(-(now - glideStart) / GLIDE_TAU_MS);
         map.jumpTo({
           center: [
-            current.lng + dLng * k,
-            current.lat + (target[1] - current.lat) * k,
+            target[0] + glideFrom[0] * share,
+            target[1] + glideFrom[1] * share,
           ],
+          zoom,
         });
         return;
       }
 
       if (
+        !tooClose &&
         last &&
         Math.abs(last[0] - drawn.lng) < MOVE_EPSILON_DEG &&
         Math.abs(last[1] - drawn.lat) < MOVE_EPSILON_DEG
@@ -189,7 +229,7 @@ export function useFollowCamera(
         return;
       }
       last = [drawn.lng, drawn.lat];
-      map.jumpTo({ center: target });
+      map.jumpTo({ center: target, zoom });
     };
     frame = requestAnimationFrame(tick);
 
@@ -201,6 +241,7 @@ export function useFollowCamera(
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
       setZoomAnchor(map, "pointer");
+      map.setMaxZoom(previousMaxZoom);
     };
   }, [map, isLoaded, followIcao24, drawnRef]);
 }
