@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 
 import { MLAT_POSITION_ALPHA } from "@/lib/flight-utils";
 import type { FlightState, FlightTrack } from "@/lib/opensky";
-import { findTakeoff } from "@/lib/takeoff";
+import type { Takeoff } from "@/lib/takeoff";
 
 import {
   angleBetween,
@@ -22,6 +22,27 @@ import type {
   TrailTrack,
 } from "../types";
 import { judgeReport, reportNoiseMeters } from "./report-filter";
+
+type FindTakeoff = (track: FlightTrack) => Takeoff | null;
+
+/*
+ * Working out where a flight took off needs every airport in the world,
+ * over a megabyte of script. It loads with the first track, so a page
+ * where nobody selects an aircraft never downloads it.
+ */
+let findTakeoff: FindTakeoff | null = null;
+let takeoffLoad: Promise<FindTakeoff> | null = null;
+
+function loadFindTakeoff(): Promise<FindTakeoff> {
+  takeoffLoad ??= import("@/lib/takeoff").then(
+    (module) => (findTakeoff = module.findTakeoff),
+    (error: unknown) => {
+      takeoffLoad = null;
+      throw error;
+    },
+  );
+  return takeoffLoad;
+}
 
 /** Live samples kept per aircraft; the longest trail setting. */
 const LIVE_WINDOW_MS = 30 * 60_000;
@@ -304,7 +325,21 @@ export function createTrailStore() {
     if (params.track) {
       entry.history = trackToSamples(params.track);
       entry.dirty = true;
-      takeoff = findTakeoff(params.track);
+      if (findTakeoff) {
+        takeoff = findTakeoff(params.track);
+      } else {
+        const { icao24, selectionGeneration, track } = params;
+        loadFindTakeoff().then(
+          (find) => {
+            if (!isCurrentSelection(icao24, selectionGeneration)) return;
+            history = { ...history, takeoff: find(track) };
+            emit();
+          },
+          () => {
+            // No take-off airport: routes are checked without one.
+          },
+        );
+      }
     } else if (
       params.outcome === "live-tail-only" &&
       entry.history.length > 0

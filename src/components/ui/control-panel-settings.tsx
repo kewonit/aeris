@@ -17,6 +17,9 @@ import {
   Eye,
   CloudRain,
   Cpu,
+  ChevronRight,
+  Radar,
+  Radio,
 } from "lucide-react";
 import {
   useSettings,
@@ -37,6 +40,7 @@ import {
 } from "@/hooks/use-settings";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Slider } from "@/components/ui/slider";
+import { exploreLinks } from "@/lib/explore-links";
 import { formatAltitude } from "@/lib/unit-formatters";
 
 const SHORTCUTS = [
@@ -83,15 +87,35 @@ const UNIT_SYSTEMS: { label: string; value: UnitSystem }[] = [
 
 export function SettingsContent({
   airspaceAvailable = true,
+  airportIata,
 }: {
   airspaceAvailable?: boolean;
+  /** The airport on the map, which the pages under Explore open on. */
+  airportIata: string;
 }) {
   const { settings, update, reset } = useSettings();
+  const explore = exploreLinks(airportIata);
   const showAirspace = airspaceAvailable && settings.showAirspace;
 
   return (
     <ScrollArea className="h-full">
       <div className="space-y-0.5 p-3 pt-1">
+        {/* ── Explore ── */}
+        <SectionHeader title="Explore" />
+
+        <SettingLink
+          icon={<Radar className="h-4 w-4" />}
+          title="Radar scope"
+          description={explore.scope.description}
+          href={explore.scope.href}
+        />
+        <SettingLink
+          icon={<Radio className="h-4 w-4" />}
+          title="Live ATC radio"
+          description={explore.radio.description}
+          href={explore.radio.href}
+        />
+
         {/* ── Camera ── */}
         <SectionHeader title="Camera" />
 
@@ -598,6 +622,37 @@ function SettingRow({
   );
 }
 
+/** A row that opens another part of Aeris, laid out like the settings around it. */
+function SettingLink({
+  icon,
+  title,
+  description,
+  href,
+}: {
+  icon: ReactNode;
+  title: string;
+  description: string;
+  href: string;
+}) {
+  return (
+    <Link
+      href={href}
+      className="flex w-full items-center gap-3.5 rounded-lg px-3 py-3 text-left transition-colors hover:bg-card active:bg-card"
+    >
+      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-card text-muted-foreground ring-1 ring-border">
+        {icon}
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="text-small font-medium text-foreground">{title}</p>
+        <p className="mt-0.5 text-caption leading-relaxed text-subtle">
+          {description}
+        </p>
+      </div>
+      <ChevronRight className="size-4 shrink-0 text-subtle" aria-hidden="true" />
+    </Link>
+  );
+}
+
 function SegmentRow<T extends string | number>({
   icon,
   title,
@@ -680,6 +735,11 @@ export const CHANGELOG: {
     version: "0.9.0",
     date: "Nov 16, 2026",
     entries: [
+      {
+        title: "Radar scope",
+        description:
+          "Watch any airport's traffic on a radar scope at /scope. Each aircraft is a small plane, green if it is landing there, amber if it is leaving and grey if it is only passing. Flights using the airport carry their name and height, wherever there is clear space for it. Pick any aircraft for its photo, its route and a sentence about what it is doing, and listen to the airport's controllers while you watch. Controller view shows the same traffic as a US approach scope or a European en-route display: the airport's own flights in full labels, everyone else's in short ones, arrivals listed next to land first, and the control bar a real scope has. It is public ADS-B data a few seconds behind, not radar, so it is not for navigation.",
+      },
       {
         title: "Live ATC radio",
         description:
@@ -1171,7 +1231,11 @@ export function AboutContent() {
               Live ATC radio
             </Link>{" "}
             plays air traffic control from towers around the world over the
-            traffic around them.
+            traffic around them, and the{" "}
+            <Link href="/scope" className="text-muted-foreground underline decoration-foreground/20 underline-offset-2 hover:text-foreground transition-colors">
+              radar scope
+            </Link>{" "}
+            shows any airport&apos;s traffic on a live radar scope.
           </p>
         </div>
 

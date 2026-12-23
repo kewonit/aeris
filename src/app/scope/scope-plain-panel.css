@@ -1,0 +1,509 @@
+/* The plain view's flight panel: a side panel on a wide screen, a sheet on a phone. */
+
+/*
+ * The aircraft's colour appears only on its marks (the dot before the
+ * sentence, the plane on the route and on the height scale), and the
+ * danger colour only on an emergency's ring, never on words. Figures
+ * change every second where they stand; the panel itself slides in once.
+ * It keeps clear of the controls above and below it; as a phone's sheet
+ * it covers the ones at the foot.
+ */
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* ── The panel ───────────────────────────────────────────────────── */
+
+  .scope-root[data-preset="plain"] .scope-plain-panel {
+    --scope-plain-panel-mark: var(--scope-passing);
+    --scope-plain-panel-pad: 20px;
+    position: absolute;
+    top: var(--scope-plain-head);
+    left: 16px;
+    z-index: 15;
+    display: flex;
+    flex-direction: column;
+    width: 320px;
+    max-height: calc(100% - var(--scope-plain-head) - var(--scope-plain-foot));
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--scope-panel-radius);
+    background: var(--background);
+    color: var(--foreground);
+    animation: scope-plain-panel-in 240ms var(--scope-ease) both;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-panel[data-activity="arriving"] {
+    --scope-plain-panel-mark: var(--scope-arriving);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-panel[data-activity="departing"] {
+    --scope-plain-panel-mark: var(--scope-departing);
+  }
+
+  @keyframes scope-plain-panel-in {
+    from {
+      opacity: 0;
+      transform: translateX(-16px);
+    }
+  }
+
+  @keyframes scope-plain-sheet-in {
+    from {
+      transform: translateY(calc(100% + 8px + env(safe-area-inset-bottom)));
+    }
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-panel-body {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 20px;
+    min-height: 0;
+    padding-block: var(--scope-plain-panel-pad) 8px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-panel-body > * {
+    padding-inline: var(--scope-plain-panel-pad);
+  }
+
+  /* Over the photo or beside the name, it stays put while the body scrolls. */
+  .scope-root[data-preset="plain"] .scope-plain-panel-close {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border-radius: 50%;
+    background: var(--background);
+    color: var(--muted-foreground);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-panel-close:hover {
+    color: var(--foreground);
+  }
+
+  /* ── What it is ──────────────────────────────────────────────────── */
+
+  /* Clear of the close button, unless the photo sits above and takes it. */
+  .scope-root[data-preset="plain"] .scope-plain-panel-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    padding-right: 64px;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-panel-logo {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    overflow: hidden;
+    border-radius: var(--radius-md);
+    background: white;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-panel-name {
+    margin: 0;
+    overflow-wrap: break-word;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-panel-callsign {
+    white-space: nowrap;
+  }
+
+  /* ── Where it is going ───────────────────────────────────────────── */
+
+  .scope-root[data-preset="plain"] .scope-plain-route-draw {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas:
+      "from-city to-city"
+      "line line"
+      "from-code to-code";
+    column-gap: 16px;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-route-city {
+    align-self: end;
+    color: var(--foreground);
+    overflow-wrap: break-word;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-route-city[data-unknown] {
+    color: var(--subtle);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-route-code {
+    font-size: var(--text-label);
+    line-height: 1.4;
+    color: var(--muted-foreground);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-route-city[data-side="from"] {
+    grid-area: from-city;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-route-city[data-side="to"] {
+    grid-area: to-city;
+    text-align: right;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-route-code[data-side="from"] {
+    grid-area: from-code;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-route-code[data-side="to"] {
+    grid-area: to-code;
+    text-align: right;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-route-line {
+    position: relative;
+    grid-area: line;
+    height: 22px;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-route-line::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    right: 4px;
+    left: 4px;
+    border-top: 1px solid var(--subtle);
+  }
+
+  /* An end nobody reported: the line runs on, dashed, to no airport. */
+  .scope-root[data-preset="plain"] .scope-plain-route-line[data-open]::before,
+  .scope-root[data-preset="plain"] .scope-plain-route-draw[data-placeholder] .scope-plain-route-line::before {
+    border-top-style: dashed;
+    border-top-color: var(--border);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-route-end {
+    position: absolute;
+    top: 50%;
+    width: 7px;
+    height: 7px;
+    margin-top: -3.5px;
+    border-radius: 50%;
+    background: var(--muted-foreground);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-route-end[data-side="from"] {
+    left: 1px;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-route-end[data-side="to"] {
+    right: 1px;
+  }
+
+  /* This airport's end is ringed, as the scope's centre is. */
+  .scope-root[data-preset="plain"] .scope-plain-route-end[data-here] {
+    background: var(--foreground);
+    outline: 1px solid var(--foreground);
+    outline-offset: 2px;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-route-mark {
+    position: absolute;
+    top: 50%;
+    display: grid;
+    color: var(--scope-plain-panel-mark);
+    transform: translate(-50%, -50%);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-route-skeleton {
+    display: inline-block;
+    width: 88px;
+    height: 10px;
+    border-radius: 3px;
+    background: var(--accent);
+    vertical-align: middle;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-route-skeleton[data-short] {
+    width: 32px;
+    height: 8px;
+  }
+
+  /* The aircraft's mark, haloed in the card's colour so a line never runs through it. */
+  .scope-root[data-preset="plain"] .scope-plain-plane {
+    display: block;
+    width: 16px;
+    height: 16px;
+    overflow: visible;
+    fill: currentColor;
+    stroke: var(--background);
+    stroke-width: 2.5px;
+    paint-order: stroke;
+  }
+
+  /* ── What it is doing ────────────────────────────────────────────── */
+
+  .scope-root[data-preset="plain"] .scope-plain-panel-sentence,
+  .scope-root[data-preset="plain"] .scope-plain-panel-emergency {
+    display: grid;
+    grid-template-columns: 10px minmax(0, 1fr);
+    align-items: start;
+    column-gap: 10px;
+    margin: 0;
+  }
+
+  /* Centred on the first line, whatever the line height. */
+  .scope-root[data-preset="plain"] .scope-plain-panel-dot {
+    width: 8px;
+    height: 8px;
+    margin: calc((1.55em - 8px) / 2) 1px 0;
+    border-radius: 50%;
+    background: var(--scope-plain-panel-mark);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-panel-ring {
+    box-sizing: border-box;
+    width: 10px;
+    height: 10px;
+    margin-top: calc((1.45em - 10px) / 2);
+    border: 1.5px solid var(--danger);
+    border-radius: 50%;
+  }
+
+  /* ── The photo ───────────────────────────────────────────────────── */
+
+  .scope-root[data-preset="plain"] .scope-plain-photo {
+    margin: 0;
+    padding-inline: 0;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-photo-frame {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    background: var(--accent);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-photo-frame img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0;
+    transition: opacity 200ms var(--scope-ease);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-photo-frame img[data-loaded] {
+    opacity: 1;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-photo-credit {
+    margin: 0;
+    padding: 6px var(--scope-plain-panel-pad) 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-photo-credit a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-photo-credit a:hover {
+    color: var(--foreground);
+    text-decoration: underline;
+  }
+
+  /* ── Height and speed ────────────────────────────────────────────── */
+
+  .scope-root[data-preset="plain"] .scope-plain-height {
+    display: grid;
+    grid-template-columns: 84px minmax(0, 1fr);
+    align-items: start;
+    column-gap: 16px;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-height-scale {
+    position: relative;
+    height: 124px;
+    margin-block: 8px;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-height-track {
+    position: absolute;
+    top: 0;
+    right: 7px;
+    bottom: 0;
+    width: 2px;
+    background: var(--border);
+  }
+
+  /* Below the scope's airport, for one that sits well above the sea. */
+  .scope-root[data-preset="plain"] .scope-plain-height-ground {
+    position: absolute;
+    right: -5px;
+    bottom: 0;
+    left: -5px;
+    background: var(--accent);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-height-fill {
+    position: absolute;
+    right: 0;
+    left: 0;
+    background: var(--muted-foreground);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-height-tick {
+    position: absolute;
+    right: 3px;
+    width: 10px;
+    height: 1px;
+    margin-bottom: -0.5px;
+    background: var(--subtle);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-height-label {
+    position: absolute;
+    right: 20px;
+    font-size: var(--text-micro);
+    line-height: 1;
+    white-space: nowrap;
+    color: var(--subtle);
+    transform: translateY(50%);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-height-mark {
+    position: absolute;
+    right: 0;
+    display: grid;
+    color: var(--scope-plain-panel-mark);
+    transform: translateY(50%);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-height-figures {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-figure {
+    margin: 0;
+    color: var(--foreground);
+    white-space: nowrap;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-figure-value {
+    font-size: var(--text-value);
+    line-height: 1.3;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-figure-unit {
+    color: var(--subtle);
+  }
+
+  /* Held open in level flight, so the speed below never shifts. */
+  .scope-root[data-preset="plain"] .scope-plain-height-rate {
+    min-height: 1.45em;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-height[data-stale] .scope-plain-figure {
+    color: var(--muted-foreground);
+  }
+
+  /* ── Onward ─────────────────────────────────── */
+
+  .scope-root[data-preset="plain"] .scope-plain-panel-foot {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-panel-foot > * {
+    border-top: 1px solid var(--border);
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-panel-follow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 44px;
+    color: var(--foreground);
+    text-decoration: none;
+  }
+
+  .scope-root[data-preset="plain"] .scope-plain-panel-follow:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  /* ── Wide screens, touch, phones, reduced motion ─────────────────── */
+
+  /* Beside the scope, the photo leads, with the close button over its corner. */
+  @media (min-width: 640px) {
+    .scope-root[data-preset="plain"] .scope-plain-photo {
+      order: -1;
+      margin-top: calc(-1 * var(--scope-plain-panel-pad));
+    }
+
+    .scope-root[data-preset="plain"] .scope-plain-panel-body:has(> .scope-plain-photo) .scope-plain-panel-head {
+      padding-right: var(--scope-plain-panel-pad);
+    }
+  }
+
+  /* A finger's controls are 44 px, at the foot and on the close button. */
+  @media (pointer: coarse) {
+    .scope-root[data-preset="plain"] .scope-plain-panel-close {
+      top: 6px;
+      right: 6px;
+      width: 44px;
+      height: 44px;
+    }
+  }
+
+  /*
+   * A phone: a sheet along the bottom, never more than about 60% of the
+   * height, so the aircraft picked stays in sight above it. The photo
+   * comes after the sentence, so the first look is name, route and what
+   * the aircraft is doing.
+   */
+  @media (max-width: 639px) {
+    .scope-root[data-preset="plain"] .scope-plain-panel {
+      --scope-plain-panel-pad: 16px;
+      top: auto;
+      right: 8px;
+      bottom: calc(8px + env(safe-area-inset-bottom));
+      left: 8px;
+      z-index: 25;
+      width: auto;
+      max-height: 55dvh;
+      border-radius: var(--radius-xl);
+      animation: scope-plain-sheet-in 400ms cubic-bezier(0.32, 0.72, 0, 1) both;
+    }
+
+    .scope-root[data-preset="plain"] .scope-plain-panel-body {
+      padding-bottom: 12px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .scope-root[data-preset="plain"] .scope-plain-panel {
+      animation: none;
+    }
+
+    .scope-root[data-preset="plain"] .scope-plain-photo-frame img {
+      transition: none;
+    }
+  }
+}

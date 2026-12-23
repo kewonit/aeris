@@ -3,7 +3,8 @@
 import { useState, useCallback } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { POPOVER_IN, POPOVER_OUT, chromeIn } from "@/lib/motion";
-import { Dices, Plane, ShieldAlert } from "lucide-react";
+import Link from "next/link";
+import { Dices, Plane, Radar, ShieldAlert } from "lucide-react";
 import {
   AtcTrigger,
   AtcFeedDropdown,
@@ -14,6 +15,7 @@ import {
   ProviderDropdown,
 } from "@/components/ui/provider-panel";
 import type { UseAtcStreamReturn } from "@/hooks/use-atc-stream";
+import { scopePath } from "@/lib/scope/seo";
 
 import {
   resolveDropdownState,
@@ -227,6 +229,21 @@ export function StatusBar({
             <Dices className="h-3 w-3" />
             Random
           </button>
+          {/* Searched places that are not airports have no scope. */}
+          {/^[A-Za-z]{3}$/.test(cityIata) && (
+            <>
+              <div className="h-3 w-px bg-border" />
+              <Link
+                href={scopePath(cityIata)}
+                aria-label={`${cityIata} on the radar scope`}
+                title="Radar scope"
+                className="inline-flex items-center gap-1 text-caption transition-colors text-muted-foreground"
+              >
+                <Radar className="h-3 w-3" aria-hidden="true" />
+                Scope
+              </Link>
+            </>
+          )}
         </motion.div>
       </div>
 

@@ -61,6 +61,58 @@ test("overlays are credited only while they are on", () => {
   assert.deepEqual(labels("dark", {}).slice(2), []);
 });
 
+test("the scope credits OpenStreetMap contributors and CARTO while its coastline or borders are drawn", () => {
+  assert.deepEqual(labels("scope", { showGeography: true }), [
+    "© OpenStreetMap contributors",
+    "© CARTO",
+  ]);
+  assert.deepEqual(
+    labels("scope", { showGeography: true, flightSource: "adsbfi" }),
+    ["© OpenStreetMap contributors", "© CARTO", "adsb.fi"],
+  );
+});
+
+test("with its geography off, the scope credits only the provider and overlays", () => {
+  assert.deepEqual(labels("scope"), []);
+  assert.deepEqual(labels("scope", { showGeography: false, flightSource: "airplanes" }), [
+    "airplanes.live",
+  ]);
+  assert.deepEqual(
+    labels("scope", { flightSource: "adsb", showWeatherRadar: true, showAirspace: true }),
+    ["adsb.lol (ODbL)", "RainViewer", "OpenAIP"],
+  );
+});
+
+test("the scope credits RainViewer and OpenAIP only while those are on", () => {
+  const base = { showGeography: true, flightSource: "opensky" };
+  assert.deepEqual(labels("scope", base).slice(3), []);
+  assert.deepEqual(labels("scope", { ...base, showWeatherRadar: true }).slice(3), [
+    "RainViewer",
+  ]);
+  assert.deepEqual(labels("scope", { ...base, showAirspace: true }).slice(3), ["OpenAIP"]);
+  assert.deepEqual(
+    labels("scope", { ...base, showWeatherRadar: true, showAirspace: true }).slice(3),
+    ["RainViewer", "OpenAIP"],
+  );
+});
+
+test("the scope never credits public-domain map data", () => {
+  for (const showGeography of [true, false]) {
+    for (const on of [true, false]) {
+      const credits = labels("scope", {
+        showGeography,
+        showWeatherRadar: on,
+        showAirspace: on,
+        flightSource: "adsbfi",
+      });
+      assert.ok(
+        !credits.some((label) => /ourairports|faa|natural earth|maplibre/i.test(label)),
+        credits.join(", "),
+      );
+    }
+  }
+});
+
 test("every linked credit links somewhere real", () => {
   for (const entry of getAttributions("dark-terrain", {
     flightSource: "adsb",

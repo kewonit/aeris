@@ -1,0 +1,368 @@
+/* The radar scope's base styles: glass, lettering, the control bar, menus and sheets. */
+
+/*
+ * Real consoles do not animate or round, and their only shading is the
+ * bevel on a key, so nothing here has a transition, a radius or a shadow. Colours come only from the palette's
+ * --scope-* variables, which radar-scope.tsx sets on .scope-root. All of
+ * it sits in the components layer, so Tailwind's utilities (hidden, flex,
+ * sm:contents) still decide what shows at each width.
+ */
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* ── Glass and lettering ─────────────────────────────────────────── */
+
+  .scope-root {
+    /* The control bar's height: a full key, or two half ones. */
+    --scope-dcb-h: 72px;
+    /* A raised key's lit and shaded edges; a key that is in swaps them. */
+    --scope-dcb-lit: color-mix(in srgb, var(--scope-dcb-text) 38%, var(--scope-dcb-btn));
+    --scope-dcb-shade: color-mix(in srgb, var(--scope-dcb-btn) 25%, black);
+    /* The app's own tokens follow the scope, so shared pieces (credits,
+       focus rings, selection) take its colours. */
+    --background: var(--scope-bg);
+    --foreground: var(--scope-list);
+    --muted-foreground: var(--scope-list-dim);
+    --subtle: var(--scope-list-dim);
+    --card: var(--scope-dcb-bg);
+    --accent: var(--scope-dcb-btn);
+    --border: var(--scope-dcb-btn);
+    --tint: var(--scope-highlight);
+    --danger: var(--scope-alert);
+    --scrim: color-mix(in srgb, var(--scope-bg) 60%, transparent);
+    color-scheme: dark;
+    background: var(--scope-bg);
+    color: var(--scope-list);
+  }
+
+  .scope-text {
+    font-family: var(--font-scope, var(--font-mono, monospace)), ui-monospace, monospace;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: normal;
+  }
+
+  .scope-strong {
+    font-weight: 700;
+  }
+
+  .scope-fg-list {
+    color: var(--scope-list);
+  }
+
+  .scope-fg-dim {
+    color: var(--scope-list-dim);
+  }
+
+  .scope-fg-data {
+    color: var(--scope-data);
+  }
+
+  .scope-fg-select {
+    color: var(--scope-select);
+  }
+
+  .scope-fg-alert {
+    color: var(--scope-alert);
+  }
+
+  .scope-fg-caution {
+    color: var(--scope-caution);
+  }
+
+  .scope-fg-highlight {
+    color: var(--scope-highlight);
+  }
+
+  .scope-fg-clock {
+    color: var(--scope-clock);
+  }
+
+  /* ── Surfaces ────────────────────────────────────────────────────── */
+
+  .scope-panel,
+  .scope-sheet {
+    border: 1px solid var(--scope-dcb-btn);
+    border-radius: 0;
+    background: var(--scope-bg);
+    box-shadow: none;
+  }
+
+  .scope-scrim {
+    background: color-mix(in srgb, var(--scope-bg) 60%, transparent);
+  }
+
+  /* A scrolling body that takes focus so the keys can scroll it. */
+  .scope-scroll:focus-visible {
+    outline: 1px solid var(--scope-highlight);
+    outline-offset: -1px;
+  }
+
+  .scope-input {
+    border: 1px solid var(--scope-dcb-btn);
+    border-radius: 0;
+    background: var(--scope-bg);
+    color: var(--scope-list);
+    caret-color: var(--scope-highlight);
+    outline: none;
+  }
+
+  .scope-input::placeholder {
+    color: var(--scope-list-dim);
+  }
+
+  .scope-input:focus-visible {
+    border-color: var(--scope-highlight);
+  }
+
+  .scope-input::-webkit-search-cancel-button {
+    display: none;
+  }
+
+  /* A row in a list a pointer or the arrow keys can pick from. */
+  .scope-row {
+    color: var(--scope-list);
+    text-decoration: none;
+    outline: none;
+  }
+
+  .scope-row:hover,
+  .scope-row:focus-visible {
+    background: var(--scope-dcb-btn);
+  }
+
+  .scope-row:focus-visible {
+    outline: 1px solid var(--scope-highlight);
+    outline-offset: -1px;
+  }
+
+  .scope-row[aria-current="page"] {
+    color: var(--scope-select);
+  }
+
+  /*
+   * Blinking text swaps to inverse video once a second, in whole steps as
+   * a scope does. The glyphs take the glass colour through text-fill, so
+   * currentColor (the text's own colour) can paint the block behind them.
+   * With reduced motion it holds still, inverted, so it still stands out.
+   */
+  .scope-blink {
+    animation: scope-blink 1s steps(1, end) infinite;
+  }
+
+  @keyframes scope-blink {
+    0% {
+      background-color: transparent;
+      -webkit-text-fill-color: currentColor;
+    }
+    50% {
+      background-color: currentColor;
+      -webkit-text-fill-color: var(--scope-bg);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .scope-blink {
+      animation: none;
+      background-color: currentColor;
+      -webkit-text-fill-color: var(--scope-bg);
+    }
+  }
+
+  /* ── The control bar (DCB) ───────────────────────────────────────── */
+
+  .scope-dcb,
+  .scope-dcb-sub {
+    display: flex;
+    align-items: stretch;
+    overflow-x: auto;
+    scrollbar-width: none;
+    background: var(--scope-dcb-bg);
+  }
+
+  .scope-dcb::-webkit-scrollbar,
+  .scope-dcb-sub::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* One full key, or two half ones over each other. */
+  .scope-dcb-cell {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-width: 0;
+    max-width: 96px;
+    height: var(--scope-dcb-h);
+  }
+
+  .scope-dcb-cell .scope-dcb-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+    min-height: 0;
+  }
+
+  /* A spinner and its touch steppers sit in a row as separate buttons. */
+  .scope-dcb-spin {
+    display: contents;
+  }
+
+  .scope-dcb-btn {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    max-width: 96px;
+    min-height: 40px;
+    padding: 0 2px;
+    border: 1px solid;
+    border-color: var(--scope-dcb-lit) var(--scope-dcb-shade) var(--scope-dcb-shade) var(--scope-dcb-lit);
+    border-radius: 0;
+    background: var(--scope-dcb-btn);
+    color: var(--scope-dcb-text);
+    box-shadow: none;
+    line-height: 1.25;
+    white-space: nowrap;
+    text-align: center;
+    text-decoration: none;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    transition: none;
+  }
+
+  .scope-dcb-label,
+  .scope-dcb-value {
+    display: block;
+  }
+
+  /* Touch steppers beside an armed spinner; a mouse has the wheel. */
+  .scope-dcb-step,
+  .scope-dcb-touch {
+    display: none;
+  }
+
+  .scope-dcb-btn:hover {
+    background: color-mix(in srgb, var(--scope-dcb-text) 8%, var(--scope-dcb-btn));
+  }
+
+  .scope-dcb-btn[aria-pressed="true"],
+  .scope-dcb-btn[aria-expanded="true"],
+  .scope-dcb-btn[data-lit="true"],
+  .scope-dcb-btn[data-armed="true"] {
+    border-color: var(--scope-dcb-shade) var(--scope-dcb-lit) var(--scope-dcb-lit) var(--scope-dcb-shade);
+    background: var(--scope-dcb-on);
+  }
+
+  .scope-dcb-btn[data-tone="neutral"] {
+    background: var(--scope-dcb-bg);
+  }
+
+  .scope-dcb-btn[data-armed="true"] .scope-dcb-value {
+    color: var(--scope-highlight);
+  }
+
+  .scope-dcb-btn[aria-disabled="true"] {
+    background: var(--scope-dcb-btn);
+    color: var(--scope-dcb-text-dim);
+    cursor: not-allowed;
+  }
+
+  .scope-dcb-btn:focus-visible {
+    outline: 2px solid var(--scope-highlight);
+    outline-offset: -2px;
+  }
+
+  /* En route: a lower bar of raised grey keys. */
+  .scope-root[data-preset="enroute"] {
+    --scope-dcb-h: 56px;
+  }
+
+  /* The phone's MENU sheet: every control in a grid of four. */
+  .scope-dcb-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-content: start;
+  }
+
+  .scope-dcb-grid .scope-dcb-btn {
+    max-width: none;
+    min-height: 64px;
+  }
+
+  .scope-dcb-bar-row .scope-dcb-btn {
+    max-width: none;
+    min-height: 44px;
+  }
+
+  /* Roomier lettering where the keys are wide enough for it. */
+  @media (min-width: 1440px) {
+    .scope-dcb-root {
+      font-size: var(--text-caption);
+    }
+  }
+
+  /* A finger needs 44 px, half key or whole. */
+  @media (pointer: coarse) {
+    .scope-root,
+    .scope-root[data-preset="enroute"] {
+      --scope-dcb-h: 88px;
+    }
+
+    .scope-dcb-btn,
+    .scope-dcb-cell {
+      min-width: 44px;
+    }
+
+    .scope-dcb-touch {
+      display: flex;
+    }
+
+    .scope-dcb-step {
+      display: flex;
+      flex: 0 0 44px;
+    }
+
+    .scope-input,
+    .scope-row {
+      min-height: 44px;
+    }
+  }
+
+  /* A phone or a short window has no room for a tall bar: half keys stand side by side. */
+  @media (max-width: 639px), (max-height: 500px) {
+    .scope-root,
+    .scope-root[data-preset="enroute"] {
+      --scope-dcb-h: 48px;
+    }
+
+    .scope-dcb-cell[data-split] {
+      flex: 2 1 0;
+      flex-direction: row;
+      max-width: 192px;
+    }
+  }
+
+  @media (max-height: 500px) {
+    .scope-dcb-grid .scope-dcb-btn {
+      min-height: 48px;
+    }
+  }
+
+  /* Where the keys are narrow, each takes the width its lettering needs. */
+  @media (max-height: 500px) {
+    .scope-dcb-cell[data-split],
+    .scope-dcb-cell .scope-dcb-btn {
+      flex: 1 1 auto;
+    }
+  }
+
+  @media (max-height: 500px), (min-width: 640px) and (max-width: 1023px) {
+    .scope-dcb-cell {
+      flex: 1 1 auto;
+    }
+  }
+}

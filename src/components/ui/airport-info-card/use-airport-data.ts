@@ -17,15 +17,36 @@ type MetarState = {
   loading: boolean;
 };
 
-/** Fetches METAR for the given ICAO with in-memory cache and abort on change. */
-export function useMetar(icao: string | null): MetarState {
+export type MetarOptions = {
+  /**
+   * Fetch again this often, in ms, while the hook is mounted. A cached
+   * observation younger than this is reused; an older one is refreshed even
+   * if the cache would still call it fresh. Left out, the METAR is fetched
+   * once per ICAO.
+   */
+  refreshMs?: number;
+};
+
+/** The first wait after a fetch that left nothing to show; each further one doubles. */
+const METAR_RETRY_MS = 30_000;
+
+/**
+ * Fetches METAR for the given ICAO with in-memory cache and abort on change;
+ * with options.refreshMs, again on that interval.
+ */
+export function useMetar(icao: string | null, options?: MetarOptions): MetarState {
   const [metar, setMetar] = useState<MetarData | null>(null);
   const [loading, setLoading] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const refreshMs =
+    options?.refreshMs && Number.isFinite(options.refreshMs) && options.refreshMs > 0
+      ? options.refreshMs
+      : null;
 
-  const fetchMetar = useCallback(async (code: string) => {
+  const fetchMetar = useCallback(async (code: string, maxAgeMs?: number) => {
     const fresh = getFreshMetar(code);
-    if (fresh) {
+    const cachedAt = metarCache.get(code)?.fetchedAt ?? 0;
+    if (fresh && (maxAgeMs === undefined || Date.now() - cachedAt < maxAgeMs)) {
       setMetar(fresh);
       setLoading(false);
       return;
@@ -63,12 +84,34 @@ export function useMetar(icao: string | null): MetarState {
       abortRef.current = null;
       return;
     }
-    const deferred = setTimeout(() => fetchMetar(icao), 0);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const maxAgeMs = refreshMs ?? undefined;
+    let retryMs = METAR_RETRY_MS;
+    const run = () => {
+      void fetchMetar(icao, maxAgeMs).then(() => {
+        if (cancelled || refreshMs === null) return;
+        // Wake when the observation shown turns refreshMs old, so a reading
+        // another card fetched a minute ago isn't fetched again. If the
+        // fetch failed and left an old one, wait a whole interval to retry;
+        // with nothing to show at all, try again soon, then less and less often.
+        const cachedAt = metarCache.get(icao)?.fetchedAt;
+        const age = cachedAt === undefined ? Infinity : Date.now() - cachedAt;
+        let wait = age < refreshMs ? refreshMs - age : refreshMs;
+        if (cachedAt === undefined) {
+          wait = Math.min(retryMs, refreshMs);
+          retryMs *= 2;
+        }
+        timer = setTimeout(run, wait);
+      });
+    };
+    timer = setTimeout(run, 0);
     return () => {
-      clearTimeout(deferred);
+      cancelled = true;
+      clearTimeout(timer);
       abortRef.current?.abort();
     };
-  }, [icao, fetchMetar]);
+  }, [icao, refreshMs, fetchMetar]);
 
   if (!icao) return { metar: null, loading: false };
 
