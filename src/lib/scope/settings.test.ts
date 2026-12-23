@@ -63,7 +63,7 @@ test("each preset starts from its own defaults", () => {
 
 test("the plain look opens close in, with every height and no alerts", () => {
   assert.deepEqual(DEFAULT_SCOPE_SETTINGS.plain, {
-    range: 40,
+    range: 25,
     ringSpacing: 10,
     maps: {
       geo: true,
@@ -248,7 +248,7 @@ test("a save without a plain set, or a broken one, gets the plain defaults", () 
       data: { preset: "plain", sets: { ...sets, plain: { range: "far", history: 3, ptl: 9 } } },
     }),
   );
-  assert.equal(partly.sets.plain.range, 40);
+  assert.equal(partly.sets.plain.range, DEFAULT_SCOPE_SETTINGS.plain.range);
   assert.equal(partly.sets.plain.history, 3);
   assert.equal(partly.sets.plain.ptl, 2);
   assert.equal(partly.sets.enroute.range, 150);
@@ -360,7 +360,7 @@ test("the address carries range and mode only when they differ from the defaults
 
   assert.equal(formatScopeQuery(DEFAULT_SCOPE_STATE), "");
   assert.equal(formatScopeQuery(withRange(DEFAULT_SCOPE_STATE, "plain", 60)), "?range=60");
-  assert.equal(formatScopeQuery(withRange(DEFAULT_SCOPE_STATE, "plain", 40.3)), "");
+  assert.equal(formatScopeQuery(withRange(DEFAULT_SCOPE_STATE, "plain", 25.3)), "");
   assert.equal(formatScopeQuery(TERMINAL), "?mode=trml");
   assert.equal(formatScopeQuery(withRange(TERMINAL, "terminal", 60)), "?range=60&mode=trml");
   assert.equal(formatScopeQuery(withRange(TERMINAL, "terminal", 40.3)), "?mode=trml");

@@ -816,7 +816,7 @@ type DrawnBlock = {
 /** What an aircraft is doing, as an index: the plain view's colour tables follow this order. */
 const KINDS: readonly ActivityKind[] = ["arriving", "departing", "passing"];
 const KIND_INDEX: Readonly<Record<ActivityKind, number>> = { arriving: 0, departing: 1, passing: 2 };
-/** How a mark is drawn: live, dimmed for coasting or height, or faint behind a filter. */
+/** How a mark is drawn: live, dimmed (coasting, hidden by height, or light and only passing), or faint behind a filter. */
 const LIVE = 0;
 const DIM = 1;
 const FAINT = 2;
@@ -1021,6 +1021,12 @@ export function createScopeRenderer(
     cacheKinds();
   }
 
+  /** A light aircraft or helicopter with no business at the airport: there, but quieter than the airliners. */
+  function lightPassing(i: number): boolean {
+    const light = sizes[i] === SIZE_INDEX.small || sizes[i] === SIZE_INDEX.rotor;
+    return light && KINDS[kinds[i]] === "passing";
+  }
+
   function cacheKinds() {
     const { targets, activities } = scene;
     for (let i = 0; i < targets.length; i += 1) {
@@ -1173,7 +1179,7 @@ export function createScopeRenderer(
       states[i] =
         activityFilter && !selected && KINDS[kinds[i]] !== activityFilter
           ? FAINT
-          : t.status === "coast" || t.filtered
+          : t.status === "coast" || t.filtered || (!selected && !activityFilter && lightPassing(i))
             ? DIM
             : LIVE;
       if (!glide || !shown[i]) continue;

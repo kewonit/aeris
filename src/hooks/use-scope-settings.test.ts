@@ -27,7 +27,7 @@ function Capture({ onRender }: { onRender: (api: ReturnType<typeof useScopeSetti
 test("the server renders the scope with the default settings", () => {
   assert.equal(
     renderToStaticMarkup(createElement(Probe)),
-    "<output>plain 40 80</output>",
+    "<output>plain 25 80</output>",
   );
 });
 

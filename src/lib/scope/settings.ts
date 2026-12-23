@@ -65,7 +65,8 @@ function freezeSettings(settings: ScopeSettings): ScopeSettings {
 export const DEFAULT_SCOPE_SETTINGS: Record<ScopePresetId, ScopeSettings> =
   Object.freeze({
     plain: freezeSettings({
-      range: 40,
+      // Close enough to follow the landing line, without every light aircraft for miles.
+      range: 25,
       ringSpacing: 10,
       maps: {
         geo: true,
