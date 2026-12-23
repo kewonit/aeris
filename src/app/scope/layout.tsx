@@ -1,5 +1,5 @@
 import type { Viewport } from "next";
-import { scopeMono } from "@/components/scope/scope-font";
+import { scopeConsole, scopeMono } from "@/components/scope/scope-font";
 import { SCOPE_THEME_COLOR } from "@/lib/scope/palette";
 import "./scope.css";
 import "./scope-panels.css";
@@ -18,6 +18,6 @@ export default function ScopeLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  // The scope's font is loaded here, not on <html>, so other pages don't fetch it.
-  return <div className={scopeMono.variable}>{children}</div>;
+  // The scope's fonts are loaded here, not on <html>, so other pages don't fetch them.
+  return <div className={`${scopeMono.variable} ${scopeConsole.variable}`}>{children}</div>;
 }
