@@ -1,5 +1,3 @@
-import type { Feature, FeatureCollection, LineString, Point, Position } from "geojson";
-
 import { densifyGreatCircle2D, snapLngToReference, unwrapLngPath } from "@/lib/geo";
 
 import {
@@ -37,17 +35,17 @@ const RING_STEPS = 180;
 /** Airway segments longer than this follow the great circle. */
 const AIRWAY_DENSIFY_NM = 60;
 
-function line<P>(coordinates: Position[], properties: P): Feature<LineString, P> {
+function line<P>(coordinates: GeoJSON.Position[], properties: P): GeoJSON.Feature<GeoJSON.LineString, P> {
   return { type: "Feature", geometry: { type: "LineString", coordinates }, properties };
 }
 
-function collection<G extends LineString | Point, P>(
-  features: Feature<G, P>[],
-): FeatureCollection<G, P> {
+function collection<G extends GeoJSON.LineString | GeoJSON.Point, P>(
+  features: GeoJSON.Feature<G, P>[],
+): GeoJSON.FeatureCollection<G, P> {
   return { type: "FeatureCollection", features };
 }
 
-function position(p: LngLat): Position {
+function position(p: LngLat): GeoJSON.Position {
   return [p[0], p[1]];
 }
 
@@ -63,8 +61,8 @@ export function buildRangeRings(
   centre: { lat: number; lng: number },
   spacingNm: number,
   maxNm: number,
-): FeatureCollection<LineString, { nm: number }> {
-  const features: Feature<LineString, { nm: number }>[] = [];
+): GeoJSON.FeatureCollection<GeoJSON.LineString, { nm: number }> {
+  const features: GeoJSON.Feature<GeoJSON.LineString, { nm: number }>[] = [];
   if (!(spacingNm > 0) || !Number.isFinite(maxNm)) return collection(features);
   for (let i = 1; i <= MAX_RINGS; i++) {
     const nm = i * spacingNm;
@@ -79,12 +77,12 @@ export function buildRangeRings(
 export function buildRunways(
   airports: readonly ScopeAirportRef[],
   home: Home,
-): FeatureCollection<
-  LineString,
+): GeoJSON.FeatureCollection<
+  GeoJSON.LineString,
   { airport: string; id: string; home: boolean; quality: number }
 > {
-  const features: Feature<
-    LineString,
+  const features: GeoJSON.Feature<
+    GeoJSON.LineString,
     { airport: string; id: string; home: boolean; quality: number }
   >[] = [];
   for (const airport of airports) {
@@ -119,13 +117,13 @@ export function buildRunways(
 export function buildExtendedCentrelines(
   runways: readonly ScopeRunway[],
   opts: { lengthNm?: number; dashNm?: number; tickEveryNm?: number; tickHalfNm?: number } = {},
-): FeatureCollection<LineString, { kind: "dash" | "tick"; runway: string; nm: number }> {
+): GeoJSON.FeatureCollection<GeoJSON.LineString, { kind: "dash" | "tick"; runway: string; nm: number }> {
   const lengthNm = opts.lengthNm ?? 15;
   const dashNm = opts.dashNm ?? 1;
   const tickEveryNm = opts.tickEveryNm ?? 5;
   const tickHalfNm = opts.tickHalfNm ?? 0.25;
   type Props = { kind: "dash" | "tick"; runway: string; nm: number };
-  const features: Feature<LineString, Props>[] = [];
+  const features: GeoJSON.Feature<GeoJSON.LineString, Props>[] = [];
 
   for (const rwy of runways) {
     if (rwy.quality === 2) continue;
@@ -176,8 +174,8 @@ export function buildExtendedCentrelines(
 export function buildAirways(
   segments: readonly ScopeAirwaySegment[],
   refLng: number,
-): FeatureCollection<LineString, { airway: string; high: boolean }> {
-  const features: Feature<LineString, { airway: string; high: boolean }>[] = [];
+): GeoJSON.FeatureCollection<GeoJSON.LineString, { airway: string; high: boolean }> {
+  const features: GeoJSON.Feature<GeoJSON.LineString, { airway: string; high: boolean }>[] = [];
   const thresholdDeg = nmToDegLat(AIRWAY_DENSIFY_NM);
   for (const seg of segments) {
     const fromLng = snapLngToReference(seg.from[0], refLng);
@@ -251,10 +249,10 @@ type PointProps = { id: string; kind: string; icon: string; tier: number; rank: 
 /** Point features whose icon property names the image from symbols.ts. */
 export function scopePointsToGeoJson(
   points: readonly ScopePoint[],
-): FeatureCollection<Point, PointProps> {
+): GeoJSON.FeatureCollection<GeoJSON.Point, PointProps> {
   return collection(
     points.map(
-      (p): Feature<Point, PointProps> => ({
+      (p): GeoJSON.Feature<GeoJSON.Point, PointProps> => ({
         type: "Feature",
         geometry: { type: "Point", coordinates: [p.lng, p.lat] },
         properties: {
