@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { altitudeToColor } from "@/lib/flight-utils";
+import { pathStateAt } from "@/lib/trails/geometry/flight-path";
 import type { TrailSample, TrailTrack } from "@/lib/trails/types";
 
 import { aircraftColor } from "./aircraft-appearance";
 import { aircraftElevationMeters } from "./altitude-projection";
+import { horizontalDistanceFromLngLat } from "./flight-math";
 import {
   getTrailGeometry,
   TRAIL_ALPHA,
@@ -38,6 +40,26 @@ function turning(index: number, alt = 3_000): TrailSample {
   };
 }
 
+/**
+ * A sample on a steady 2°/s right turn as a feed reports it, with track
+ * and speed: 230 m/s, 5 s apart.
+ */
+function reportedTurn(index: number): TrailSample {
+  const radius = 230 / ((2 * Math.PI) / 180);
+  const track = 90 + index * 10;
+  // Centre south of the start; the aircraft starts heading east.
+  const angle = (track - 90) * (Math.PI / 180);
+  return {
+    t: 1_000_000 + index * 5_000,
+    lng: -122 + (radius * Math.sin(angle)) / (111_320 * Math.cos(37.5 * (Math.PI / 180))),
+    lat: 37.5 + (radius * (Math.cos(angle) - 1)) / 111_320,
+    alt: 3_000,
+    onGround: false,
+    speed: 230,
+    track,
+  };
+}
+
 function eastbound(index: number): TrailSample {
   return {
     t: 1_000_000 + index * 5_000,
@@ -49,10 +71,10 @@ function eastbound(index: number): TrailSample {
 }
 
 test("a new sample leaves every earlier vertex of the trail where it was", () => {
-  const samples = Array.from({ length: 12 }, (_, index) => turning(index));
+  const samples = Array.from({ length: 30 }, (_, index) => reportedTurn(index));
   const before = getTrailGeometry(
     new Map(),
-    track([samples.slice(0, 11)]),
+    track([samples.slice(0, 29)]),
     OPTIONS,
   );
   const after = getTrailGeometry(new Map(), track([samples]), OPTIONS);
@@ -62,33 +84,75 @@ test("a new sample leaves every earlier vertex of the trail where it was", () =>
   assert.ok(after.bodies[0].path.length > oldPath.length);
 });
 
-test("the newest 20 s are left to the head, which runs to the second-newest sample", () => {
-  const samples = Array.from({ length: 10 }, (_, index) => turning(index));
+test("the head redraws the last 45 s, up to the newest sample, with times", () => {
+  const samples = Array.from({ length: 20 }, (_, index) => turning(index));
   const geometry = getTrailGeometry(new Map(), track([samples]), OPTIONS);
   const lead = geometry.lead!;
 
+  // The newest sample is 95 s in; 45 s before it is sample 10.
   const end = geometry.bodies[0].path.at(-1)!;
-  assert.deepEqual(end.slice(0, 2), [samples[4].lng, samples[4].lat]);
+  assert.deepEqual(end.slice(0, 2), [samples[10].lng, samples[10].lat]);
   assert.deepEqual(lead.path[0], end);
-  assert.deepEqual(lead.path.at(-1)!.slice(0, 2), [samples[8].lng, samples[8].lat]);
+  assert.deepEqual(lead.path.at(-1)!.slice(0, 2), [samples[19].lng, samples[19].lat]);
   assert.equal(lead.path.length, lead.tangents.length);
+  assert.equal(lead.path.length, lead.times.length);
+  assert.equal(lead.times[0], samples[10].t);
+  assert.equal(lead.times.at(-1), samples[19].t);
+  for (let index = 1; index < lead.times.length; index += 1) {
+    assert.ok(lead.times[index] > lead.times[index - 1]);
+  }
   assert.ok(lead.tangents.every((tangent) => tangent !== null));
+});
+
+test("the trail is the path the aircraft flies, so the aircraft is always on it", () => {
+  const samples = Array.from({ length: 20 }, (_, index) => reportedTurn(index));
+  const geometry = getTrailGeometry(new Map(), track([samples]), OPTIONS);
+  const lead = geometry.lead!;
+
+  for (let t = lead.times[0]; t <= lead.times.at(-1)!; t += 250) {
+    const at = pathStateAt(samples, t)!;
+    let nearest = Infinity;
+    for (let index = 1; index < lead.path.length; index += 1) {
+      const [aLng, aLat] = lead.path[index - 1];
+      const [bLng, bLat] = lead.path[index];
+      // Close enough to a chord's ends, or the chord between them.
+      for (let step = 0; step <= 20; step += 1) {
+        const u = step / 20;
+        nearest = Math.min(
+          nearest,
+          horizontalDistanceFromLngLat(
+            aLng + (bLng - aLng) * u,
+            aLat + (bLat - aLat) * u,
+            at.lng,
+            at.lat,
+          ),
+        );
+      }
+    }
+    assert.ok(nearest < 5, `${nearest.toFixed(1)} m off the trail at ${t}`);
+  }
 });
 
 test("straight flight is drawn through the samples alone, and turns are curved", () => {
   const straight = getTrailGeometry(
     new Map(),
-    track([Array.from({ length: 10 }, (_, index) => eastbound(index))]),
+    track([Array.from({ length: 20 }, (_, index) => eastbound(index))]),
     OPTIONS,
   );
   const turn = getTrailGeometry(
     new Map(),
-    track([Array.from({ length: 10 }, (_, index) => turning(index))]),
+    track([Array.from({ length: 20 }, (_, index) => turning(index))]),
+    OPTIONS,
+  );
+  const reported = getTrailGeometry(
+    new Map(),
+    track([Array.from({ length: 20 }, (_, index) => reportedTurn(index))]),
     OPTIONS,
   );
 
-  assert.equal(straight.bodies[0].path.length, 5);
-  assert.ok(turn.bodies[0].path.length > 5);
+  assert.equal(straight.bodies[0].path.length, 11);
+  assert.ok(turn.bodies[0].path.length > 11);
+  assert.ok(reported.bodies[0].path.length > 11);
 });
 
 test("separate parts stay separate lines", () => {
@@ -117,7 +181,8 @@ test("colors follow the aircraft altitude palette and fade toward the oldest end
   });
   const { path, colors } = geometry.bodies[0];
 
-  // The two-minute window starts 120 s before the newest sample.
+  // The two-minute window starts 120 s before the newest sample; the body
+  // ends 45 s before it, at sample 30, where the head takes over.
   assert.equal(path.length > 0, true);
   assert.equal(colors[0][3], 0);
   assert.equal(colors.at(-1)![3], TRAIL_ALPHA);
@@ -127,16 +192,16 @@ test("colors follow the aircraft altitude palette and fade toward the oldest end
 
   assert.deepEqual(
     colors.at(-1)!.slice(0, 3),
-    altitudeToColor(samples[34].alt).slice(0, 3),
+    altitudeToColor(samples[30].alt).slice(0, 3),
   );
   assert.deepEqual(
     geometry.lead?.colors.at(-1)!.slice(0, 3),
-    altitudeToColor(samples[38].alt).slice(0, 3),
+    altitudeToColor(samples[39].alt).slice(0, 3),
   );
 });
 
 test("a trail takes on its aircraft's tint", () => {
-  const samples = Array.from({ length: 10 }, (_, index) => eastbound(index));
+  const samples = Array.from({ length: 20 }, (_, index) => eastbound(index));
   const appearance = { category: 2 };
   const geometry = getTrailGeometry(new Map(), track([samples]), {
     ...OPTIONS,
@@ -149,7 +214,7 @@ test("a trail takes on its aircraft's tint", () => {
 });
 
 test("a trail rides at its aircraft's drawn height", () => {
-  const samples = Array.from({ length: 10 }, (_, index) => eastbound(index));
+  const samples = Array.from({ length: 20 }, (_, index) => eastbound(index));
   const geometry = getTrailGeometry(new Map(), track([samples]), {
     ...OPTIONS,
     altitudeDisplayMode: "presentation",
@@ -170,16 +235,6 @@ test("the time window cuts the trail exactly at its oldest visible moment", () =
 
   // Newest sample is index 29; one minute earlier is index 17.
   assert.ok(Math.abs(geometry.bodies[0].path[0][0] - samples[17].lng) < 1e-9);
-});
-
-test("a lone altitude glitch does not spike the trail", () => {
-  const samples = Array.from({ length: 10 }, (_, index) => eastbound(index));
-  samples[2] = { ...samples[2], alt: 0 };
-  const geometry = getTrailGeometry(new Map(), track([samples]), OPTIONS);
-
-  for (const [, , z] of geometry.bodies[0].path) {
-    assert.ok(z > 2_900);
-  }
 });
 
 test("geometry is reused until the track, altitude mode, or colours change", () => {

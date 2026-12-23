@@ -1,4 +1,4 @@
-import type maplibregl from "maplibre-gl";
+import type * as maplibregl from "maplibre-gl";
 
 export const BUILDINGS_3D_LAYER_ID = "aeris-buildings-3d";
 export const BUILDINGS_3D_SOURCE_LAYER = "building";

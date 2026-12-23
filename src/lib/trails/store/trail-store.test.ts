@@ -53,8 +53,31 @@ test("the first poll records only the observed position, with no invented histor
   store.ingestLiveFlights([flight(T0)], { now: T0 });
 
   assert.deepEqual(store.getSnapshot().trails[0].parts, [
-    [{ t: T0, lng: -122, lat: 37.5, alt: 3_000, onGround: false }],
+    [
+      {
+        t: T0,
+        lng: -122,
+        lat: 37.5,
+        alt: 3_000,
+        onGround: false,
+        speed: 220,
+        track: 90,
+        climb: 0,
+      },
+    ],
   ]);
+});
+
+test("a report within 3 s of the last one kept is skipped", () => {
+  const store = createTrailStore();
+  store.ingestLiveFlights([flight(T0)], { now: T0 });
+  store.ingestLiveFlights([flight(T0 + 500)], { now: T0 + 5_000 });
+  store.ingestLiveFlights([flight(T0 + 5_500)], { now: T0 + 10_000 });
+
+  assert.deepEqual(
+    samples(store).map((sample) => sample.t),
+    [T0, T0 + 5_500],
+  );
 });
 
 test("samples carry the provider's observation time and repeats are not appended", () => {
@@ -103,18 +126,27 @@ test("an aircraft missing for over a minute loses its trail unless it is selecte
   );
 });
 
-test("MLAT positions are eased like the map eases them", () => {
+test("MLAT positions are eased towards where the last one, flown on, puts them", () => {
   const store = createTrailStore();
   store.ingestLiveFlights(
     [flight(T0, { positionSource: "mlat", longitude: -122 })],
     { now: T0 },
   );
+  // 220 m/s east for 5 s puts it 1,100 m on; MLAT says 200 m further.
+  const metersPerLng = 111_320 * Math.cos((37.5 * Math.PI) / 180);
+  const expected = -122 + 1_100 / metersPerLng;
   store.ingestLiveFlights(
-    [flight(T0 + 5_000, { positionSource: "mlat", longitude: -121.99 })],
+    [
+      flight(T0 + 5_000, {
+        positionSource: "mlat",
+        longitude: expected + 200 / metersPerLng,
+      }),
+    ],
     { now: T0 + 5_000 },
   );
 
-  assert.ok(Math.abs(samples(store)[1].lng - (-122 + 0.01 * 0.65)) < 1e-9);
+  const eased = (samples(store)[1].lng - expected) * metersPerLng;
+  assert.ok(Math.abs(eased - 200 * 0.65) < 0.5, `${eased} m`);
 });
 
 test("history joins the live trail by time and is cleared when the selection moves", () => {
@@ -230,5 +262,111 @@ test("a gap in live samples is bridged only where the aircraft flew straight", (
   assert.deepEqual(
     trailOf(turned, "abc123")!.parts.map((part) => part.length),
     [2, 1],
+  );
+});
+
+/** Polls reports 5 s apart; each step says how far off that report is. */
+function pollWithOffsets(
+  offsets: Array<Partial<Pick<FlightState, "longitude" | "latitude">> | null>,
+) {
+  const store = createTrailStore();
+  offsets.forEach((offset, index) => {
+    const t = T0 + index * 5_000;
+    const report = flight(t);
+    store.ingestLiveFlights(
+      [
+        {
+          ...report,
+          longitude: report.longitude! + (offset?.longitude ?? 0),
+          latitude: report.latitude! + (offset?.latitude ?? 0),
+        },
+      ],
+      { now: t },
+    );
+  });
+  return samples(store).map((sample) => (sample.t - T0) / 5_000);
+}
+
+test("one false position is left out, whichever way it is off", () => {
+  const good = null;
+  for (const bad of [
+    { longitude: 0.7 }, // 60 km ahead
+    { longitude: 0.03 }, // 2.6 km ahead
+    { latitude: 0.1 }, // 11 km to the side
+    { longitude: -0.1 }, // behind
+  ]) {
+    assert.deepEqual(
+      pollWithOffsets([good, good, good, bad, good, good]),
+      [0, 1, 2, 4, 5],
+      JSON.stringify(bad),
+    );
+  }
+});
+
+test("false positions that were believed go once the trail carries on without them", () => {
+  const bad = { longitude: 0.1 };
+  assert.deepEqual(
+    pollWithOffsets([null, null, null, bad, bad, null, null, null]),
+    [0, 1, 2, 5, 6, 7],
+  );
+  // The very first report has nothing to be judged by until two disagree.
+  assert.deepEqual(pollWithOffsets([bad, null, null, null]), [1, 2, 3]);
+});
+
+test("an aircraft that really is somewhere else is moved there by three reports", () => {
+  const moved = { latitude: 0.5 };
+  const before = Array<null>(7).fill(null);
+  assert.deepEqual(
+    pollWithOffsets([...before, moved, moved]),
+    [0, 1, 2, 3, 4, 5, 6],
+  );
+  assert.deepEqual(
+    pollWithOffsets([...before, moved, moved, moved]),
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+  );
+});
+
+test("one ground report in level flight is a slip, and two are a landing", () => {
+  const onGround = (ground: number[], verticalRates: number[] = []) => {
+    const store = createTrailStore();
+    for (let index = 0; index < 7; index += 1) {
+      const t = T0 + index * 5_000;
+      const report = flight(t, {
+        onGround: ground.includes(index),
+        velocity: 60,
+        verticalRate: verticalRates[index] ?? 0,
+        longitude: -122 + index * 0.0034,
+      });
+      store.ingestLiveFlights([report], { now: t });
+    }
+    return samples(store).map((sample) => sample.onGround);
+  };
+  const flying = Array<boolean>(6).fill(false);
+  assert.deepEqual(onGround([4]), flying);
+  assert.deepEqual(onGround([6]), flying);
+  assert.deepEqual(onGround([5, 6]), [...flying.slice(1), true, true]);
+  // Sinking until it levels out over the runway, it is believed at once.
+  assert.deepEqual(onGround([6], [-3, -3, -3, -3, -3, 0]), [...flying, true]);
+});
+
+test("an aircraft reporting the wrong track is still followed", () => {
+  const store = createTrailStore();
+  for (let index = 0; index < 8; index += 1) {
+    const t = T0 + index * 5_000;
+    store.ingestLiveFlights([flight(t, { trueTrack: 270 })], { now: t });
+  }
+  const kept = samples(store).map((sample) => (sample.t - T0) / 5_000);
+  assert.deepEqual(kept.slice(-5), [3, 4, 5, 6, 7]);
+});
+
+test("a ground report in the cruise is not a landing", () => {
+  const store = createTrailStore();
+  for (let index = 0; index < 5; index += 1) {
+    const t = T0 + index * 5_000;
+    store.ingestLiveFlights([flight(t, { onGround: index === 2 })], { now: t });
+  }
+  assert.deepEqual(
+    samples(store).map((sample) => sample.alt),
+    [3_000, 3_000, 3_000, 3_000],
   );
 });

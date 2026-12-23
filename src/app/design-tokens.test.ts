@@ -96,3 +96,13 @@ test("components use design tokens instead of one-off styles", () => {
 
   assert.deepEqual(violations, []);
 });
+
+test("the stylesheet sets no text in capitals", () => {
+  // Components can't use the uppercase class (see RULES); a class in the
+  // stylesheet could still do it, as the altitude key's heading once did.
+  const css = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), "globals.css"),
+    "utf8",
+  );
+  assert.doesNotMatch(css, /text-transform:\s*uppercase/);
+});

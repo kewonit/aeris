@@ -2,6 +2,7 @@
 
 import { useState, useCallback } from "react";
 import { motion, AnimatePresence } from "motion/react";
+import { POPOVER_IN, POPOVER_OUT, chromeIn } from "@/lib/motion";
 import { Dices, Plane, ShieldAlert } from "lucide-react";
 import {
   AtcTrigger,
@@ -114,10 +115,9 @@ export function StatusBar({
       <AnimatePresence>
         {rateLimited && (
           <motion.div
-            initial={{ opacity: 0, y: 8, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.95 }}
-            transition={{ type: "spring", stiffness: 400, damping: 28 }}
+            initial={{ opacity: 0, y: 4, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1, transition: POPOVER_IN }}
+            exit={{ opacity: 0, scale: 0.98, transition: POPOVER_OUT }}
             className="flex items-center gap-2.5 rounded-full border border-border bg-background px-3.5 py-2 text-label text-warning"
             role="alert"
           >
@@ -130,16 +130,13 @@ export function StatusBar({
         )}
       </AnimatePresence>
 
-      <div className="flex flex-col-reverse items-start gap-2 sm:flex-row sm:items-center">
+      {/* Side by side from tablet width up, but stacked on a phone held
+          sideways too, where the row would run under the map credits. */}
+      <div className="flex flex-col-reverse items-start gap-2 sm:flex-row sm:items-center short:flex-col-reverse short:items-start">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{
-            type: "spring",
-            stiffness: 300,
-            damping: 24,
-            delay: 0.4,
-          }}
+          transition={chromeIn(0.1)}
           className="flex items-center gap-3 rounded-lg border px-3.5 py-2 border-border bg-background"
           aria-live="polite"
           aria-atomic="true"
@@ -188,12 +185,7 @@ export function StatusBar({
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{
-            type: "spring",
-            stiffness: 300,
-            damping: 24,
-            delay: 0.48,
-          }}
+          transition={chromeIn(0.14)}
           className="flex items-center gap-3 rounded-lg border px-3.5 py-2 border-border bg-background"
         >
           <button

@@ -20,10 +20,11 @@ const directTraceConnectSrc = Array.from(
 // adsbdb.com and hexdb.io are server-side only for route lookup via /api/routes.
 const cspHeader = `
   default-src 'self';
-  script-src 'self' 'unsafe-inline' https://www.googletagmanager.com${isDev ? " 'unsafe-eval'" : ""};
+  script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://www.googletagmanager.com${isDev ? " 'unsafe-eval'" : ""};
   style-src 'self' 'unsafe-inline';
   img-src 'self' blob: data: https: ;
   font-src 'self';
+  media-src 'self' blob:;
   connect-src 'self' data: https://opensky-network.org https://*.basemaps.cartocdn.com https://basemaps.cartocdn.com https://server.arcgisonline.com https://s3.amazonaws.com https://tile.opentopomap.org https://www.google-analytics.com https://www.googletagmanager.com https://api.github.com https://api.airplanes.live https://api.adsb.lol https://res.cloudinary.com https://api.rainviewer.com ${directTraceConnectSrc};
   worker-src 'self' blob:;
   child-src blob:;
@@ -34,12 +35,17 @@ const cspHeader = `
 `;
 
 const nextConfig: NextConfig = {
+  // Every corner of the map holds controls, so the floating dev badge would
+  // always cover one. Errors still open the full overlay.
+  devIndicators: false,
+  // Don't write an AGENTS.md into the repo when an AI agent runs `next dev`.
+  agentRules: false,
   transpilePackages: [
     "@deck.gl/core",
     "@deck.gl/layers",
     "@deck.gl/geo-layers",
     "@deck.gl/mesh-layers",
-    "@deck.gl/mapbox",
+    "@deck.gl/maplibre",
     "@deck.gl/react",
     "@loaders.gl/core",
     "@loaders.gl/gltf",

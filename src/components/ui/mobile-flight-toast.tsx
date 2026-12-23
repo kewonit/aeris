@@ -14,10 +14,12 @@ import {
   ChevronDown,
   Globe,
   Info,
+  LocateFixed,
   Navigation,
   Camera,
   ImageOff,
   Plane,
+  Radio,
 } from "lucide-react";
 import { useAircraftFreshness } from "@/hooks/use-aircraft-freshness";
 import { useAircraftPhotos } from "@/hooks/use-aircraft-photos";
@@ -66,6 +68,8 @@ type MobileFlightToastProps = {
   flight: FlightState;
   onClose: () => void;
   onToggleFpv?: (icao24: string) => void;
+  /** Follows the aircraft; the card steps aside while it does. */
+  onToggleFollow?: (icao24: string) => void;
   /** Called when a press lands on the photo or header, to drag the card. */
   onGrab?: (event: React.PointerEvent) => void;
 };
@@ -247,6 +251,7 @@ export function MobileFlightToast({
   flight,
   onClose,
   onToggleFpv,
+  onToggleFollow,
   onGrab,
 }: MobileFlightToastProps) {
   const { settings } = useSettings();
@@ -287,8 +292,8 @@ export function MobileFlightToast({
     settings.unitSystem,
     settings.showDebugData,
   ).filter((row) => !SHOWN_ABOVE_DETAILS.has(row.key));
-  const canEnterFpv =
-    flight.longitude != null && flight.latitude != null && !flight.onGround;
+  const canFollow = flight.longitude != null && flight.latitude != null;
+  const canEnterFpv = canFollow && !flight.onGround;
 
   // Airline logo fallback chain.
   const logoCandidates = airlineLogoCandidates(airline, flight.callsign);
@@ -347,7 +352,7 @@ export function MobileFlightToast({
                     alt={airline ? `${airline} logo` : "Airline logo"}
                     width={40}
                     height={40}
-                    className={`relative h-9 w-9 object-contain transition-opacity duration-200 ${
+                    className={`relative h-9 w-9 rounded-sm object-contain transition-opacity duration-200 ${
                       logoLoaded ? "opacity-100" : "opacity-0"
                     }`}
                     unoptimized
@@ -454,17 +459,17 @@ export function MobileFlightToast({
         <div className="mx-4 mb-4 grid grid-cols-4 gap-1.5 rounded-lg border border-border bg-card p-1.5">
           <MiniMetric
             icon={<ArrowUp className="h-2.5 w-2.5" />}
-            label="ALT"
+            label="Altitude"
             value={formatAltitude(flight.baroAltitude, settings.unitSystem)}
           />
           <MiniMetric
             icon={<Gauge className="h-2.5 w-2.5" />}
-            label="SPD"
+            label="Speed"
             value={formatSpeed(flight.velocity, settings.unitSystem)}
           />
           <MiniMetric
             icon={<Compass className="h-2.5 w-2.5" />}
-            label="HDG"
+            label="Heading"
             value={
               heading !== null && Number.isFinite(heading)
                 ? `${Math.round(heading)}° ${cardinal}`
@@ -473,7 +478,7 @@ export function MobileFlightToast({
           />
           <MiniMetric
             icon={<ArrowDown className="h-2.5 w-2.5" />}
-            label="V/S"
+            label="Vertical"
             value={formatVerticalSpeedValue(
               aircraftVerticalRate(flight),
               settings.unitSystem,
@@ -520,28 +525,25 @@ export function MobileFlightToast({
             {flight.squawk && (
               <MobileGroupedRow
                 icon={
-                  <span
-                    className={`text-micro font-medium leading-none ${
-                      isEmergencySquawk(flight.squawk)
-                        ? "text-danger"
-                        : "text-subtle"
+                  <Radio
+                    className={`h-3.5 w-3.5 ${
+                      isEmergencySquawk(flight.squawk) ? "text-danger" : ""
                     }`}
-                  >
-                    SQ
-                  </span>
+                  />
                 }
                 divided={Boolean(country || cardinal || position)}
               >
                 <p
-                  className={`font-mono text-small ${
+                  className={`text-small ${
                     isEmergencySquawk(flight.squawk)
                       ? "text-danger"
                       : "text-muted-foreground"
                   }`}
                 >
-                  {flight.squawk}
+                  <span className="text-subtle">Squawk </span>
+                  <span className="font-mono">{flight.squawk}</span>
                   {isEmergencySquawk(flight.squawk) && (
-                    <span className="ml-2 font-sans text-label text-danger">
+                    <span className="ml-2 text-label text-danger">
                       {squawkLabel(flight.squawk)}
                     </span>
                   )}
@@ -555,22 +557,42 @@ export function MobileFlightToast({
           <MobileDetails key={flight.icao24} rows={detailRows} />
         )}
 
-        {/* FPV button */}
-        {onToggleFpv && (
+        {/* Follow and FPV buttons */}
+        {(onToggleFollow || onToggleFpv) && (
           <div className="mx-4 mb-4 overflow-hidden rounded-lg border border-border bg-card">
-            <button
-              type="button"
-              onClick={() => onToggleFpv(flight.icao24)}
-              disabled={!canEnterFpv}
-              className="flex min-h-11 w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors active:bg-accent disabled:cursor-not-allowed disabled:opacity-30"
-            >
-              <MobileIconCell>
-                <Eye className="h-3.5 w-3.5" />
-              </MobileIconCell>
-              <span className="min-w-0 flex-1 text-small font-medium text-muted-foreground">
-                First person view
-              </span>
-            </button>
+            {onToggleFollow && (
+              <button
+                type="button"
+                onClick={() => onToggleFollow(flight.icao24)}
+                disabled={!canFollow}
+                className="flex min-h-11 w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors active:bg-accent disabled:cursor-not-allowed disabled:opacity-30"
+              >
+                <MobileIconCell>
+                  <LocateFixed className="h-3.5 w-3.5" />
+                </MobileIconCell>
+                <span className="min-w-0 flex-1 text-small font-medium text-muted-foreground">
+                  Follow aircraft
+                </span>
+              </button>
+            )}
+            {onToggleFpv && (
+              <button
+                type="button"
+                onClick={() => onToggleFpv(flight.icao24)}
+                disabled={!canEnterFpv}
+                className={cn(
+                  "flex min-h-11 w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors active:bg-accent disabled:cursor-not-allowed disabled:opacity-30",
+                  onToggleFollow && "border-t border-border",
+                )}
+              >
+                <MobileIconCell>
+                  <Eye className="h-3.5 w-3.5" />
+                </MobileIconCell>
+                <span className="min-w-0 flex-1 text-small font-medium text-muted-foreground">
+                  First person view
+                </span>
+              </button>
+            )}
           </div>
         )}
 

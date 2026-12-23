@@ -9,38 +9,33 @@ import {
   projectDisplayedAltitudeMeters,
 } from "./altitude-projection";
 
-test("presentation altitude mode is monotonic and much lighter than the old x5 projection", () => {
-  const low = projectDisplayedAltitudeMeters(500, "presentation");
-  const mid = projectDisplayedAltitudeMeters(3_000, "presentation");
-  const high = projectDisplayedAltitudeMeters(11_000, "presentation");
-
-  assert.ok(low > 500);
-  assert.ok(mid > low);
-  assert.ok(high > mid);
-  assert.ok(high < 11_000 * 5);
-});
-
-test("realistic altitude mode stays close to raw altitude", () => {
+test("presentation draws every height twice as high, realistic as it is", () => {
+  assert.equal(projectDisplayedAltitudeMeters(500, "presentation"), 1_000);
+  assert.equal(projectDisplayedAltitudeMeters(11_000, "presentation"), 22_000);
   assert.equal(projectDisplayedAltitudeMeters(2_000, "realistic"), 2_000);
 });
 
-test("presentation mode stays visually separated above realistic mode", () => {
-  const presentation = projectDisplayedAltitudeMeters(2_000, "presentation");
-  const realistic = projectDisplayedAltitudeMeters(2_000, "realistic");
-
-  assert.ok(presentation > realistic);
+test("one stretch at every height keeps a climb's shape, only steeper", () => {
+  // A 3° approach drawn in presentation reads as about 6°, at any height.
+  for (const start of [300, 3_000, 9_000]) {
+    const run = 10_000;
+    const drop = run * Math.tan((3 * Math.PI) / 180);
+    const drawnDrop =
+      projectDisplayedAltitudeMeters(start + drop, "presentation") -
+      projectDisplayedAltitudeMeters(start, "presentation");
+    const angle = (Math.atan(drawnDrop / run) * 180) / Math.PI;
+    assert.ok(Math.abs(angle - 5.99) < 0.05, `${angle}° from ${start} m`);
+  }
 });
 
-test("presentation mode gives low and mid altitudes extra lift for a taller map view", () => {
-  const low = projectDisplayedAltitudeMeters(2_000, "presentation");
-  const mid = projectDisplayedAltitudeMeters(8_000, "presentation");
-
-  assert.ok(low >= 2_900);
-  assert.ok(mid >= 10_500);
+test("an aircraft comes down onto the map, with no floor to drop from", () => {
+  assert.equal(projectDisplayedAltitudeMeters(10, "presentation"), 20);
+  assert.equal(projectDisplayedAltitudeMeters(0, "presentation"), 0);
+  assert.equal(projectDisplayedAltitudeMeters(-50, "presentation"), 0);
 });
 
 test("drawn heights come from altitude alone, as at the default view", () => {
-  assert.equal(aircraftElevationMeters(11_000, "presentation"), 50_400);
+  assert.equal(aircraftElevationMeters(11_000, "presentation"), 22_000);
   assert.equal(aircraftElevationMeters(2_000, "realistic"), 2_000);
   assert.equal(aircraftElevationMeters(null, "presentation"), 0);
 });

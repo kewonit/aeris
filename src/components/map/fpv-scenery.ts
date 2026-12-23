@@ -1,4 +1,8 @@
-import type maplibregl from "maplibre-gl";
+import type * as maplibregl from "maplibre-gl";
+
+/** A paint property's name and value, as Map.setPaintProperty takes them. */
+type PaintName = Parameters<maplibregl.Map["setPaintProperty"]>[1];
+type PaintValue = Parameters<maplibregl.Map["setPaintProperty"]>[2];
 
 /**
  * Runway and taxiway colours while following an aircraft. Dark styles draw
@@ -62,13 +66,15 @@ export function highlightAeroways(
       continue;
     }
     const kind = /runway/.test(layer.id) ? "runway" : "taxiway";
-    const paint: [string, unknown][] = [
-      [`${layer.type}-color`, AEROWAY_COLORS[theme][kind]],
-      [`${layer.type}-opacity`, AEROWAY_OPACITY],
+    const paint: [PaintName, PaintValue][] = [
+      [`${layer.type}-color` as PaintName, AEROWAY_COLORS[theme][kind]],
+      [`${layer.type}-opacity` as PaintName, AEROWAY_OPACITY],
     ];
     if (layer.type === "line") {
       const width = groundWidth(AEROWAY_WIDTH_METERS[kind], latitude);
-      paint.push(["line-width", width]);
+      // An exponential zoom expression, which the inferred array type
+      // can't express.
+      paint.push(["line-width", width as PaintValue]);
     }
     for (const [property, value] of paint) {
       const previous = map.getPaintProperty(layer.id, property);

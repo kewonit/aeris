@@ -8,6 +8,7 @@ import {
   useEffect,
   useRef,
   useSyncExternalStore,
+  useMemo,
   type ReactNode,
 } from "react";
 
@@ -103,6 +104,20 @@ export function trailCeilingMeters(settings: Settings): number | null {
   return settings.hideHighTrails
     ? settings.trailCeilingFt * METERS_PER_FOOT
     : null;
+}
+
+/** The flight layers' props that come straight from settings. */
+export function flightLayerSettings(settings: Settings) {
+  return {
+    showTrails: settings.showTrails,
+    trailThickness: settings.trailThickness,
+    trailMinutes: settings.trailMinutes,
+    trailCeilingMeters: trailCeilingMeters(settings),
+    showShadows: settings.showShadows,
+    showAltitudeColors: settings.showAltitudeColors,
+    altitudeDisplayMode: settings.altitudeDisplayMode,
+    globeMode: settings.globeMode,
+  };
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -305,7 +320,21 @@ export function useSettings() {
   return ctx;
 }
 
-export function SettingsProvider({ children }: { children: ReactNode }) {
+export function SettingsProvider({
+  children,
+  overrides,
+  pageDefaults,
+}: {
+  children: ReactNode;
+  /** Settings a page fixes for itself, over the visitor's saved ones. Keep it stable. */
+  overrides?: Partial<Settings>;
+  /**
+   * Settings a page starts with instead of the visitor's saved ones, which
+   * the visitor can still change there. Those changes last the visit and
+   * aren't saved, so they don't carry over to other pages. Keep it stable.
+   */
+  pageDefaults?: Partial<Settings>;
+}) {
   const hydrated = useSyncExternalStore(
     subscribeNoop,
     getSettingsSnapshot,
@@ -313,7 +342,17 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   );
 
   const [override, setOverride] = useState<Settings | undefined>();
-  const settings = override ?? hydrated;
+  const [page, setPage] = useState<Partial<Settings> | undefined>(pageDefaults);
+  const saved = override ?? hydrated;
+  const settings = useMemo(
+    () =>
+      overrides || page ? { ...saved, ...page, ...overrides } : saved,
+    [saved, page, overrides],
+  );
+  const pageKeys = useMemo(
+    () => new Set(Object.keys(pageDefaults ?? {})),
+    [pageDefaults],
+  );
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -330,17 +369,22 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   const update = useCallback(
     <K extends keyof Settings>(key: K, value: Settings[K]) => {
+      if (pageKeys.has(key)) {
+        setPage((prev) => ({ ...prev, [key]: value }));
+        return;
+      }
       setOverride((prev) => {
         const base = prev ?? getSettingsSnapshot();
         return normalizeSettings({ ...base, [key]: value });
       });
     },
-    [],
+    [pageKeys],
   );
 
   const reset = useCallback(() => {
     setOverride({ ...DEFAULT_SETTINGS });
-  }, []);
+    setPage(pageDefaults);
+  }, [pageDefaults]);
 
   return (
     <SettingsContext.Provider value={{ settings, update, reset }}>

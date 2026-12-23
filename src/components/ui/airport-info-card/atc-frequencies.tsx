@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback } from "react";
+import Link from "next/link";
 import { Radio } from "lucide-react";
 import type { AtcFeed } from "@/lib/atc-types";
 import type { UseAtcStreamReturn } from "@/hooks/use-atc-stream";
@@ -8,9 +9,11 @@ import type { UseAtcStreamReturn } from "@/hooks/use-atc-stream";
 type Props = {
   feeds: AtcFeed[];
   atc?: UseAtcStreamReturn;
+  /** The airport's page on the Live ATC radio, when it has one. */
+  towerHref?: string;
 };
 
-export function AtcFrequencies({ feeds, atc }: Props) {
+export function AtcFrequencies({ feeds, atc, towerHref }: Props) {
   const handleClick = useCallback(
     (feed: AtcFeed) => {
       if (!atc) return;
@@ -27,10 +30,20 @@ export function AtcFrequencies({ feeds, atc }: Props) {
 
   return (
     <section aria-label="ATC frequencies">
-      <p className="flex items-center gap-1.5 text-label text-subtle">
-        <Radio className="size-3" aria-hidden="true" />
-        Live ATC
-      </p>
+      <div className="flex items-center justify-between gap-2">
+        <p className="flex items-center gap-1.5 text-label text-subtle">
+          <Radio className="size-3" aria-hidden="true" />
+          Live ATC
+        </p>
+        {towerHref && (
+          <Link
+            href={towerHref}
+            className="text-label text-muted-foreground transition-colors hover:text-foreground"
+          >
+            Open the radio
+          </Link>
+        )}
+      </div>
       <div className="-mx-2 mt-1">
         {feeds.map((feed) => (
           <FeedRow

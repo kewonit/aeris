@@ -165,6 +165,8 @@ export type TrackWaypoint = {
   longitude: number | null;
   baroAltitude: number | null;
   trueTrack: number | null;
+  /** Ground speed in metres per second, where the source reports one. */
+  velocity?: number | null;
   onGround: boolean;
 };
 

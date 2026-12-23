@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Image from "next/image";
 import { motion, AnimatePresence } from "motion/react";
+import { POPOVER_IN, POPOVER_OUT } from "@/lib/motion";
 import { Check } from "lucide-react";
 import { MAP_STYLES, type MapStyle } from "@/lib/map-styles";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -17,12 +18,11 @@ export function StyleContent({
   return (
     <ScrollArea className="h-full">
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3 p-4 sm:p-5 pt-2">
-        {MAP_STYLES.map((style, i) => (
+        {MAP_STYLES.map((style) => (
           <StyleTile
             key={style.id}
             style={style}
             isActive={style.id === activeStyle.id}
-            index={i}
             onSelect={() => onSelect(style)}
           />
         ))}
@@ -40,28 +40,25 @@ export function StyleContent({
 function StyleTile({
   style,
   isActive,
-  index,
   onSelect,
 }: {
   style: MapStyle;
   isActive: boolean;
-  index: number;
   onSelect: () => void;
 }) {
   const [imgLoaded, setImgLoaded] = useState(false);
 
   return (
-    <motion.button
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: 0.04 * index, duration: 0.25, ease: "easeOut" }}
+    // No entrance of its own: the panel fades in with the cards in place.
+    <button
+      type="button"
       onClick={onSelect}
       aria-pressed={isActive}
       aria-label={`${style.name} map style`}
-      className="group relative flex flex-col gap-2 text-left"
+      className="aeris-press group relative flex flex-col gap-2 text-left"
     >
       <div
-        className={`relative aspect-16/10 w-full overflow-hidden rounded-lg transition-all duration-200 ${
+        className={`relative aspect-16/10 w-full overflow-hidden rounded-lg transition-shadow duration-150 ${
           isActive
             ? "ring-2 ring-primary/50 ring-offset-2 ring-offset-background/80 shadow-lift"
             : "ring-1 ring-border group-hover:ring-border"
@@ -78,7 +75,7 @@ function StyleTile({
           unoptimized
           onLoad={() => setImgLoaded(true)}
           onError={() => setImgLoaded(true)}
-          className={`object-cover transition-all duration-500 group-hover:scale-105 ${
+          className={`object-cover transition-[opacity,scale] duration-300 group-hover:scale-102 ${
             imgLoaded ? "opacity-100" : "opacity-0"
           }`}
           draggable={false}
@@ -88,14 +85,9 @@ function StyleTile({
         <AnimatePresence>
           {isActive && (
             <motion.div
-              initial={{ scale: 0, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0, opacity: 0 }}
-              transition={{
-                type: "spring",
-                stiffness: 500,
-                damping: 28,
-              }}
+              initial={{ scale: 0.8, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1, transition: POPOVER_IN }}
+              exit={{ scale: 0.9, opacity: 0, transition: POPOVER_OUT }}
               className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-foreground shadow-lift shadow-background/30"
             >
               <Check className="h-3 w-3 text-background" strokeWidth={3} />
@@ -118,6 +110,6 @@ function StyleTile({
           <span className="h-0.5 w-0.5 rounded-full bg-border" />
         )}
       </div>
-    </motion.button>
+    </button>
   );
 }

@@ -5,6 +5,7 @@ import type { FlightState, FlightTrack } from "@/lib/opensky";
 
 import type { TrailSample } from "../types";
 import {
+  buildParts,
   MAX_PART_GAP_MS,
   mergeHistoryAndLive,
   sampleFromFlight,
@@ -67,10 +68,40 @@ test("provider tracks in Unix seconds become millisecond samples in time order",
     ],
   };
 
+  // The track's direction comes with each sample, to shape the curve.
+  const motion = { speed: null, track: 90, climb: null };
   assert.deepEqual(trackToSamples(track), [
-    { t: 1_700_000_000_000, lng: -122.4, lat: 37.6, alt: 0, onGround: true },
-    { t: 1_700_000_060_000, lng: -122.3, lat: 37.6, alt: 900, onGround: false },
+    { t: 1_700_000_000_000, lng: -122.4, lat: 37.6, alt: 0, onGround: true, ...motion },
+    { t: 1_700_000_060_000, lng: -122.3, lat: 37.6, alt: 900, onGround: false, ...motion },
   ]);
+});
+
+test("a trace's ground speed comes with its samples", () => {
+  const [sample] = trackToSamples({
+    icao24: "abc123",
+    startTime: 1_700_000_000,
+    endTime: 1_700_000_000,
+    callsign: null,
+    path: [{ ...waypoint(1_700_000_000, 37.6, -122.4, 900, false), velocity: 120 }],
+  });
+
+  assert.equal(sample.speed, 120);
+  assert.equal(sample.track, 90);
+});
+
+test("a lone altitude glitch is smoothed out of its part, and gaps filled", () => {
+  const samples = Array.from({ length: 6 }, (_, index) => eastbound(index));
+  samples[2] = { ...samples[2], alt: 0 };
+  samples[4] = { ...samples[4], alt: null };
+
+  const [part] = splitIntoParts(samples);
+
+  assert.deepEqual(
+    part.map((sample) => sample.alt),
+    [3_000, 3_000, 3_000, 3_000, 3_000, 3_000],
+  );
+  // Samples that needed no change are the same objects.
+  assert.equal(part[0], samples[0]);
 });
 
 test("a long gap in reception starts a new part instead of a straight line across it", () => {
@@ -335,4 +366,199 @@ test("history filling a live gap meets the live trail at both ends", () => {
   assert.equal(merged.length, 8);
   assert.equal(feet[1], 3200);
   assert.equal(feet[6], 2800);
+});
+
+/** The heights drawn for samples 5 s apart reading `alts`. */
+function drawnHeights(
+  alts: Array<number | null>,
+  overrides: Partial<TrailSample> = {},
+): Array<number | null> {
+  const parts = splitIntoParts(
+    alts.map((alt, index) => eastbound(index, { ...overrides, alt })),
+  );
+  assert.equal(parts.length, 1);
+  return parts[0].map((sample) => sample.alt);
+}
+
+test("a trail that starts with several bad heights starts at the real one", () => {
+  // Two garbage readings, then the light aircraft's own: drawn as they
+  // are, a line from the sky straight down to it.
+  assert.deepEqual(
+    drawnHeights([11_900, 11_900, 400, 400, 410, 420], { speed: 60 }),
+    [400, 400, 400, 400, 410, 420],
+  );
+  // One is enough, and so is a trail with nothing else to go by yet.
+  assert.deepEqual(drawnHeights([11_900, 400, 400, 400]), [400, 400, 400, 400]);
+  assert.deepEqual(drawnHeights([11_900, 400]), [400, 400]);
+});
+
+test("a run of bad heights is bridged from the good ones either side", () => {
+  assert.deepEqual(
+    drawnHeights([400, 400, 400, 9_000, 9_010, 9_000, 440, 440, 440]),
+    [400, 400, 400, 410, 420, 430, 440, 440, 440],
+  );
+  // At the newest end the last good height is held.
+  assert.deepEqual(
+    drawnHeights([400, 400, 400, 9_000, 9_000]),
+    [400, 400, 400, 400, 400],
+  );
+});
+
+test("bad heights that never agree with each other are all dropped", () => {
+  assert.deepEqual(
+    drawnHeights([12_000, 400, 6_000, 400, 9_000, 3_000, 400, 400]),
+    [400, 400, 400, 400, 400, 400, 400, 400],
+  );
+});
+
+test("steep climbs and descents aircraft really fly are kept", () => {
+  // A jump plane coming down at 10,000 ft a minute.
+  const descent = Array.from({ length: 12 }, (_, index) => 4_000 - index * 254);
+  assert.deepEqual(drawnHeights(descent, { speed: 80 }), descent);
+  // A fighter going up at 30,000 ft a minute, as it reports.
+  const climb = Array.from({ length: 12 }, (_, index) => 500 + index * 762);
+  assert.deepEqual(drawnHeights(climb, { speed: 200, climb: 152 }), climb);
+});
+
+test("unknown heights are filled evenly rather than stepped to at the end", () => {
+  assert.deepEqual(
+    drawnHeights([3_000, null, null, null, 2_800]),
+    [3_000, 2_950, 2_900, 2_850, 2_800],
+  );
+  assert.deepEqual(drawnHeights([null, null, 900, null]), [900, 900, 900, 900]);
+  assert.deepEqual(drawnHeights([null, null]), [null, null]);
+});
+
+test("no line is drawn from the ground up to a field far above sea level", () => {
+  // Leaving an airfield 1,550 m up: the ground is drawn at 0.
+  const samples = [
+    eastbound(0, { alt: 0, onGround: true }),
+    eastbound(1, { alt: 0, onGround: true }),
+    eastbound(2, { alt: 1_560 }),
+    eastbound(3, { alt: 1_600 }),
+  ];
+  assert.deepEqual(splitIntoParts(samples), [
+    samples.slice(0, 2),
+    samples.slice(2),
+  ]);
+  // And the readings in the air are not taken for bad ones.
+  const landing = [...samples.slice(2), ...samples.slice(0, 2)].map(
+    (sample, index) => ({ ...sample, ...pick(eastbound(index)) }),
+  );
+  assert.deepEqual(splitIntoParts(landing), [
+    landing.slice(0, 2),
+    landing.slice(2),
+  ]);
+});
+
+/** Where and when a sample is, without its height. */
+function pick({ t, lng, lat }: TrailSample) {
+  return { t, lng, lat };
+}
+
+test("a take-off near sea level stays joined to its runway", () => {
+  const samples = [
+    eastbound(0, { alt: 0, onGround: true }),
+    eastbound(1, { alt: 60 }),
+    eastbound(2, { alt: 140 }),
+  ];
+  assert.deepEqual(splitIntoParts(samples), [samples]);
+});
+
+test("history is not bent up to a bad live height", () => {
+  const history = Array.from({ length: 30 }, (_, index) =>
+    eastbound(index, { alt: 400 }),
+  );
+  const live = [
+    eastbound(30, { alt: 11_900 }),
+    eastbound(31, { alt: 11_900 }),
+    eastbound(32, { alt: 400 }),
+    eastbound(33, { alt: 400 }),
+  ];
+
+  const [part] = splitIntoParts(mergeHistoryAndLive(history, live));
+  assert.equal(part.length, 34);
+  assert.ok(part.every((sample) => sample.alt === 400));
+});
+
+test("a light aircraft with a failing altitude encoder keeps its real height", () => {
+  // As a Cessna reported near San Francisco: height in feet, climb in feet
+  // a minute, each garbled by the same fault, at a steady 90 knots.
+  const reports: Array<[seconds: number, feet: number, climb: number]> = [
+    [0, 49_000, -70_888],
+    [60, 37_175, 41_852],
+    [120, 5_300, 64],
+    [126, 5_300, 0],
+  ];
+  const samples = reports.map(
+    ([seconds, feet, climb]) =>
+      sampleFromFlight({
+        longitude: -121.72 + seconds * 0.0002,
+        latitude: 37.54 + seconds * 0.0003,
+        baroAltitude: feet * FT,
+        velocity: 45,
+        trueTrack: 20,
+        verticalRate: (climb * FT) / 60,
+        geomRate: 1,
+        onGround: false,
+        provenance: { observationTime: 1_000_000 + seconds * 1_000 },
+      } as FlightState)!,
+  );
+
+  // A climb it could not fly gives way to the one measured by GPS.
+  assert.deepEqual(samples.slice(0, 2).map((sample) => sample.climb), [1, 1]);
+  const [part] = splitIntoParts(samples);
+  assert.deepEqual(
+    part.map((sample) => Math.round(sample.alt! / FT)),
+    [5_300, 5_300, 5_300, 5_300],
+  );
+});
+
+test("the newest heights are believed once four in a row agree", () => {
+  // Twelve false readings from the first, then the aircraft's own.
+  const reports = (good: number) =>
+    [...Array<number>(12).fill(11_900), ...Array<number>(good).fill(400)].map(
+      (alt, index) => eastbound(index, { alt }),
+    );
+  const newestAltitude = (good: number) =>
+    splitIntoParts(reports(good)).at(-1)!.at(-1)!.alt;
+  assert.equal(newestAltitude(3), 11_900);
+  assert.equal(newestAltitude(4), 400);
+
+  // Which run is false is not known yet, so both are drawn, with no line
+  // between them; once the newer is as long, the older one goes.
+  const both = splitIntoParts(reports(4));
+  assert.deepEqual(both.map((part) => part.length), [12, 4]);
+  assert.ok(both[0].every((sample) => sample.alt === 11_900));
+  const [settled, ...rest] = splitIntoParts(reports(12));
+  assert.equal(rest.length, 0);
+  assert.ok(settled.every((sample) => sample.alt === 400));
+});
+
+test("an aircraft flies on down to a high runway, where no line is drawn", () => {
+  const air = [0, 1, 2].map((index) => eastbound(index, { alt: 1_700 - index * 15 }));
+  const ground = [3, 4].map((index) => eastbound(index, { alt: 0, onGround: true }));
+  const landing = buildParts([...air, ...ground]);
+  assert.deepEqual(landing.parts, [air, ground]);
+  assert.deepEqual(landing.flown, [...air, ...ground]);
+
+  // Taking off, it starts again in the air: there is no way up to fly.
+  const away = [5, 6].map((index) => eastbound(index, { alt: 1_720 }));
+  const takeoff = buildParts([...air, ...ground, ...away]);
+  assert.deepEqual(takeoff.parts, [air, ground, away]);
+  assert.equal(takeoff.flown, undefined);
+});
+
+test("a false run has to outlast a trail long watched", () => {
+  const newestAltitude = (good: number, bad: number) =>
+    splitIntoParts(
+      [...Array<number>(good).fill(3_000), ...Array<number>(bad).fill(9_000)].map(
+        (alt, index) => eastbound(index, { alt }),
+      ),
+    ).at(-1)!.at(-1)!.alt;
+  assert.equal(newestAltitude(24, 7), 3_000);
+  assert.equal(newestAltitude(24, 8), 9_000);
+  // About a minute is enough, however long the trail.
+  assert.equal(newestAltitude(100, 11), 3_000);
+  assert.equal(newestAltitude(100, 12), 9_000);
 });

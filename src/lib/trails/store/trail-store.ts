@@ -6,13 +6,14 @@ import { findTakeoff } from "@/lib/takeoff";
 
 import {
   angleBetween,
+  buildParts,
   isContinuous,
   mergeHistoryAndLive,
   offsetMeters,
   sampleFromFlight,
-  splitIntoParts,
   trackToSamples,
 } from "../geometry/trail-parts";
+import { flyStraight } from "../geometry/flight-path";
 import type {
   TrailHistoryState,
   TrailOutcome,
@@ -20,6 +21,7 @@ import type {
   TrailSample,
   TrailTrack,
 } from "../types";
+import { judgeReport, reportNoiseMeters } from "./report-filter";
 
 /** Live samples kept per aircraft; the longest trail setting. */
 const LIVE_WINDOW_MS = 30 * 60_000;
@@ -29,17 +31,18 @@ const STALE_AIRCRAFT_MS = 60_000;
 const LIVE_GAP_MS = 90_000;
 /** A line across a gap is drawn only if it runs within this of the track. */
 const STRAIGHT_ACROSS_GAP_RAD = (30 * Math.PI) / 180;
-/** A step this soon after the last can be judged against the track... */
-const BACKWARD_CHECK_MS = 20_000;
-/** ...for an aircraft this fast, which cannot hover or turn on the spot... */
-const BACKWARD_CHECK_MIN_SPEED_MPS = 30;
-/** ...and a step this far off its track is behind it. */
-const BACKWARD_RAD = (120 * Math.PI) / 180;
 
 type Listener = () => void;
 
+/** The signed change in longitude from `from` to `to`, the short way. */
+function lngOffset(from: number, to: number): number {
+  return ((((to - from) % 360) + 540) % 360) - 180;
+}
+
 type Entry = {
   live: TrailSample[];
+  /** Reports that did not follow from the last, until the next settles them. */
+  doubted: TrailSample[];
   history: TrailSample[];
   /** Local time the feed last included this aircraft. */
   lastSeenAt: number;
@@ -52,50 +55,22 @@ export type TrailStoreSnapshot = {
   history: TrailHistoryState;
 };
 
-function trackDirection(flight: FlightState): [number, number] | null {
-  const track = flight.trueTrack;
-  if (track == null || !Number.isFinite(track)) return null;
-  const radians = (track * Math.PI) / 180;
+function trackDirection(sample: TrailSample): [number, number] | null {
+  if (sample.track == null) return null;
+  const radians = (sample.track * Math.PI) / 180;
   return [Math.sin(radians), Math.cos(radians)];
-}
-
-/**
- * Whether a position lies behind a fast airborne aircraft seconds after
- * the last one. No aircraft turns that far that quickly, so it is a stale
- * position, often relayed by another receiver.
- */
-function isBackwardStep(
-  last: TrailSample,
-  sample: TrailSample,
-  flight: FlightState,
-): boolean {
-  const direction = trackDirection(flight);
-  const speed = flight.velocity ?? 0;
-  if (
-    !direction ||
-    flight.onGround ||
-    !(speed >= BACKWARD_CHECK_MIN_SPEED_MPS) ||
-    sample.t - last.t > BACKWARD_CHECK_MS
-  ) {
-    return false;
-  }
-  return angleBetween(offsetMeters(last, sample), direction) > BACKWARD_RAD;
 }
 
 /**
  * Whether the aircraft turned while no live samples arrived, so a straight
  * line across the gap would leave its track or the trail before the gap.
  */
-function turnedDuringGap(
-  live: TrailSample[],
-  sample: TrailSample,
-  flight: FlightState,
-): boolean {
+function turnedDuringGap(live: TrailSample[], sample: TrailSample): boolean {
   const last = live[live.length - 1];
   const before = live[live.length - 2];
   const chord = offsetMeters(last, sample);
   const directions = [
-    trackDirection(flight),
+    trackDirection(sample),
     before ? offsetMeters(before, last) : null,
   ].filter((direction) => direction != null);
   return (
@@ -104,6 +79,36 @@ function turnedDuringGap(
       (direction) => angleBetween(chord, direction) > STRAIGHT_ACROSS_GAP_RAD,
     )
   );
+}
+
+/** Adds a sample to the live ones, marking a gap and steadying MLAT. */
+function addSample(
+  live: TrailSample[],
+  sample: TrailSample,
+  mlat: boolean,
+): void {
+  const last = live[live.length - 1];
+  if (
+    last &&
+    sample.t - last.t > LIVE_GAP_MS &&
+    turnedDuringGap(live, sample)
+  ) {
+    sample.afterGap = true;
+  }
+
+  // MLAT positions scatter by 100 m or more. Each is blended with where
+  // the last one, flown on at its speed and track, puts the aircraft now,
+  // which steadies it without dragging it behind.
+  if (last && mlat && isContinuous(last, sample)) {
+    const expected = flyStraight(last, sample.t - last.t);
+    sample.lng = lngOffset(
+      0,
+      expected.lng + lngOffset(expected.lng, sample.lng) * MLAT_POSITION_ALPHA,
+    );
+    sample.lat =
+      expected.lat + (sample.lat - expected.lat) * MLAT_POSITION_ALPHA;
+  }
+  live.push(sample);
 }
 
 function createHistoryState(): TrailHistoryState {
@@ -131,6 +136,7 @@ export function createTrailStore() {
     if (!entry) {
       entry = {
         live: [],
+        doubted: [],
         history: [],
         lastSeenAt: now,
         track: null,
@@ -146,7 +152,7 @@ export function createTrailStore() {
       revision += 1;
       entry.track = {
         icao24,
-        parts: splitIntoParts(mergeHistoryAndLive(entry.history, entry.live)),
+        ...buildParts(mergeHistoryAndLive(entry.history, entry.live)),
         revision,
         hasHistory: entry.history.length > 0,
       };
@@ -196,35 +202,19 @@ export function createTrailStore() {
       const entry = getEntry(flight.icao24.trim().toLowerCase(), now);
       entry.lastSeenAt = now;
 
-      const last = entry.live[entry.live.length - 1];
-      if (
-        last &&
-        (sample.t <= last.t ||
-          (sample.lng === last.lng && sample.lat === last.lat) ||
-          isBackwardStep(last, sample, flight))
-      ) {
-        continue;
-      }
-      if (
-        last &&
-        sample.t - last.t > LIVE_GAP_MS &&
-        turnedDuringGap(entry.live, sample, flight)
-      ) {
-        sample.afterGap = true;
+      const verdict = judgeReport(
+        entry.live,
+        entry.doubted,
+        sample,
+        reportNoiseMeters(flight),
+      );
+      entry.doubted = verdict.doubted;
+      if (verdict.add.length === 0) continue;
+      entry.live.length = verdict.keep;
+      for (const added of verdict.add) {
+        addSample(entry.live, added, flight.positionSource === "mlat");
       }
 
-      // The map eases MLAT positions to hide their noise, so the trail
-      // eases them the same way to stay attached to the aircraft.
-      if (
-        last &&
-        flight.positionSource === "mlat" &&
-        isContinuous(last, sample)
-      ) {
-        sample.lng = last.lng + (sample.lng - last.lng) * MLAT_POSITION_ALPHA;
-        sample.lat = last.lat + (sample.lat - last.lat) * MLAT_POSITION_ALPHA;
-      }
-
-      entry.live.push(sample);
       const cutoff = sample.t - LIVE_WINDOW_MS;
       let expired = 0;
       while (

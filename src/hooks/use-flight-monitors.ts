@@ -9,11 +9,7 @@ import {
   GITHUB_REPO_API,
 } from "@/components/flight-tracker-utils";
 import type { City } from "@/lib/cities";
-
-/** Below about 30 kt a landed aircraft is taxiing, and FPV ends. */
-const FPV_TAXI_SPEED_MPS = 15;
-/** FPV ends this long after touchdown even if the aircraft is still rolling. */
-const FPV_MAX_ROLLOUT_MS = 45_000;
+import { landingHasPlayedOut } from "@/lib/fpv-landing";
 
 // ── Types ──────────────────────────────────────────────────────────────
 
@@ -21,6 +17,11 @@ export interface UseFlightMonitorsOptions {
   pendingFpvRef: React.MutableRefObject<string | null>;
   fpvIcao24: string | null;
   fpvFlight: FlightState | null;
+  /** The first person aircraft as drawn, some seconds behind its reports. */
+  fpvDrawnRef: React.RefObject<{
+    onGround: boolean;
+    speed: number | null;
+  } | null>;
   followIcao24: string | null;
   followFlight: FlightState | null;
   selectedIcao24: string | null;
@@ -50,6 +51,7 @@ export function useFlightMonitors(
     pendingFpvRef,
     fpvIcao24,
     fpvFlight,
+    fpvDrawnRef,
     followIcao24,
     followFlight,
     selectedIcao24,
@@ -165,14 +167,15 @@ export function useFlightMonitors(
     if (fpvFlight) {
       fpvMissCountRef.current = 0;
       if (fpvFlight.onGround) {
-        // The landing roll plays out; FPV ends once the aircraft is down to
-        // taxiing speed, or has been on the ground a while.
+        // The landing roll plays out first.
         const now = Date.now();
         fpvGroundSinceRef.current ??= now;
-        const slowed = (fpvFlight.velocity ?? 0) < FPV_TAXI_SPEED_MPS;
-        if (slowed || now - fpvGroundSinceRef.current > FPV_MAX_ROLLOUT_MS) {
-          ended = "landed";
-        }
+        const landed = landingHasPlayedOut({
+          drawn: fpvDrawnRef.current,
+          reportedSpeed: fpvFlight.velocity,
+          groundMs: now - fpvGroundSinceRef.current,
+        });
+        if (landed) ended = "landed";
       } else {
         fpvGroundSinceRef.current = null;
       }
@@ -190,7 +193,14 @@ export function useFlightMonitors(
     const how = ended;
     const timer = setTimeout(() => endFpv(how), 0);
     return () => clearTimeout(timer);
-  }, [fpvIcao24, fpvFlight, rateLimited, displayFlights, endFpv]);
+  }, [
+    fpvIcao24,
+    fpvFlight,
+    fpvDrawnRef,
+    rateLimited,
+    displayFlights,
+    endFpv,
+  ]);
 
   // ── Follow miss counting ─────────────────────────────────────────
 
