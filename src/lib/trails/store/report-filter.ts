@@ -15,7 +15,8 @@ import type { TrailSample } from "../types";
  *
  * A report that does not follow from the last one kept is held back until
  * the next. If that one follows from the trail, the odd one was false; if
- * it follows from the odd one, the two outvote what came before them.
+ * it follows from the odd one, the two outvote what came before them. A
+ * trail already established takes a third.
  */
 
 /**
@@ -34,8 +35,6 @@ const POSITION_NOISE_METERS = 300;
 const ESTIMATED_POSITION_NOISE_METERS = 1_000;
 /** ...and this share of the distance flown, for turns and changes of speed. */
 const MOVE_TOLERANCE_SHARE = 0.25;
-/** Nothing on the ground goes this fast, so its ground report is false. */
-const MAX_GROUND_SPEED_MPS = 110;
 /**
  * Longer than this after the last report kept, the aircraft may have done
  * anything, and one report is enough.
@@ -45,6 +44,13 @@ const DOUBT_MS = 20_000;
 const BACKWARD_CHECK_MIN_SPEED_MPS = 30;
 /** ...and one this far off its track is behind it. */
 const BACKWARD_RAD = (120 * Math.PI) / 180;
+/** No aircraft lands faster than this, or without sinking first. */
+const MAX_LANDING_SPEED_MPS = 110;
+const LANDING_CLIMB_MPS = -1;
+/** It levels out over the runway, so more than its last report is looked at. */
+const APPROACH_SAMPLES = 4;
+/** A trail this long is established. */
+const ESTABLISHED_SAMPLES = 4;
 /** The newest reports kept that later ones can still show to be false... */
 const MAX_DISPROVED_REPORTS = 4;
 /** ...if the trail before them is no older than this. */
@@ -84,6 +90,23 @@ function isBehind(last: TrailSample, sample: TrailSample): boolean {
 }
 
 /**
+ * Whether a ground report comes from an aircraft that was coming in to
+ * land: slow, and sinking in one of its last reports, or not saying. It is
+ * believed at once, or the aircraft would fly on past its touchdown.
+ */
+function isLanding(live: readonly TrailSample[], sample: TrailSample): boolean {
+  const last = live[live.length - 1];
+  return (
+    sample.onGround &&
+    isContinuous(last, sample) &&
+    Math.max(last.speed ?? 0, sample.speed ?? 0) <= MAX_LANDING_SPEED_MPS &&
+    live
+      .slice(-APPROACH_SAMPLES)
+      .some(({ climb }) => climb == null || climb <= LANDING_CLIMB_MPS)
+  );
+}
+
+/**
  * Whether a report follows from an earlier one: the move between them is
  * about what their speeds and tracks say, or, for an aircraft reporting
  * those wrongly, what its move up to then was.
@@ -95,10 +118,10 @@ function followsFrom(
   before?: TrailSample,
 ): boolean {
   if (!isContinuous(from, to)) return false;
-  if (from.onGround !== to.onGround) {
-    return Math.max(from.speed ?? 0, to.speed ?? 0) <= MAX_GROUND_SPEED_MPS;
-  }
-  if (to.onGround) return true;
+  // An aircraft in the air reported on the ground has landed, or its
+  // transponder slipped once, which the next report tells.
+  if (to.onGround) return from.onGround;
+  if (from.onGround) return true;
   const start = velocityOf(from);
   const end = velocityOf(to);
   if (!start || !end) return true;
@@ -157,7 +180,7 @@ export function judgeReport(
 
   const follows = (from: TrailSample, to: TrailSample, before?: TrailSample) =>
     followsFrom(from, to, noiseMeters, before);
-  if (follows(last, sample, live[count - 2])) {
+  if (follows(last, sample, live[count - 2]) || isLanding(live, sample)) {
     return { keep: count, add: [sample], doubted: [] };
   }
 
@@ -169,13 +192,16 @@ export function judgeReport(
       : [sample];
   const elapsed = sample.t - last.t;
   const waited = elapsed > DOUBT_MS;
-  if (agreeing.length < 2) {
+  // A landing breaks no trail, so the second ground report settles it.
+  const needed =
+    count >= ESTABLISHED_SAMPLES && !agreeing[0].onGround ? 3 : 2;
+  if (agreeing.length < needed) {
     return waited && (isContinuous(last, sample) || elapsed > MAX_PART_GAP_MS)
       ? { keep: count, add: agreeing, doubted: [] }
       : wait(agreeing);
   }
 
-  // Two reports agree with each other and not with the last one kept. If
+  // These agree with each other and not with the last report kept. If
   // they carry on from the trail before it, what came between was false.
   const first = agreeing[0];
   for (

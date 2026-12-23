@@ -313,12 +313,40 @@ test("false positions that were believed go once the trail carries on without th
   assert.deepEqual(pollWithOffsets([bad, null, null, null]), [1, 2, 3]);
 });
 
-test("an aircraft that really is somewhere else is moved there by two reports", () => {
+test("an aircraft that really is somewhere else is moved there by three reports", () => {
   const moved = { latitude: 0.5 };
+  const before = Array<null>(7).fill(null);
   assert.deepEqual(
-    pollWithOffsets([null, null, null, null, null, null, null, moved, moved]),
-    [0, 1, 2, 3, 4, 5, 6, 7, 8],
+    pollWithOffsets([...before, moved, moved]),
+    [0, 1, 2, 3, 4, 5, 6],
   );
+  assert.deepEqual(
+    pollWithOffsets([...before, moved, moved, moved]),
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+  );
+});
+
+test("one ground report in level flight is a slip, and two are a landing", () => {
+  const onGround = (ground: number[], verticalRates: number[] = []) => {
+    const store = createTrailStore();
+    for (let index = 0; index < 7; index += 1) {
+      const t = T0 + index * 5_000;
+      const report = flight(t, {
+        onGround: ground.includes(index),
+        velocity: 60,
+        verticalRate: verticalRates[index] ?? 0,
+        longitude: -122 + index * 0.0034,
+      });
+      store.ingestLiveFlights([report], { now: t });
+    }
+    return samples(store).map((sample) => sample.onGround);
+  };
+  const flying = Array<boolean>(6).fill(false);
+  assert.deepEqual(onGround([4]), flying);
+  assert.deepEqual(onGround([6]), flying);
+  assert.deepEqual(onGround([5, 6]), [...flying.slice(1), true, true]);
+  // Sinking until it levels out over the runway, it is believed at once.
+  assert.deepEqual(onGround([6], [-3, -3, -3, -3, -3, 0]), [...flying, true]);
 });
 
 test("an aircraft reporting the wrong track is still followed", () => {
