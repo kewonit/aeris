@@ -570,7 +570,9 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
           }
           c.block = whole;
           const at = labelState.get(under.id);
-          const place = placeAt(labelInput(c), at?.dir ?? 0, at?.len ?? cfg.leaderLen, cfg);
+          // Two lines need the full leader to stand clear of the target.
+          const len = Math.max(at?.len ?? 0, cfg.leaderLen);
+          const place = placeAt(labelInput(c), at?.dir ?? 0, len, cfg);
           placements = new Map(placements).set(under.id, place);
         }
         for (const c of kept) blocks.set(c.t.id, c.block);
