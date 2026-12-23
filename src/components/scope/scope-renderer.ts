@@ -1,5 +1,5 @@
 import type { Activity, ActivityKind, RunwayEnd } from "@/lib/scope/activity";
-import { TREND_DOWN, TREND_UP } from "@/lib/scope/format";
+import { controllerRole, positionSymbol, TREND_DOWN, TREND_UP } from "@/lib/scope/format";
 import { bearingDeg, destinationPoint, distanceNm, rangeNmToZoom, TILE_PX } from "@/lib/scope/geo";
 import {
   framePace,
@@ -100,13 +100,20 @@ const COMPASS_MAJOR_TICK_PX = 10;
 const COMPASS_LABEL_GAP_PX = 3;
 const COMPASS_EDGE_PX = 2;
 
-/** History dot radius: STARS draws round blue dots, the EUROCONTROL HMI small ones. */
-const HISTORY_RADIUS_PX: Record<ScopePresetId, number> = { plain: 1.5, terminal: 2.5, enroute: 1.5 };
+/**
+ * History dot radius: STARS draws round blue dots nearly as wide as the
+ * target, which run together into a tail; the EUROCONTROL HMI small ones.
+ */
+const HISTORY_RADIUS_PX: Record<ScopePresetId, number> = { plain: 1.5, terminal: 3.5, enroute: 1.25 };
 /** En-route track symbol radius. */
-const ENROUTE_SYMBOL_PX = 3.5;
-/** STARS fusion targets grow to about 2,200 ft across when that is larger. */
-const TERMINAL_SYMBOL_NM = 0.18;
-const TERMINAL_SYMBOL_MIN_PX = 4;
+const ENROUTE_SYMBOL_PX = 3;
+/** A STARS fusion target: a disc 13 px across, whatever the range. */
+const TERMINAL_SYMBOL_PX = 6.5;
+/** The controller's letter on it. */
+const POSITION_LETTER_PX = 12;
+/** Traffic the altitude filter hides: a dot, so the sky is not a lie. */
+const FILTERED_DOT_PX: Record<ScopePresetId, number> = { plain: 0, terminal: 2, enroute: 1.25 };
+const FILTERED_DOT_PERCENT = 45;
 /** A pointer this close to a symbol's edge picks it. */
 const SYMBOL_HIT_SLOP_PX = 4;
 /** A fingertip covers about 40 px: a symbol takes a touch this far from it. */
@@ -261,19 +268,17 @@ export function charSizePx(step: number): number {
   return CHAR_SIZES_PX[index];
 }
 
-/** Track symbol radius in pixels: terminal grows with the map, en route is fixed. */
-export function symbolRadiusPx(preset: ScopePresetId, pxPerNmValue: number): number {
-  if (preset === "enroute") return ENROUTE_SYMBOL_PX;
-  return Math.max(TERMINAL_SYMBOL_MIN_PX, TERMINAL_SYMBOL_NM * pxPerNmValue);
+/** A controller look's track symbol radius in pixels, the same at every range. */
+export function symbolRadiusPx(preset: ScopePresetId): number {
+  return preset === "enroute" ? ENROUTE_SYMBOL_PX : TERMINAL_SYMBOL_PX;
 }
 
 /** A target's reach on screen: the plain view's mark by its size, else the look's symbol. */
 export function targetRadiusPx(
   preset: ScopePresetId,
   t: Pick<ScopeTarget, "wake" | "rotorcraft">,
-  pxPerNmValue: number,
 ): number {
-  return preset === "plain" ? markRadiusPx(markSize(t)) : symbolRadiusPx(preset, pxPerNmValue);
+  return preset === "plain" ? markRadiusPx(markSize(t)) : symbolRadiusPx(preset);
 }
 
 /** ADS-B (or an unnamed source) draws filled; MLAT, TIS-B and the rest as a ring. */
@@ -352,7 +357,8 @@ export type CompassLabel = { text: string; x: number; y: number; w: number; h: n
 /**
  * The STARS compass rose round the screen edge, about the screen centre:
  * a tick every 5°, longer every 10°, pointing in at the centre, and a
- * three-digit bearing every 30° just inside the ticks.
+ * three-digit bearing just inside each of the longer ones. A label that
+ * would touch the one before it, in a corner of a narrow screen, is left out.
  */
 export function compassLayout(
   w: number,
@@ -376,7 +382,7 @@ export function compassLayout(
       y2: edge.y - edge.dy * length,
       major,
     });
-    if (deg % 30 !== 0) continue;
+    if (!major) continue;
     const label = formatBearing(deg);
     const bw = label.length * text.charW;
     const bh = text.lineH;
@@ -386,6 +392,8 @@ export function compassLayout(
     let y = horizontal ? (edge.side === "top" ? inset : h - inset - bh) : edge.y - bh / 2;
     x = Math.max(COMPASS_EDGE_PX, Math.min(w - COMPASS_EDGE_PX - bw, x));
     y = Math.max(COMPASS_EDGE_PX, Math.min(h - COMPASS_EDGE_PX - bh, y));
+    const box = { x: x - text.charW, y, w: bw + 2 * text.charW, h: bh };
+    if (labels.some((other) => overlaps(other, box))) continue;
     labels.push({ text: label, x, y, w: bw, h: bh });
   }
   return { ticks, labels };
@@ -641,12 +649,23 @@ export function splitArrows(text: string): ArrowRun[] {
   return runs;
 }
 
-/** Which block wins a crowded spot: selected, then alerting, then emergency, then nearest. */
-export function labelPriority(t: ScopeTarget, selected: boolean, alerting: boolean): number {
+/** Whether a disc of radius `r` round a point touches a box. */
+export function contains(box: Box, x: number, y: number, r = 0): boolean {
+  return x >= box.x - r && x <= box.x + box.w + r && y >= box.y - r && y <= box.y + box.h + r;
+}
+
+/** What the airport's own traffic counts for over anyone else's, below an emergency. */
+const OWNED_PRIORITY = 0.8;
+
+/**
+ * Which block wins a crowded spot: selected, then alerting, then
+ * emergency, then the airport's own traffic, then nearest.
+ */
+export function labelPriority(t: ScopeTarget, selected: boolean, alerting: boolean, owned = false): number {
   if (selected) return 4;
   if (alerting) return 3;
   if (t.emergency) return 2;
-  return 1 - t.distanceNm / 1000;
+  return 1 - t.distanceNm / 1000 + (owned ? OWNED_PRIORITY : 0);
 }
 
 /** Each alerting target's state: active while any of its alerts is unacknowledged. */
@@ -693,6 +712,8 @@ export function measureScopeFont(
   measure: (spec: string, text: string) => number,
   family: string,
   sizePx: number,
+  /** Line height over letter size. */
+  lineRatio = 1.15,
 ): ScopeFont {
   const spec = fontSpec(sizePx, family);
   const charW = measure(spec, "0");
@@ -701,11 +722,11 @@ export function measureScopeFont(
     family,
     sizePx,
     charW,
-    lineH: Math.ceil(1.15 * sizePx),
+    lineH: Math.ceil(lineRatio * sizePx),
     arrows: fits(TREND_UP) && fits(TREND_DOWN),
     toolsSizePx: TOOLS_SIZE_PX,
     toolsCharW: measure(fontSpec(TOOLS_SIZE_PX, family), "0"),
-    toolsLineH: Math.ceil(1.15 * TOOLS_SIZE_PX),
+    toolsLineH: Math.ceil(lineRatio * TOOLS_SIZE_PX),
     labelSizePx: LABEL_SIZE_PX,
     labelCharW: measure(fontSpec(LABEL_SIZE_PX, family), "0"),
   };
@@ -748,7 +769,7 @@ export type ScopeScene = {
   /** The sweep the targets are placed at, on the playback clock, and the look's period. */
   sweepAtMs: number;
   sweepMs: number;
-  /** What each target is doing: the plain view's colours. */
+  /** What each target is doing: the plain view's colours, and whose it is in a controller's. */
   activities: ReadonlyMap<string, Activity>;
   /** Emergencies that have held long enough to show: a steady ring in the plain view. */
   heldEmergencies: ReadonlySet<string>;
@@ -787,7 +808,7 @@ export type ScopeRenderer = {
   blockOffset(
     id: string,
   ): { target: { x: number; y: number }; rect: { x: number; y: number; w: number; h: number } } | null;
-  measureFont(family: string, sizePx: number): ScopeFont;
+  measureFont(family: string, sizePx: number, lineRatio?: number): ScopeFont;
   /** The aircraft whose plain labels were drawn last. */
   tagged(): ReadonlySet<string>;
   size(): { width: number; height: number; dpr: number };
@@ -1065,6 +1086,17 @@ export function createScopeRenderer(
     ctx.fillText(text, x, y);
   }
 
+  /** Whether any block on the glass touches a box. */
+  function underBlock(box: Box): boolean {
+    return scene.order.some((id) => {
+      const i = index.get(id);
+      const place = scene.placements.get(id);
+      if (i === undefined || !place || !shown[i]) return false;
+      const { x, y, w, h } = place.rect;
+      return overlaps(box, { x: xs[i] + x, y: ys[i] + y, w, h });
+    });
+  }
+
   /* Layers, bottom to top */
 
   function drawCompass() {
@@ -1093,7 +1125,11 @@ export function createScopeRenderer(
     ctx.fillStyle = scene.palette.compass;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    for (const label of labels) ctx.fillText(label.text, label.x, label.y + label.h / 2);
+    for (const label of labels) {
+      // Traffic and the lists come first: a bearing under either would garble both.
+      if (scene.chrome.some((box) => overlaps(box, label)) || underBlock(label)) continue;
+      ctx.fillText(label.text, label.x, label.y + label.h / 2);
+    }
   }
 
   function drawMapLabels(points: readonly ScopeLabelPoint[], affine: Affine) {
@@ -1122,7 +1158,9 @@ export function createScopeRenderer(
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     texts.forEach((text, i) => {
-      if (kept[i]) ctx.fillText(text.label, text.x, text.y);
+      const box = boxes[i];
+      if (!kept[i] || underBlock(box) || scene.chrome.some((other) => overlaps(other, box))) return;
+      ctx.fillText(text.label, text.x, text.y);
     });
   }
 
@@ -1139,9 +1177,13 @@ export function createScopeRenderer(
       const y = affine.ay * mys[i] + affine.by;
       xs[i] = x;
       ys[i] = y;
-      rs[i] = symbolRadiusPx(preset, pxPerNm(affine, targets[i].lat));
+      rs[i] = targets[i].filtered ? FILTERED_DOT_PX[preset] : symbolRadiusPx(preset);
+      // A list is a window on the glass: what flies under it is out of sight.
       shown[i] =
-        targets[i].id === selectedId || !offScreen(x, y, cssW, cssH, CULL_MARGIN_PX) ? 1 : 0;
+        targets[i].id === selectedId ||
+        (!offScreen(x, y, cssW, cssH, CULL_MARGIN_PX) && !scene.chrome.some((box) => contains(box, x, y, rs[i])))
+          ? 1
+          : 0;
     }
   }
 
@@ -1226,6 +1268,7 @@ export function createScopeRenderer(
     const paths = shades.map(() => new Path2D());
     const used = shades.map(() => false);
     for (let i = 0; i < history.length; i += 1) {
+      if (scene.targets[i].filtered) continue;
       const dots = history[i];
       const n = Math.min(count, dots.length / 2);
       for (let k = 0; k < n; k += 1) {
@@ -1256,6 +1299,8 @@ export function createScopeRenderer(
       if (i === undefined || !shown[i]) continue;
       const t = scene.targets[i];
       if (t.groundSpeedKt === null || t.trackDeg === null) continue;
+      // The airport's own traffic, and the one picked: a line on every aircraft is a haystack.
+      if (scene.preset !== "plain" && id !== scene.selectedId && roleOf(i) === null) continue;
       const length = ((t.groundSpeedKt * minutes) / 60) * pxPerNm(affine, t.lat);
       if (length <= rs[i]) continue;
       const dx = Math.sin(t.trackDeg * DEG);
@@ -1390,11 +1435,15 @@ export function createScopeRenderer(
     const arrowWidth = Math.max(1, font.sizePx / 10);
 
     // Each segment on the fixed cell grid; right-aligned blocks end every
-    // line at the leader.
+    // line at the leader, padding or no.
     const cells: { segment: BlockSegment; col: number; row: number }[] = [];
     block.lines.forEach((line, row) => {
       let lineCols = 0;
       for (const segment of line) lineCols += segment.text.length;
+      if (align === "right" && line.length > 0) {
+        const last = line[line.length - 1].text;
+        lineCols -= last.length - last.trimEnd().length;
+      }
       let col = align === "right" ? cols - lineCols : 0;
       for (const segment of line) {
         cells.push({ segment, col, row });
@@ -1482,6 +1531,11 @@ export function createScopeRenderer(
     return sprite;
   }
 
+  /** Which of the airport's controllers has a target, if any does. */
+  function roleOf(i: number) {
+    return controllerRole(scene.activities.get(scene.targets[i].id));
+  }
+
   function drawBlocks() {
     if (!scene.font) return;
     for (const id of scene.order) {
@@ -1517,51 +1571,93 @@ export function createScopeRenderer(
   }
 
   function drawSymbols() {
-    const { targets, font } = scene;
-    const ink = scene.palette.target;
-    const discs = new Path2D();
-    const rings = new Path2D();
+    const { targets, palette, preset } = scene;
+    const terminal = preset === "terminal";
+    // En route a track takes its label's colour; a terminal target is always blue.
+    const inks = [palette.target, terminal ? palette.target : palette.dataDim];
+    const discs = inks.map(() => new Path2D());
+    const rings = inks.map(() => new Path2D());
+    const hidden = new Path2D();
     const coasting: number[] = [];
-    let anyDisc = false;
-    let anyRing = false;
     for (let i = 0; i < targets.length; i += 1) {
       if (!shown[i]) continue;
       const t = targets[i];
+      const r = rs[i];
+      if (t.filtered && t.id !== scene.selectedId) {
+        hidden.moveTo(xs[i] + r, ys[i]);
+        hidden.arc(xs[i], ys[i], r, 0, Math.PI * 2);
+        continue;
+      }
       if (t.status === "coast") {
         coasting.push(i);
         continue;
       }
-      const r = rs[i];
+      const set = roleOf(i) !== null || t.id === scene.selectedId ? 0 : 1;
       if (hasAdsbPosition(t.source)) {
-        discs.moveTo(xs[i] + r, ys[i]);
-        discs.arc(xs[i], ys[i], r, 0, Math.PI * 2);
-        anyDisc = true;
+        discs[set].moveTo(xs[i] + r, ys[i]);
+        discs[set].arc(xs[i], ys[i], r, 0, Math.PI * 2);
       } else {
-        rings.moveTo(xs[i] + r - 0.75, ys[i]);
-        rings.arc(xs[i], ys[i], r - 0.75, 0, Math.PI * 2);
-        anyRing = true;
+        rings[set].moveTo(xs[i] + r - 0.75, ys[i]);
+        rings[set].arc(xs[i], ys[i], r - 0.75, 0, Math.PI * 2);
       }
     }
-    if (anyDisc) {
+    ctx.fillStyle = applyBrightness(palette.target, FILTERED_DOT_PERCENT, palette.background);
+    ctx.fill(hidden);
+    ctx.lineWidth = 1.5;
+    inks.forEach((ink, set) => {
       ctx.fillStyle = ink;
-      ctx.fill(discs);
-    }
-    if (anyRing) {
+      ctx.fill(discs[set]);
       ctx.strokeStyle = ink;
-      ctx.lineWidth = 1.5;
-      ctx.stroke(rings);
+      ctx.stroke(rings[set]);
+    });
+    if (terminal) {
+      drawPositionLetters();
+      return;
     }
     if (coasting.length === 0) return;
+    const { font } = scene;
     ctx.font = font ? fontSpec(font.sizePx, font.family) : fontSpec(CHAR_SIZES_PX[1], "monospace");
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillStyle = ink;
+    ctx.fillStyle = palette.target;
     for (const i of coasting) ctx.fillText("#", xs[i], ys[i]);
+  }
+
+  /**
+   * The letter on every terminal target: whose it is. The surveillance
+   * return goes when reports stop, and the letter, the tracker's own
+   * opinion, coasts on without it.
+   */
+  function drawPositionLetters() {
+    const { targets, font, palette, selectedId, hoverId } = scene;
+    if (!font) return;
+    ctx.font = fontSpec(POSITION_LETTER_PX, font.family);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (let i = 0; i < targets.length; i += 1) {
+      const t = targets[i];
+      if (!shown[i] || (t.filtered && t.id !== selectedId)) continue;
+      const role = roleOf(i);
+      const key: ScopeColorKey = role ? "dataSelected" : "data";
+      ctx.fillStyle = t.id === selectedId ? palette.highlight : t.id === hoverId ? colour(key, true) : palette[key];
+      const letter = positionSymbol(t, role);
+      const x = snap(xs[i]);
+      const y = snap(ys[i]);
+      // On its disc the letter needs no edge; without one it stands clear of the trail.
+      if (t.status === "coast" || !hasAdsbPosition(t.source)) {
+        ctx.lineWidth = 2.5;
+        ctx.lineJoin = "round";
+        ctx.strokeStyle = palette.background;
+        ctx.strokeText(letter, x, y);
+      }
+      ctx.fillText(letter, x, y);
+    }
   }
 
   function drawAlerts() {
     const { alerts, ackedAlertIds } = scene;
-    if (alerts.length === 0) return;
+    // STARS says it on the blocks alone; the line between a pair is European.
+    if (alerts.length === 0 || scene.preset !== "enroute") return;
     const dimPhase = !scene.reducedMotion && !scene.blinkOn;
     const steady = new Path2D();
     const blinking = new Path2D();
@@ -2004,7 +2100,11 @@ export function createScopeRenderer(
           project(affine, playbackMs);
           placePlainTags(affine);
         }
-      } else drawCompass();
+      } else {
+        // Where the traffic is, first: the lettering round it gives way.
+        if (affine && scene.ready) project(affine, playbackMs);
+        drawCompass();
+      }
       if (!view || !affine) return;
       if (scene.settings.maps.labels) {
         const points = view.getLabelPoints();
@@ -2014,7 +2114,7 @@ export function createScopeRenderer(
       if (plain) {
         drawRingLabels(affine);
         drawRunwayNumbers(affine);
-      } else if (scene.ready) project(affine, playbackMs);
+      }
       if (!scene.ready) return;
       drawJRing(affine);
       if (plain) drawPlainHistory(affine);
@@ -2075,7 +2175,7 @@ export function createScopeRenderer(
       return new Set(tagPlaces.keys());
     },
 
-    measureFont(family, sizePx) {
+    measureFont(family, sizePx, lineRatio) {
       return measureScopeFont(
         (spec, text) => {
           ctx.font = spec;
@@ -2083,6 +2183,7 @@ export function createScopeRenderer(
         },
         family,
         sizePx,
+        lineRatio,
       );
     },
 

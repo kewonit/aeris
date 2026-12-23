@@ -1,6 +1,6 @@
 // Scope lettering is typed in capitals, as real consoles are; no class does it.
 
-import { formatBlock } from "@/lib/scope/format";
+import { formatBlock, positionSymbol, type ControllerRole } from "@/lib/scope/format";
 import { SCOPE_PALETTES } from "@/lib/scope/palette";
 import type { DataBlock, ScopeColorKey, ScopePresetId, ScopeTarget } from "@/lib/scope/types";
 
@@ -45,14 +45,20 @@ const SAMPLES: Record<ScopePresetId, ScopeTarget> = {
   },
 };
 
-export function sampleBlock(preset: ScopePresetId, selected: boolean): DataBlock | null {
-  // Reduced motion holds the time-shared field on the speed.
+/** The airport's own aircraft, one of anyone else's, or the one picked. */
+export type SampleKind = "own" | "other" | "picked";
+
+const ROLE: Record<SampleKind, ControllerRole | null> = { own: "A", other: null, picked: "A" };
+
+export function sampleBlock(preset: ScopePresetId, kind: SampleKind): DataBlock | null {
+  // Reduced motion holds the time-shared fields on altitude and speed.
   return formatBlock(SAMPLES[preset], {
     preset,
-    selected,
+    selected: kind === "picked",
     nowMs: 0,
     reducedMotion: true,
     alert: "none",
+    role: ROLE[kind],
   });
 }
 
@@ -60,28 +66,51 @@ const SEGMENT_CLASS: Partial<Record<ScopeColorKey, string>> = {
   data: "scope-fg-data",
   dataSelected: "scope-fg-select",
   dataDim: "scope-fg-dim",
+  highlight: "scope-fg-highlight",
   alert: "scope-fg-alert",
   caution: "scope-fg-caution",
 };
 
-/** A target, its history and leader, and its block, as the scope draws them. */
-export function ExampleTrack({ preset, block }: { preset: ScopePresetId; block: DataBlock }) {
+/** A target, its trail and leader, and its block, as the scope draws them. */
+export function ExampleTrack({ preset, kind }: { preset: ScopePresetId; kind: SampleKind }) {
   const palette = SCOPE_PALETTES[preset];
-  const leader = block.level === "full" ? palette.dataSelected : palette.data;
+  const block = sampleBlock(preset, kind);
+  if (!block) return null;
+  const ink = palette[block.lines.at(-1)?.[0]?.color ?? "data"];
+  const terminal = preset === "terminal";
+  const target = terminal || kind !== "other" ? palette.target : palette.dataDim;
   return (
-    <figure className="flex items-center">
-      <svg width="64" height="24" viewBox="0 0 64 24" aria-hidden="true" className="shrink-0">
-        {[2, 1, 0].map((age, i) => (
-          <circle key={age} cx={4 + i * 7} cy={12} r={1.5} fill={palette.history[age]} />
+    <figure className="flex shrink-0 items-start">
+      <svg width="42" height="40" viewBox="0 0 42 40" aria-hidden="true" className="shrink-0">
+        {[4, 3, 2, 1, 0].map((age) => (
+          <circle
+            key={age}
+            cx={terminal ? 30 - age * 5 : 29 - age * 6}
+            cy={31}
+            r={terminal ? 3.5 : 1.25}
+            fill={palette.history[age]}
+          />
         ))}
-        <circle cx={28} cy={12} r={4} fill={palette.target} />
-        <line x1={34} y1={12} x2={63} y2={12} stroke={leader} strokeWidth={1} />
+        <line x1={35.5} y1={7} x2={35.5} y2={31} stroke={ink} strokeWidth={1} />
+        <circle cx={35.5} cy={31} r={terminal ? 6.5 : 3} fill={target} />
+        {terminal ? (
+          <text
+            x={35.5}
+            y={31}
+            className="scope-text scope-sample-letter"
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill={ink}
+          >
+            {positionSymbol(SAMPLES[preset], ROLE[kind])}
+          </text>
+        ) : null}
       </svg>
       <figcaption className="scope-text whitespace-pre text-label leading-tight">
         {block.lines.map((line, i) => (
-          <div key={i}>
+          <div key={i} className={block.plaque ? "scope-sample-plaque" : undefined}>
             {line.map((segment, j) => (
-              <span key={j} className={SEGMENT_CLASS[segment.color] ?? "scope-fg-data"}>
+              <span key={j} className={block.plaque ? undefined : (SEGMENT_CLASS[segment.color] ?? "scope-fg-data")}>
                 {segment.text}
               </span>
             ))}

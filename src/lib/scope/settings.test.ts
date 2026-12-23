@@ -41,19 +41,20 @@ test("each preset starts from its own defaults", () => {
   const terminal = DEFAULT_SCOPE_SETTINGS.terminal;
   const enroute = DEFAULT_SCOPE_SETTINGS.enroute;
 
-  assert.equal(terminal.range, 40);
-  assert.equal(terminal.ringSpacing, 10);
+  assert.equal(terminal.range, 30);
+  assert.equal(terminal.ringSpacing, 5);
+  assert.equal(terminal.maps.nav, false);
   assert.equal(terminal.maps.awy, false);
   assert.equal(terminal.ptl, 0);
-  assert.deepEqual(terminal.altFilter, { lo: 0, hi: 240 });
-  assert.deepEqual(terminal.brite, { map: 80, data: 90, wx: 30 });
+  assert.deepEqual(terminal.altFilter, { lo: 0, hi: 170 });
+  assert.deepEqual(terminal.brite, { map: 55, data: 90, wx: 30 });
 
-  assert.equal(enroute.range, 80);
-  assert.equal(enroute.ringSpacing, 20);
+  assert.equal(enroute.range, 60);
+  assert.equal(enroute.ringSpacing, 10);
   assert.equal(enroute.maps.awy, true);
   assert.equal(enroute.ptl, 1);
-  assert.deepEqual(enroute.altFilter, { lo: 0, hi: 600 });
-  assert.deepEqual(enroute.brite, { map: 75, data: 100, wx: 30 });
+  assert.deepEqual(enroute.altFilter, { lo: 60, hi: 600 });
+  assert.deepEqual(enroute.brite, { map: 70, data: 100, wx: 30 });
 
   assert.deepEqual(normalizeScopeSettings(undefined, "terminal"), terminal);
   assert.deepEqual(normalizeScopeSettings({}, "enroute"), enroute);
@@ -103,8 +104,8 @@ test("a saved range outside 5 to 250 is pulled back in", () => {
   assert.equal(range(2), 5);
   assert.equal(range(900), 250);
   assert.equal(range(42.37), 42.4);
-  assert.equal(range(Number.NaN), 40);
-  assert.equal(range("60"), 40);
+  assert.equal(range(Number.NaN), 30);
+  assert.equal(range("60"), 30);
 });
 
 test("ring spacing snaps to off, 2, 5, 10 or 20", () => {
@@ -173,7 +174,7 @@ test("the filter's floor stays below its ceiling", () => {
   assert.deepEqual(filter(50, 50), { lo: 50, hi: 51 });
   assert.deepEqual(filter(999, 999), { lo: 998, hi: 999 });
   assert.deepEqual(filter(-5, 2000), { lo: 0, hi: 999 });
-  assert.deepEqual(filter(300, "x"), { lo: 240, hi: 300 });
+  assert.deepEqual(filter(300, "x"), { lo: 170, hi: 300 });
 });
 
 test("saved settings keep what fits and default the rest", () => {
@@ -195,7 +196,7 @@ test("saved settings keep what fits and default the rest", () => {
 
   assert.equal(state.preset, "enroute");
   assert.equal(state.sets.enroute.range, 120);
-  assert.equal(state.sets.enroute.ringSpacing, 20);
+  assert.equal(state.sets.enroute.ringSpacing, 10);
   assert.equal(state.sets.enroute.maps.awy, false);
   assert.equal(state.sets.enroute.maps.geo, true);
   assert.equal("retired" in state.sets.enroute, false);
@@ -203,7 +204,7 @@ test("saved settings keep what fits and default the rest", () => {
   assert.deepEqual(state.sets.plain, DEFAULT_SCOPE_SETTINGS.plain);
 });
 
-test("anything saved before the plain look is dropped, so the visit starts plain", () => {
+test("anything saved for the looks as they were is dropped, so the visit starts plain", () => {
   const v1 = JSON.stringify({
     v: 1,
     data: {
@@ -216,7 +217,7 @@ test("anything saved before the plain look is dropped, so the visit starts plain
   });
   assert.equal(parseStoredScope(v1), DEFAULT_SCOPE_STATE);
   // Unversioned or oddly versioned saves are no better.
-  for (const v of [undefined, 0, "2", null]) {
+  for (const v of [undefined, 0, 2, "3", null]) {
     const raw = JSON.stringify({ v, data: { preset: "terminal", sets: {} } });
     assert.equal(parseStoredScope(raw), DEFAULT_SCOPE_STATE, String(v));
   }
@@ -269,12 +270,12 @@ test("a saved state reads back as it was written", () => {
   const raw = serializeScope(state);
 
   assert.equal(SCOPE_STORAGE_KEY, "aeris:scope");
-  assert.equal(SCOPE_STORAGE_VERSION, 2);
+  assert.equal(SCOPE_STORAGE_VERSION, 3);
   assert.equal(JSON.parse(raw).v, SCOPE_STORAGE_VERSION);
   assert.deepEqual(parseStoredScope(raw), state);
 
   const plain = updateScopeSetting(
-    withRange(withRange(DEFAULT_SCOPE_STATE, "plain", 60), "terminal", 30),
+    withRange(withRange(DEFAULT_SCOPE_STATE, "plain", 60), "terminal", 50),
     "history",
     8,
   );
@@ -286,7 +287,7 @@ test("switching preset keeps each look's own settings", () => {
   const enroute = switchPreset(terminal60, "enroute");
 
   assert.equal(enroute.preset, "enroute");
-  assert.equal(enroute.sets.enroute.range, 80);
+  assert.equal(enroute.sets.enroute.range, 60);
   assert.equal(switchPreset(enroute, "terminal").sets.terminal.range, 60);
   assert.equal(switchPreset(terminal60, "terminal"), terminal60);
 });
@@ -297,7 +298,7 @@ test("a change touches only the look on screen and stays within limits", () => {
   assert.equal(changed.sets.terminal.range, 250);
   assert.equal(changed.sets.enroute, DEFAULT_SCOPE_STATE.sets.enroute);
   assert.equal(
-    updateScopeSetting(TERMINAL, "range", 40),
+    updateScopeSetting(TERMINAL, "range", 30),
     TERMINAL,
   );
 
@@ -317,7 +318,7 @@ test("reset puts only the look on screen back to its defaults", () => {
   const reset = resetScopeSet(both);
 
   assert.equal(reset.preset, "terminal");
-  assert.equal(reset.sets.terminal.range, 40);
+  assert.equal(reset.sets.terminal.range, 30);
   assert.equal(reset.sets.enroute.range, 150);
 
   const plain = resetScopeSet(withRange(switchPreset(both, "plain"), "plain", 80));
@@ -363,9 +364,9 @@ test("the address carries range and mode only when they differ from the defaults
   assert.equal(formatScopeQuery(withRange(DEFAULT_SCOPE_STATE, "plain", 25.3)), "");
   assert.equal(formatScopeQuery(TERMINAL), "?mode=trml");
   assert.equal(formatScopeQuery(withRange(TERMINAL, "terminal", 60)), "?range=60&mode=trml");
-  assert.equal(formatScopeQuery(withRange(TERMINAL, "terminal", 40.3)), "?mode=trml");
+  assert.equal(formatScopeQuery(withRange(TERMINAL, "terminal", 30.3)), "?mode=trml");
   assert.equal(formatScopeQuery(enroute), "?mode=enrt");
-  assert.equal(formatScopeQuery(withRange(enroute, "enroute", 60)), "?range=60&mode=enrt");
+  assert.equal(formatScopeQuery(withRange(enroute, "enroute", 80)), "?range=80&mode=enrt");
   // The other looks' ranges are not this view's business.
   assert.equal(formatScopeQuery(withRange(DEFAULT_SCOPE_STATE, "enroute", 60)), "");
   assert.equal(formatScopeQuery(withRange(TERMINAL, "plain", 60)), "?mode=trml");
@@ -388,10 +389,10 @@ test("a bad range or mode in the address is ignored", () => {
 
 test("each look's address opens that look", () => {
   for (const state of [DEFAULT_SCOPE_STATE, TERMINAL, switchPreset(DEFAULT_SCOPE_STATE, "enroute")]) {
-    const query = formatScopeQuery(withRange(state, state.preset, 60));
+    const query = formatScopeQuery(withRange(state, state.preset, 100));
     const visit = applyScopeQuery(DEFAULT_SCOPE_STATE, parseScopeQuery(query));
     assert.equal(visit.preset, state.preset, query);
-    assert.equal(visit.sets[state.preset].range, 60, query);
+    assert.equal(visit.sets[state.preset].range, 100, query);
   }
   // No mode keeps the saved look; mode=plain asks for the plain one over it.
   assert.equal(applyScopeQuery(TERMINAL, parseScopeQuery("")).preset, "terminal");
@@ -406,7 +407,7 @@ test("the address wins over the saved settings for the visit", () => {
   assert.equal(visit.sets.enroute.range, 100);
   assert.equal(visit.sets.terminal.range, 60);
   assert.equal(applyScopeQuery(saved, {}), saved);
-  assert.equal(applyScopeQuery(saved, { range: 30 }).sets.terminal.range, 30);
+  assert.equal(applyScopeQuery(saved, { range: 40 }).sets.terminal.range, 40);
   assert.equal(formatScopeQuery(visit), "?range=100&mode=enrt");
 });
 

@@ -12,7 +12,7 @@ import {
 } from "react";
 import { SCOPE_PALETTES } from "@/lib/scope/palette";
 import type { ScopePresetId } from "@/lib/scope/types";
-import { ExampleTrack, sampleBlock } from "./example-track";
+import { ExampleTrack } from "./example-track";
 
 export type HelpSheetProps = {
   preset: ScopePresetId;
@@ -23,7 +23,7 @@ export type HelpSheetProps = {
 
 /* ── Symbols ──────────────────────────────────────────────────────────── */
 
-function SymbolGlyph({ preset, kind }: { preset: ScopePresetId; kind: "disc" | "ring" | "history" }) {
+function SymbolGlyph({ preset, kind }: { preset: ScopePresetId; kind: "disc" | "ring" | "history" | "dot" }) {
   const palette = SCOPE_PALETTES[preset];
   return (
     <svg width="24" height="12" viewBox="0 0 24 12" aria-hidden="true" className="shrink-0">
@@ -31,6 +31,7 @@ function SymbolGlyph({ preset, kind }: { preset: ScopePresetId; kind: "disc" | "
       {kind === "ring" ? (
         <circle cx={12} cy={6} r={3.5} fill="none" stroke={palette.target} strokeWidth={1.25} />
       ) : null}
+      {kind === "dot" ? <circle cx={12} cy={6} r={2} fill={palette.target} opacity={0.45} /> : null}
       {kind === "history"
         ? [2, 1, 0].map((age, i) => (
             <circle key={age} cx={4 + i * 8} cy={6} r={1.5} fill={palette.history[age]} />
@@ -39,6 +40,14 @@ function SymbolGlyph({ preset, kind }: { preset: ScopePresetId; kind: "disc" | "
     </svg>
   );
 }
+
+/** The position symbols of a US approach scope. */
+const LETTERS: readonly (readonly [string, string])[] = [
+  ["A", "Approach has it: it is landing here."],
+  ["D", "Departure has it: it has just left."],
+  ["V", "Flying by eye (VFR), talking to nobody here."],
+  ["*", "Another controller's, or just passing."],
+];
 
 /* ── Keys ─────────────────────────────────────────────────────────────── */
 
@@ -133,9 +142,6 @@ export function HelpSheet({ preset, onClose, returnFocusRef }: HelpSheetProps) {
     }
   };
 
-  const standard = sampleBlock(preset, false);
-  const selected = preset === "terminal" ? sampleBlock(preset, true) : null;
-
   return (
     <>
       <div aria-hidden="true" className="scope-scrim fixed inset-0 z-50" onClick={onClose} />
@@ -168,44 +174,64 @@ export function HelpSheet({ preset, onClose, returnFocusRef }: HelpSheetProps) {
           className="scope-scroll scope-fg-select min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-8 font-sans text-small font-normal"
         >
           <Heading>LABELS</Heading>
-          <div className="flex flex-wrap gap-x-8 gap-y-3 pb-3">
-            {standard ? <ExampleTrack preset={preset} block={standard} /> : null}
-            {selected ? <ExampleTrack preset={preset} block={selected} /> : null}
+          <div className="flex flex-wrap gap-x-6 gap-y-3 pb-3">
+            <ExampleTrack preset={preset} kind="own" />
+            <ExampleTrack preset={preset} kind="other" />
+            <ExampleTrack preset={preset} kind="picked" />
           </div>
           {preset === "terminal" ? (
             <div className="space-y-2">
               <p>
-                Line 1 is the flight. Line 2 is altitude in hundreds of feet and speed in tens of
-                knots: 045 25 is 4,500 ft at 250 kt. An arrow marks a climb or descent. H, J or F
-                after the speed marks a heavy, a super or a 757, and for one second in three the
-                speed gives way to the aircraft type.
+                White is the airport&apos;s own traffic: landing there, or leaving it. Line 1 is the
+                flight. Line 2 is altitude in hundreds of feet and speed in tens of knots: 045 25 is
+                4,500 ft at 250 kt. H, J or F after it marks a heavy, a super or a 757.
               </p>
               <p>
-                Pick an aircraft and its label turns white and adds a line: the squawk, then S240,
-                the altitude the crew has set on the autopilot. That is not a clearance.
+                For one second in three, line 2 shows the runway it is lined up with and its type
+                instead.
+              </p>
+              <p>
+                Green is everyone else&apos;s: altitude and speed, or for a VFR aircraft its altitude
+                alone. Point at one to read it in full. Cyan is the one you picked.
               </p>
               <p className="scope-fg-dim">
-                Aircraft without a callsign show their squawk over their altitude.
+                A real scope colours a label by which controller has the aircraft. Nobody broadcasts
+                that, so here it is worked out from where each aircraft is flying.
               </p>
             </div>
           ) : (
             <div className="space-y-2">
               <p>
-                Line 1 is the flight. Line 2 is altitude in hundreds of feet, an arrow while it
-                climbs or descends and, when it differs, the level the crew has set on the
-                autopilot: 230 ↑ 310 is climbing through 23,000 ft for 31,000. That is not a
-                clearance.
+                A bright label is the airport&apos;s own traffic. Line 1 is the flight. Line 2 is
+                altitude in hundreds of feet, an arrow while it climbs or descends and, when it
+                differs, the level the crew has set on the autopilot: 230 ↑ 310 is climbing through
+                23,000 ft for 31,000. That is not a clearance.
               </p>
               <p>
                 Line 3 is speed in tens of knots with the wake category (L light, M medium, H heavy,
-                J super), then the type: 45H B772 is a heavy 777 at 450 kt. Pick an aircraft and its
-                label fills in and adds its squawk.
+                J super), then the type: 45H B772 is a heavy 777 at 450 kt.
+              </p>
+              <p>
+                Grey is everyone else&apos;s: flight and level. Point at one to read it in full. The
+                one you pick fills in and adds its squawk.
               </p>
             </div>
           )}
 
           <Heading>SYMBOLS</Heading>
           <ul className="space-y-1.5">
+            {preset === "terminal"
+              ? LETTERS.map(([letter, means]) => (
+                  <li key={letter} className="flex items-center gap-3">
+                    <span
+                      className={`scope-text w-6 shrink-0 text-center text-label ${letter === "A" || letter === "D" ? "scope-fg-select" : "scope-fg-data"}`}
+                    >
+                      {letter}
+                    </span>
+                    <span>{means}</span>
+                  </li>
+                ))
+              : null}
             <li className="flex items-center gap-3">
               <SymbolGlyph preset={preset} kind="disc" />
               <span>
@@ -218,12 +244,21 @@ export function HelpSheet({ preset, onClose, returnFocusRef }: HelpSheetProps) {
               <span>Ring: a position worked out by multilateration or another source.</span>
             </li>
             <li className="flex items-center gap-3">
-              <span className="scope-text scope-fg-list w-6 shrink-0 text-center text-label">#</span>
-              <span>No report for 15 seconds: the position is a guess.</span>
+              <span className="scope-text scope-fg-list w-6 shrink-0 text-center text-label">
+                {preset === "terminal" ? "CST" : "#"}
+              </span>
+              <span>Coasting: no report for 15 seconds, so the position is a guess.</span>
             </li>
             <li className="flex items-center gap-3">
               <SymbolGlyph preset={preset} kind="history" />
               <span>Trail: where its earlier reports put it.</span>
+            </li>
+            <li className="flex items-center gap-3">
+              <SymbolGlyph preset={preset} kind="dot" />
+              <span>
+                Small dot: other traffic outside the heights{" "}
+                {preset === "terminal" ? "FILTER" : "LEVELS"} lets through.
+              </span>
             </li>
           </ul>
 
@@ -239,7 +274,7 @@ export function HelpSheet({ preset, onClose, returnFocusRef }: HelpSheetProps) {
               {preset === "terminal" ? "CA" : "STCA"} on two labels means they look set to pass
               close. It is worked out here from positions alone, without flight plans or
               clearances, so it can flag aircraft a controller has kept safely apart and miss real
-              conflicts. CONFLICT turns it off.
+              conflicts. The {preset === "terminal" ? "CA" : "STCA"} key turns it off.
             </p>
             <p>Radio comes from LiveATC.net volunteers and can lag the picture.</p>
           </div>
@@ -251,7 +286,10 @@ export function HelpSheet({ preset, onClose, returnFocusRef }: HelpSheetProps) {
           <Rows rows={POINTER} keyed={false} />
 
           <p className="scope-fg-dim pt-6">
-            Typeface: B612 Mono, SIL Open Font License. Map data: OurAirports and FAA NASR (public
+            {preset === "terminal"
+              ? "Typeface: Aeris Scope, drawn for this display. "
+              : "Typeface: B612 Mono, SIL Open Font License. "}
+            Map data: OurAirports and FAA NASR (public
             domain).
           </p>
         </div>

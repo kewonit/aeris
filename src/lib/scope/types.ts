@@ -84,7 +84,7 @@ export type ScopeSettings = {
   charSize: number;
   /** Status area and list text size, 0–2. */
   listSize: 0 | 1 | 2;
-  /** Altitude filter in hundreds of feet: targets outside show a symbol only. */
+  /** Altitude filter in hundreds of feet. In the controller looks it never hides the airport's own traffic. */
   altFilter: { lo: number; hi: number };
   /** Ring drawn around the selected target, in nm; 0 is off. */
   jRing: JRingNm;
@@ -194,7 +194,7 @@ export type ScopeTarget = {
   status: TargetStatus;
   /** Sweep instant minus the newest report's time, >= 0. */
   positionAgeMs: number;
-  /** Outside the altitude filter: drawn as a symbol and history only. */
+  /** Outside the altitude filter: drawn as a small dot, without a label or history. */
   filtered: boolean;
   /** Distance and bearing (true) from the scope's airport. */
   distanceNm: number;
@@ -205,7 +205,11 @@ export type ScopeTarget = {
 
 /* ── Data blocks ──────────────────────────────────────────────────────── */
 
-export type BlockLevel = "full" | "standard" | "limited";
+/**
+ * full: selected. standard: the scope's own traffic. partial: someone
+ * else's, shortened. limited: no callsign to show, or VFR.
+ */
+export type BlockLevel = "full" | "standard" | "partial" | "limited";
 
 export type BlockSegment = {
   text: string;

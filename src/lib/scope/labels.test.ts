@@ -6,6 +6,8 @@ import {
   nearestPlacement,
   pin,
   placeAt,
+  segmentHitsBox,
+  segmentsCross,
   solveLabels,
   type LabelConfig,
   type LabelInput,
@@ -51,6 +53,30 @@ test("a lone label takes its preferred place", () => {
   const east = solveLabels([a], new Map(), config(0, { prefDir: 2, leaderLen: 4 }));
   assert.equal(east.get("a")?.dir, 2);
   assert.equal(east.get("a")?.len, 4);
+});
+
+test("a label that gives way hangs closer in, and never takes another's place", () => {
+  // Its own priority is the higher, and still the other label is placed first.
+  const own = input("own", 400, 300, { priority: 1 });
+  const other = input("other", 420, 320, { priority: 2, yields: true });
+  const placed = solveLabels([own, other], new Map(), config(0));
+  assert.deepEqual(placed.get("own"), placeAt(own, 0, 2, config(0)));
+  assert.ok(!overlaps(screenRect(own, placed.get("own")!), screenRect(other, placed.get("other")!)));
+  const alone = solveLabels([other], new Map(), config(0)).get("other");
+  assert.equal(alone?.len, 1);
+  // It never sits on its own target, however short the scope's leaders are.
+  assert.equal(solveLabels([other], new Map(), config(0, { leaderLen: 0 })).get("other")?.len, 1);
+});
+
+test("lines are known to cross each other or a box", () => {
+  const box = { x: 10, y: 10, w: 20, h: 10 };
+  assert.ok(segmentHitsBox(0, 15, 40, 15, box));
+  assert.ok(segmentHitsBox(15, 15, 16, 16, box));
+  assert.ok(!segmentHitsBox(0, 0, 40, 5, box));
+  const down = { x0: 5, y0: 0, x1: 5, y1: 10 };
+  assert.ok(segmentsCross(down, { x0: 0, y0: 5, x1: 10, y1: 5 }));
+  assert.ok(!segmentsCross(down, { x0: 6, y0: 5, x1: 10, y1: 5 }));
+  assert.ok(!segmentsCross(down, { x0: 8, y0: 0, x1: 8, y1: 10 }));
 });
 
 test("of two overlapping labels the lower-priority one moves", () => {

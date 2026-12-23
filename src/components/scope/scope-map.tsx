@@ -47,6 +47,8 @@ import {
   SCOPE_AIRSPACE_MAX_ZOOM,
   SCOPE_AIRSPACE_MIN_ZOOM,
   SCOPE_CARTO_MAX_ZOOM,
+  SCOPE_LAKES_MAX_ZOOM,
+  SCOPE_OUTLINE_MAX_ZOOM,
   SCOPE_CARTO_STYLE_URL,
   SCOPE_DATA_SOURCES,
   SCOPE_LAYER_IDS,
@@ -102,8 +104,9 @@ const EMPTY: GeoJsonData = { type: "FeatureCollection", features: [] };
 const SYMBOL_PIXEL_RATIO = 2;
 /** Labels for points just outside the view can still reach into it. */
 const LABEL_MARGIN = 0.1;
-/** Other airports' centrelines appear at this range and closer. */
+/** The big neighbours' centrelines appear at this range and closer, shorter than the scope's own. */
 const NEAR_RANGE_NM = 40;
+const NEIGHBOUR_CENTRELINE_NM = 8;
 /** A size to start from when the container has none yet. */
 const FALLBACK_PX = 800;
 
@@ -171,12 +174,17 @@ function isHomeAirport(airport: ScopeAirportRef, home: { icao: string; iata: str
 }
 
 /**
- * The airports the plain view draws: its own, and the large and medium
- * ones round it. Small strips, heliports and seaplane bases are noise to
- * a visitor, however many of them a city has.
+ * The airports drawn: the scope's own, and the large and medium ones round
+ * it, or from an en-route sector's height the large ones alone. Small
+ * strips, heliports and seaplane bases are noise, however many of them a
+ * city has, and no facility puts them all on its map.
  */
-function isPlainAirport(airport: ScopeAirportRef, home: { icao: string; iata: string }): boolean {
-  return airport.size <= 1 || isHomeAirport(airport, home);
+function isDrawnAirport(
+  airport: ScopeAirportRef,
+  home: { icao: string; iata: string },
+  preset: ScopePresetId,
+): boolean {
+  return airport.size <= (preset === "enroute" ? 0 : 1) || isHomeAirport(airport, home);
 }
 
 /** The centre pulled back onto the circle the scope may be dragged within, if it strayed past it. */
@@ -307,12 +315,26 @@ export default function ScopeMap({
           minzoom: tiles.minzoom,
           maxzoom: Math.max(tiles.minzoom, Math.min(tiles.maxzoom, SCOPE_CARTO_MAX_ZOOM)),
         });
+        // The same tiles from further out: the controller looks' plain outline.
+        for (const [source, maxzoom] of [
+          [SCOPE_SOURCES.cartoFar, SCOPE_OUTLINE_MAX_ZOOM],
+          [SCOPE_SOURCES.cartoLakes, SCOPE_LAKES_MAX_ZOOM],
+        ] as const) {
+          map.addSource(source, {
+            type: "vector",
+            tiles: tiles.tiles,
+            minzoom: tiles.minzoom,
+            maxzoom: Math.max(tiles.minzoom, Math.min(tiles.maxzoom, maxzoom)),
+          });
+        }
         map.addSource(SCOPE_SOURCES.bordersIn, {
           type: "geojson",
           data: `${window.location.origin}${INDIA_BORDERS_PATH}`,
         });
         const ctx = currentContext();
         addSourceLayers(map, SCOPE_SOURCES.carto, ctx);
+        addSourceLayers(map, SCOPE_SOURCES.cartoFar, ctx);
+        addSourceLayers(map, SCOPE_SOURCES.cartoLakes, ctx);
         addSourceLayers(map, SCOPE_SOURCES.bordersIn, ctx);
       } catch {
         // No coastline or borders; the scope works without them.
@@ -479,16 +501,23 @@ export default function ScopeMap({
     const map = mapRef.current;
     if (!ready || !map) return;
     const home = { icao, iata };
-    const airports = plain ? data.airports.filter((a) => isPlainAirport(a, home)) : data.airports;
+    const airports = data.airports.filter((a) => isDrawnAirport(a, home, preset));
     setData(map, SCOPE_SOURCES.runways, buildRunways(airports, home));
-    // The home field's centrelines always; its neighbours' only close in.
-    // The plain view has none: their ticks read as stray dashes to anyone
-    // who has not been taught them, and the arrivals draw the line anyway.
-    const runways = plain
+    // The home field's final approach courses always; a big neighbour's only
+    // close in, and shorter. The plain view has none: their ticks read as
+    // stray dashes to anyone who has not been taught them, and the arrivals
+    // draw the line anyway.
+    const courses = plain
       ? []
-      : airports.filter((a) => nearRange || isHomeAirport(a, home)).flatMap((a) => a.runways);
-    setData(map, SCOPE_SOURCES.centrelines, buildExtendedCentrelines(runways));
-  }, [ready, data.airports, icao, iata, nearRange, plain]);
+      : airports
+          .filter((a) => isHomeAirport(a, home) || (nearRange && a.size === 0))
+          .flatMap((a) =>
+            isHomeAirport(a, home)
+              ? buildExtendedCentrelines(a.runways).features
+              : buildExtendedCentrelines(a.runways, { lengthNm: NEIGHBOUR_CENTRELINE_NM, tickEveryNm: 0 }).features,
+          );
+    setData(map, SCOPE_SOURCES.centrelines, { type: "FeatureCollection", features: courses });
+  }, [ready, data.airports, icao, iata, nearRange, plain, preset]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -500,11 +529,11 @@ export default function ScopeMap({
     const map = mapRef.current;
     if (!ready || !map) return;
     const home = { icao, iata };
-    const shown = plain ? { ...data, airports: data.airports.filter((a) => isPlainAirport(a, home)) } : data;
+    const shown = { ...data, airports: data.airports.filter((a) => isDrawnAirport(a, home, preset)) };
     const points = buildScopePoints(shown, home);
     pointsRef.current = points;
     setData(map, SCOPE_SOURCES.points, scopePointsToGeoJson(points));
-  }, [ready, data, icao, iata, plain]);
+  }, [ready, data, icao, iata, preset]);
 
   // ── MAPS toggles ───────────────────────────────────────────────────
   useEffect(() => {

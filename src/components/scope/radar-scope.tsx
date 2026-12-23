@@ -62,7 +62,7 @@ import {
   type ScopeSweep,
   type ScopeTarget,
 } from "@/lib/scope/types";
-import { scopeMono } from "./scope-font";
+import { scopeConsole, scopeMono } from "./scope-font";
 import { Dcb, type DcbMenu, type DcbPanel } from "./chrome/dcb";
 import { Ssa } from "./chrome/ssa";
 import { AlertList } from "./chrome/alert-list";
@@ -71,6 +71,7 @@ import { FlightStrip } from "./chrome/flight-strip";
 import { LiveRegion } from "./chrome/live-region";
 import { ScopeCredits } from "./chrome/scope-credits";
 import { markScopeKeySeen, ScopeKey, useScopeKeySeen } from "./chrome/scope-key";
+import { ScopeLists } from "./chrome/scope-lists";
 import { PlainChrome, usePlainView } from "./chrome/plain/plain-chrome";
 import { PLAIN_COUNT_WORDS } from "./chrome/plain/plain-controls";
 
@@ -697,7 +698,7 @@ export function RadarScope({
     isPlain && plainCounts
       ? describePlainScope(plainCounts, airport.iata)
       : describeScope(shownCount, settings.range, airport.iata);
-  const armedHint = rbl.armed ? (rbl.pending ? "MEASURE: PICK THE SECOND POINT" : "MEASURE: PICK THE FIRST POINT") : null;
+  const armedHint = rbl.armed ? (rbl.pending ? "RBL: PICK THE SECOND POINT" : "RBL: PICK THE FIRST POINT") : null;
   const featuredSites = useMemo(() => featured, [featured]);
   const toggleSitePanel = useCallback(() => setPanel((p) => (p === "site" ? null : "site")), []);
   const toggleCommPanel = useCallback(() => setPanel((p) => (p === "comm" ? null : "comm")), []);
@@ -709,7 +710,7 @@ export function RadarScope({
     <main
       ref={rootRef}
       // The plain view is a page of the app, in its dark tokens and type; a controller's is its own console.
-      className={`scope-root ${isPlain ? "dark font-sans" : "scope-text"} fixed inset-0 flex flex-col overflow-hidden ${scopeMono.variable}`}
+      className={`scope-root ${isPlain ? "dark font-sans" : "scope-text"} fixed inset-0 flex flex-col overflow-hidden ${scopeMono.variable} ${scopeConsole.variable}`}
       data-preset={preset}
       style={rootStyle}
       aria-label={`${airport.iata} radar scope`}
@@ -769,7 +770,7 @@ export function RadarScope({
           selectedId={selectedId}
           rbl={isPlain ? EMPTY_RBL : rbl}
           ackedAlertIds={acked}
-          fontFamily={scopeMono.style.fontFamily}
+          fontFamily={(preset === "terminal" ? scopeConsole : scopeMono).style.fontFamily}
           reducedMotion={reducedMotion}
           epoch={epoch}
           ariaLabel={ariaLabel}
@@ -840,7 +841,18 @@ export function RadarScope({
               />
             </div>
 
-            {!keySeen && !selectedTarget && <ScopeKey preset={preset} onClose={markScopeKeySeen} />}
+            <ScopeLists
+              preset={preset}
+              airport={airport}
+              settings={settings}
+              sweep={sweep}
+              selectedId={selectedId}
+              onSelect={select}
+            />
+
+            {!keySeen && !selectedTarget && (
+              <ScopeKey preset={preset} iata={airport.iata} onClose={markScopeKeySeen} />
+            )}
 
             {selectedTarget && (
               <FlightStrip

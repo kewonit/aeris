@@ -12,7 +12,7 @@ export type PreviewAreaProps = {
   ref?: React.Ref<PreviewAreaHandle>;
   /** The system's answer to the last entry, e.g. "ILL TRK". */
   response: string | null;
-  /** What an armed tool waits for, e.g. "MEASURE: PICK THE FIRST POINT"; shown over the response. */
+  /** What an armed tool waits for, e.g. "RBL: PICK THE FIRST POINT"; shown over the response. */
   armedHint: string | null;
   onSubmit: (text: string) => void;
   /** Escape on an empty entry: the scope cancels whatever is armed or selected. */
@@ -43,7 +43,11 @@ export function PreviewArea({ ref, response, armedHint, onSubmit, onEscape, clas
   const message = armedHint ?? response;
 
   return (
-    <section aria-label="Preview area" className={`scope-preview scope-text ${className}`}>
+    <section
+      aria-label="Preview area"
+      className={`scope-preview scope-text ${className}`}
+      data-blank={!message && !text ? "" : undefined}
+    >
       <p
         role="status"
         className={`scope-preview-line ${armedHint ? "scope-tone-caution" : "scope-tone-list"}`}

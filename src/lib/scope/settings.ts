@@ -52,8 +52,8 @@ export const LIST_SIZE_MAX = 2;
 export const ALT_FILTER_MAX = 999;
 
 export const SCOPE_STORAGE_KEY = "aeris:scope";
-/** Version 2 added the plain look; older saves are dropped so everyone starts on it. */
-export const SCOPE_STORAGE_VERSION = 2;
+/** Version 3 redrew the controller looks; older saves are dropped so everyone starts on their defaults. */
+export const SCOPE_STORAGE_VERSION = 3;
 
 function freezeSettings(settings: ScopeSettings): ScopeSettings {
   Object.freeze(settings.maps);
@@ -93,51 +93,54 @@ export const DEFAULT_SCOPE_SETTINGS: Record<ScopePresetId, ScopeSettings> =
       conflictAlert: false,
     }),
     terminal: freezeSettings({
-      range: 40,
-      ringSpacing: 10,
+      range: 30,
+      ringSpacing: 5,
       maps: {
         geo: true,
         rwy: true,
         // Thousands of waypoint triangles bury the traffic; MAPS has them.
         fix: false,
-        nav: true,
+        nav: false,
         awy: false,
         airspace: false,
         labels: false,
       },
       wx: false,
-      brite: { map: 80, data: 90, wx: 30 },
+      // The FAA's map greys are drawn at about half strength on a real scope.
+      brite: { map: 55, data: 90, wx: 30 },
       history: 5,
       ptl: 0,
       leaderDir: "auto",
       leaderLen: 2,
       charSize: 1,
       listSize: 1,
-      altFilter: { lo: 0, hi: 240 },
+      // Approach control's airspace: jets passing over it are somebody else's.
+      altFilter: { lo: 0, hi: 170 },
       jRing: 0,
       conflictAlert: true,
     }),
     enroute: freezeSettings({
-      range: 80,
-      ringSpacing: 20,
+      range: 60,
+      ringSpacing: 10,
       maps: {
         geo: true,
         rwy: true,
         fix: false,
-        nav: true,
+        nav: false,
         awy: true,
         airspace: false,
         labels: false,
       },
       wx: false,
-      brite: { map: 75, data: 100, wx: 30 },
+      brite: { map: 70, data: 100, wx: 30 },
       history: 5,
       ptl: 1,
       leaderDir: "auto",
-      leaderLen: 2,
+      leaderLen: 1,
       charSize: 1,
       listSize: 1,
-      altFilter: { lo: 0, hi: 600 },
+      // Above the light aircraft, which en-route controllers do not work.
+      altFilter: { lo: 60, hi: 600 },
       jRing: 0,
       conflictAlert: true,
     }),

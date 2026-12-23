@@ -12,13 +12,16 @@ import type { ScopeColorKey, ScopePalette, ScopePresetId, ScopeSettings } from "
  * that is not using this airport is a neutral grey, and map lines stay
  * under every word.
  *
- * Terminal: the FAA's STARS colour table (DOT/FAA/TC-08/15, Table 1):
- * black glass, grey map and rings, blue targets with five fading history
- * shades, green data blocks, white for the selected one, red alerts.
+ * Terminal: the FAA's STARS colour table (DOT/FAA/TC-08/15, Table 1) and
+ * its rules for terminal displays (JO 7210.3, 3-9-1): black glass, a dim
+ * grey map, blue targets with five fading history shades, white for the
+ * blocks a controller owns, green for everyone else's, cyan for the one
+ * picked out, red alerts.
  *
  * En route: EUROCONTROL's reference HMI (EEC Report 292; CoRe 2004 style
- * guide) moved onto a dark charcoal glass: off-white labels, white track
- * symbols, grey history, a yellow range and bearing tool and clock.
+ * guide): warm mid-grey glass, taken a little darker here so small
+ * lettering keeps its contrast, off-white labels for its own traffic and
+ * grey for the rest, a yellow range and bearing tool and clock.
  *
  * Controllers colour a target by who owns it, not by what it is doing, so
  * both controller looks paint arriving, departing and passing as target.
@@ -69,11 +72,11 @@ const TERMINAL: ScopePalette = {
   // Only the plain look fills its water.
   water: "#000000",
   map: "#8C8C8C",
-  mapDim: "#6A6A6A",
-  ring: "#6E6E6E",
-  airway: "#7A7A7A",
-  symbol: "#8C8C8C",
-  compass: "#8C8C8C",
+  mapDim: "#6C6C6C",
+  ring: "#545454",
+  airway: "#606060",
+  symbol: "#7A7A7A",
+  compass: "#A0A0A0",
   target: "#1E78FF",
   arriving: "#1E78FF",
   departing: "#1E78FF",
@@ -89,35 +92,35 @@ const TERMINAL: ScopePalette = {
   highlight: "#00FFFF",
   weatherLow: "#397373",
   weatherHigh: "#7C7C40",
-  list: "#00FF00",
-  listDim: "#00A000",
-  clock: "#00FF00",
+  list: "#1EC81E",
+  listDim: "#1A911A",
+  clock: "#1EC81E",
   dcbBg: "#000000",
-  dcbButton: "#004000",
-  dcbButtonOn: "#007A00",
-  dcbText: "#FFFFFF",
-  dcbTextDim: "#7A9A7A",
+  dcbButton: "#0F2B08",
+  dcbButtonOn: "#245A16",
+  dcbText: "#F0F0F0",
+  dcbTextDim: "#7D8C79",
   history: ["#1E50C8", "#4646AA", "#323282", "#28286E", "#1E1E5A"],
 };
 
 const ENROUTE: ScopePalette = {
-  background: "#1E1F21",
-  water: "#1E1F21",
-  map: "#6B6B70",
-  mapDim: "#4A4B50",
-  ring: "#55565B",
-  airway: "#5C5D62",
-  symbol: "#8A8A90",
-  compass: "#8A8A90",
+  background: "#454141",
+  water: "#454141",
+  map: "#9A9494",
+  mapDim: "#787272",
+  ring: "#635E5E",
+  airway: "#6E6969",
+  symbol: "#8E8888",
+  compass: "#A6A0A0",
   target: "#FFFFFF",
   arriving: "#FFFFFF",
   departing: "#FFFFFF",
   passing: "#FFFFFF",
   data: "#EEEEC8",
   dataSelected: "#FFFFFF",
-  dataDim: "#A6A6A6",
-  // Light enough to letter the alert list at 4.5:1 on the charcoal glass.
-  alert: "#FF4040",
+  dataDim: "#B8B2B2",
+  // Light enough to letter the alert list at 4.5:1 on the grey glass.
+  alert: "#FF8C82",
   caution: "#FFE61F",
   vector: "#EEEEC8",
   rbl: "#FFE61F",
@@ -126,14 +129,14 @@ const ENROUTE: ScopePalette = {
   weatherLow: "#397373",
   weatherHigh: "#7C7C40",
   list: "#EEEEC8",
-  listDim: "#A6A6A6",
+  listDim: "#B8B2B2",
   clock: "#FFE61F",
-  dcbBg: "#26272A",
-  dcbButton: "#36373C",
-  dcbButtonOn: "#55575E",
-  dcbText: "#E6E6E6",
-  dcbTextDim: "#8A8A90",
-  history: ["#BCBCBC", "#9C9C9D", "#818283", "#68696A", "#545556"],
+  dcbBg: "#393535",
+  dcbButton: "#5A5555",
+  dcbButtonOn: "#7D7676",
+  dcbText: "#F5F5F0",
+  dcbTextDim: "#A39D9D",
+  history: ["#C8C3C3", "#A8A3A3", "#8D8888", "#767171", "#625D5D"],
 };
 
 export const SCOPE_PALETTES: Readonly<Record<ScopePresetId, ScopePalette>> = {

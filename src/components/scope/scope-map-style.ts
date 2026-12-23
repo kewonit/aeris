@@ -39,6 +39,10 @@ export const SCOPE_RANGE_TOLERANCE = 0.005;
 export const SCOPE_SOURCES = {
   /** CARTO's OpenStreetMap vector tiles: coastline, lakes, borders. */
   carto: "scope-carto",
+  /** The same tiles, never closer than a region's: the controller looks' simple outline. */
+  cartoFar: "scope-carto-far",
+  /** Further out still, for lakes: only the great ones are left. */
+  cartoLakes: "scope-carto-lakes",
   /** India's borders and the world's disputed lines (see tower-map-style.ts). */
   bordersIn: "scope-borders-in",
   /** OpenAIP airspace through /api/airspace-tiles. */
@@ -68,6 +72,12 @@ export const SCOPE_CARTO_STYLE_URL =
   "https://basemaps.cartocdn.com/gl/dark-matter-nolabels-gl-style/style.json";
 /** Coastlines need no finer tiles than this; MapLibre over-zooms them. */
 export const SCOPE_CARTO_MAX_ZOOM = 10;
+/**
+ * A controller's map has a shore drawn in a few straight strokes, not
+ * every creek and pier: tiles from this far out are already simplified so.
+ */
+export const SCOPE_OUTLINE_MAX_ZOOM = 7;
+export const SCOPE_LAKES_MAX_ZOOM = 6;
 
 export const SCOPE_AIRSPACE_MIN_ZOOM = 4;
 export const SCOPE_AIRSPACE_MAX_ZOOM = 14;
@@ -183,7 +193,7 @@ const LAYERS: Record<ScopeLayerId, LayerDef> = {
   "scope-wx": { type: "raster", source: SCOPE_SOURCES.wx },
   "scope-coast": {
     type: "line",
-    source: SCOPE_SOURCES.carto,
+    source: SCOPE_SOURCES.cartoFar,
     sourceLayer: "earth",
     filter: POLYGONS,
     minzoom: 0,
@@ -192,7 +202,7 @@ const LAYERS: Record<ScopeLayerId, LayerDef> = {
   },
   "scope-water": {
     type: "line",
-    source: SCOPE_SOURCES.carto,
+    source: SCOPE_SOURCES.cartoLakes,
     sourceLayer: "water",
     // Lakes and reservoirs; the sea is the coastline already.
     filter: [
@@ -208,13 +218,13 @@ const LAYERS: Record<ScopeLayerId, LayerDef> = {
         ],
       ],
     ],
-    minzoom: 7,
+    minzoom: 6,
     color: "mapDim",
     width: 0.75,
   },
   "scope-border": {
     type: "line",
-    source: SCOPE_SOURCES.carto,
+    source: SCOPE_SOURCES.cartoFar,
     sourceLayer: "boundaries",
     // Countries only, with the same border policy as /atc.
     filter: ["all", ["==", ["get", "kind_detail"], 2], UNDISPUTED_BORDERS],

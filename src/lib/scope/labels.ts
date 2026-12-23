@@ -41,6 +41,11 @@ export type LabelInput = {
   priority: number;
   /** The leader starts at the symbol's edge. */
   symbolRadius: number;
+  /**
+   * A short label that gives way: it hangs a step closer in than the
+   * scope's leader length, and is placed once the others have their place.
+   */
+  yields?: boolean;
 };
 
 export type LabelState = {
@@ -98,7 +103,7 @@ const MAX_LEN = 7;
 
 const W_LABEL = 1000;
 const W_TARGET = 600;
-const W_LEADER = 80;
+const W_LEADER = 160;
 const W_AHEAD = 40;
 const W_DIR = 12;
 const W_LEN = 15;
@@ -274,9 +279,9 @@ function cellOf(v: number): number {
 
 /* ── Solver ────────────────────────────────────────────────────────────── */
 
-type Subject = { input: LabelInput; st: LabelState; box: Box | null; current: Trial | null };
+type Subject = { input: LabelInput; st: LabelState; base: number; box: Box | null; current: Trial | null };
 type Trial = { cost: number; conflict: boolean; placement: LabelPlacement };
-type Env = { cfg: LabelConfig; grid: Grid; base: number; scratch: Box[] };
+type Env = { cfg: LabelConfig; grid: Grid; scratch: Box[] };
 
 /**
  * Places every input's block. `state` carries each label's placement and
@@ -291,11 +296,12 @@ export function solveLabels(
   keepClear: readonly { x: number; y: number; w: number; h: number }[] = [],
 ): Map<string, LabelPlacement> {
   const steps = LEADER_LENGTHS_PX[cfg.preset].length;
-  const base = clampLen(cfg.leaderLen, steps - 1);
-  const lens = [...new Set([base, base + 1, base + 2].map((l) => clampLen(l, steps - 1)))];
-  const key = `${cfg.preset}|${base}|${cfg.prefDir}`;
+  const baseOf = (input: LabelInput) =>
+    clampLen(input.yields ? Math.max(1, cfg.leaderLen - 1) : cfg.leaderLen, steps - 1);
+  const lensOf = (input: LabelInput, base: number) =>
+    [...new Set([base, base + 1, input.yields ? base : base + 2].map((l) => clampLen(l, steps - 1)))];
   const grid = new Grid();
-  const env: Env = { cfg, grid, base, scratch: [] };
+  const env: Env = { cfg, grid, scratch: [] };
 
   const present = new Set<string>();
   for (const input of inputs) {
@@ -310,6 +316,8 @@ export function solveLabels(
   // Priority first, then id, so the result never depends on input order.
   const order = [...inputs].sort((a, b) => b.priority - a.priority || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const subjects: Subject[] = order.map((input) => {
+    const base = baseOf(input);
+    const key = `${cfg.preset}|${base}|${cfg.prefDir}`;
     let st = state.get(input.id);
     if (st && !st.pinned && st.key !== key) st = undefined;
     const pref = preferredDir(input, cfg, st ? st.pref : null);
@@ -327,7 +335,7 @@ export function solveLabels(
       state.set(input.id, st);
     }
     st.pref = pref;
-    return { input, st, box: null, current: null };
+    return { input, st, base, box: null, current: null };
   });
 
   const claim = (s: Subject, p: LabelPlacement) => {
@@ -338,53 +346,56 @@ export function solveLabels(
     grid.add(s.box);
   };
 
-  // 1. Pinned labels claim their place, then labels that are clear where they are.
+  // 1. Pinned labels claim their place, then labels that are clear where they are,
+  // those that give way after all the rest.
   for (const s of subjects) if (s.st.pinned) claim(s, placeAt(s.input, s.st.dir, s.st.len, cfg));
-  const pending: Subject[] = [];
-  for (const s of subjects) {
-    if (s.st.pinned) continue;
-    const t = trial(s, s.st.dir, s.st.len, env);
-    if (t.conflict) {
-      s.st.conflicts += 1;
-      s.current = t;
-      pending.push(s);
-    } else {
-      s.st.conflicts = 0;
-      claim(s, t.placement);
-    }
-  }
-
-  // 2. Labels in conflict look for something better, unless held.
-  for (const s of pending) {
-    const st = s.st;
-    const current = s.current ?? trial(s, st.dir, st.len, env);
-    let best = { cost: current.cost, dir: st.dir, len: st.len, placement: current.placement };
-    for (const len of lens) {
-      for (let dir = 0; dir < 8; dir++) {
-        if (dir === st.dir && len === st.len) continue;
-        const t = trial(s, dir, len, env);
-        const cost = t.cost + W_SWITCH;
-        if (cost < best.cost) best = { cost, dir, len, placement: t.placement };
+  for (const group of [subjects.filter((s) => !s.input.yields), subjects.filter((s) => s.input.yields)]) {
+    const pending: Subject[] = [];
+    for (const s of group) {
+      if (s.st.pinned) continue;
+      const t = trial(s, s.st.dir, s.st.len, env);
+      if (t.conflict) {
+        s.st.conflicts += 1;
+        s.current = t;
+        pending.push(s);
+      } else {
+        s.st.conflicts = 0;
+        claim(s, t.placement);
       }
-      // Good enough at this length: do not reach for a longer leader.
-      if (best.cost < W_TARGET) break;
     }
-    const mayMove = cfg.now - st.since >= HOLD_MS || st.conflicts >= FORCE_CONFLICTS;
-    if (mayMove && (best.dir !== st.dir || best.len !== st.len)) {
-      st.dir = best.dir;
-      st.len = best.len;
-      st.since = cfg.now;
-      st.conflicts = 0;
-      st.clearSince = null;
-      claim(s, best.placement);
-    } else {
-      claim(s, current.placement);
+
+    // 2. Labels in conflict look for something better, unless held.
+    for (const s of pending) {
+      const st = s.st;
+      const current = s.current ?? trial(s, st.dir, st.len, env);
+      let best = { cost: current.cost, dir: st.dir, len: st.len, placement: current.placement };
+      for (const len of lensOf(s.input, s.base)) {
+        for (let dir = 0; dir < 8; dir++) {
+          if (dir === st.dir && len === st.len) continue;
+          const t = trial(s, dir, len, env);
+          const cost = t.cost + W_SWITCH;
+          if (cost < best.cost) best = { cost, dir, len, placement: t.placement };
+        }
+        // Good enough at this length: do not reach for a longer leader.
+        if (best.cost < W_TARGET) break;
+      }
+      const mayMove = cfg.now - st.since >= HOLD_MS || st.conflicts >= FORCE_CONFLICTS;
+      if (mayMove && (best.dir !== st.dir || best.len !== st.len)) {
+        st.dir = best.dir;
+        st.len = best.len;
+        st.since = cfg.now;
+        st.conflicts = 0;
+        st.clearSince = null;
+        claim(s, best.placement);
+      } else {
+        claim(s, current.placement);
+      }
     }
   }
 
   // 3. Walk back toward the preferred place one step at a time, once clear for a while.
   for (const s of subjects) {
-    const st = s.st;
+    const { st, base } = s;
     if (st.pinned) continue;
     if (st.dir === st.pref && st.len === base) {
       st.clearSince = null;
@@ -440,11 +451,12 @@ function trial(s: Subject, dir: number, len: number, env: Env): Trial {
   if (ax !== bx || ay !== by) {
     const boxes = grid.query(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay), env.scratch);
     for (const o of boxes) {
-      if (o.kind === LABEL && o.owner !== input.id && segmentHitsBox(ax, ay, bx, by, o)) cost += W_LEADER;
+      // Across a label it garbles the text, across a target it seems to be that one's.
+      if (o.owner !== input.id && segmentHitsBox(ax, ay, bx, by, o)) cost += W_LEADER;
     }
   }
 
-  cost += W_DIR * dirSteps(p.dir, s.st.pref) + W_LEN * Math.abs(p.len - env.base);
+  cost += W_DIR * dirSteps(p.dir, s.st.pref) + W_LEN * Math.abs(p.len - s.base);
   // En route the label trails: never within 90 degrees of the speed vector.
   if (likeEnroute(cfg.preset) && input.trackDeg !== null && angleDiff(p.dir * 45, input.trackDeg) < 90) {
     cost += W_AHEAD;
@@ -476,7 +488,24 @@ function stepToward(dir: number, len: number, pref: number, base: number): { dir
 }
 
 /** Liang–Barsky: does the segment touch the box? */
-function segmentHitsBox(x0: number, y0: number, x1: number, y1: number, b: Box): boolean {
+export type Segment = { x0: number; y0: number; x1: number; y1: number };
+
+/** Whether two lines cross. */
+export function segmentsCross(a: Segment, b: Segment): boolean {
+  const side = (s: Segment, x: number, y: number) => (s.x1 - s.x0) * (y - s.y0) - (s.y1 - s.y0) * (x - s.x0);
+  return (
+    side(a, b.x0, b.y0) * side(a, b.x1, b.y1) < 0 && side(b, a.x0, a.y0) * side(b, a.x1, a.y1) < 0
+  );
+}
+
+/** Whether a line crosses or touches a box. */
+export function segmentHitsBox(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  b: { x: number; y: number; w: number; h: number },
+): boolean {
   const dx = x1 - x0;
   const dy = y1 - y0;
   const p = [-dx, dx, -dy, dy];

@@ -122,12 +122,12 @@ test("a missing altimeter says so", () => {
   assert.equal(first, "1504/05");
 });
 
-test("the count shows shown over total only when the filter hides some", () => {
+test("the en-route count shows shown over total only when the filter hides some", () => {
   assert.equal(formatTargetCount(96, 143), "96/143");
   assert.equal(formatTargetCount(143, 143), "143");
-  const all = terminalSsaLines(input({ sweep: { lagMs: 0, targets: [target(), target({ id: "b" })] } }));
-  assert.ok(all.some((line) => ssaLineText(line) === "AIRCRAFT 2"));
-  assert.ok(terminalSsaLines(input()).some((line) => ssaLineText(line) === "AIRCRAFT 1/2"));
+  const all = enrouteSsaLines(input({ sweep: { lagMs: 0, targets: [target(), target({ id: "b" })] } }));
+  assert.ok(all.some((line) => ssaLineText(line).endsWith("AIRCRAFT 2")));
+  assert.ok(enrouteSsaLines(input()).some((line) => ssaLineText(line).endsWith("AIRCRAFT 1/2")));
 });
 
 test("the source line names the provider and says when it is limited or lost", () => {
@@ -143,23 +143,26 @@ test("the source line names the provider and says when it is limited or lost", (
   assert.deepEqual(sourceLine({ ...OK_FEED, online: false }), { text: "SRC OFFLINE", tone: "alert" });
 });
 
-test("the terminal status area reads clock, source, range, filter, altimeter, count and delay", () => {
+test("the terminal status area reads clock, feed, range, filters, altimeter and delay", () => {
   const lines = terminalSsaLines(input()).map(ssaLineText);
   assert.deepEqual(lines, [
     "1504/05 29.92",
-    "SRC ADSB.LOL OK",
-    "40NM RINGS 10 AHEAD 1.0",
-    "ALT 001-240",
+    "ADSB.LOL FUSED",
+    "40NM PTL: 1.0",
+    "001 240 U  000 999 A",
     "JFK 29.92A",
-    "AIRCRAFT 1/2",
     "DELAY 8S",
   ]);
+  // A feed that is not answering says so, and stays when the area folds.
+  const lost = terminalSsaLines(input({ feed: { ...OK_FEED, online: false } }))[1];
+  assert.deepEqual(lost.segments, [{ text: "FEED OFFLINE", tone: "alert" }]);
+  assert.equal(lost.keepShort, true);
 });
 
 test("conflict alert off is stated, and on says nothing", () => {
   const off = terminalSsaLines(input({ settings: { ...SETTINGS, conflictAlert: false } })).map(ssaLineText);
-  assert.ok(off.includes("CONFLICT OFF"));
-  assert.ok(!terminalSsaLines(input()).map(ssaLineText).includes("CONFLICT OFF"));
+  assert.ok(off.includes("CA OFF"));
+  assert.ok(!terminalSsaLines(input()).map(ssaLineText).includes("CA OFF"));
 });
 
 test("the en-route block leads with QNH and range, then source and level filter", () => {
@@ -168,14 +171,14 @@ test("the en-route block leads with QNH and range, then source and level filter"
   );
   assert.deepEqual(lines.map(ssaLineText), [
     "EGLL Q1013",
-    "80NM RINGS 20 AHEAD 1.0",
+    "80NM RINGS 20 VECTOR 1",
     "SRC ADSB.LOL OK AIRCRAFT 1/2",
     "LVL 000-600",
     "DELAY 8S",
   ]);
   assert.deepEqual(
     lines.filter((l) => l.keepShort).map(ssaLineText),
-    ["EGLL Q1013", "80NM RINGS 20 AHEAD 1.0"],
+    ["EGLL Q1013", "80NM RINGS 20 VECTOR 1"],
   );
 });
 
@@ -245,7 +248,7 @@ test("the status area renders its lines on the server", () => {
     }),
   );
   assert.match(html, /----\/-- 29\.92/);
-  assert.match(html, /SRC ADSB\.LOL OK/);
+  assert.match(html, /ADSB\.LOL FUSED/);
   assert.match(html, /JFK 29\.92A/);
   const enroute = renderToStaticMarkup(
     createElement(Ssa, {
@@ -261,7 +264,7 @@ test("the status area renders its lines on the server", () => {
   assert.match(enroute, /KJFK Q----/);
 });
 
-test("the alert list renders blinking rows and nothing when empty", () => {
+test("the alert list renders blinking rows, and empty only its heading on a US scope", () => {
   const em = target({ id: "ccc333", callsign: "AAL12", squawk: "7700", emergency: "emergency" });
   const props = {
     preset: "terminal" as const,
@@ -272,14 +275,17 @@ test("the alert list renders blinking rows and nothing when empty", () => {
     onAck: () => {},
   };
   const html = renderToStaticMarkup(createElement(AlertList, props));
-  assert.match(html, /CA\/SPC/);
+  assert.match(html, /LA\/CA\/MCI/);
   assert.match(html, /scope-blink/);
   assert.match(html, /AAL12/);
   const acked = renderToStaticMarkup(
     createElement(AlertList, { ...props, acked: new Set([emergencyAlertId("ccc333", "emergency")]) }),
   );
   assert.doesNotMatch(acked, /scope-blink/);
-  assert.equal(renderToStaticMarkup(createElement(AlertList, { ...props, targets: [] })), "");
+  const empty = renderToStaticMarkup(createElement(AlertList, { ...props, targets: [] }));
+  assert.match(empty, /scope-alerts-empty/);
+  assert.doesNotMatch(empty, /<button/);
+  assert.equal(renderToStaticMarkup(createElement(AlertList, { ...props, preset: "enroute", targets: [] })), "");
 });
 
 test("the alert list shows five rows, then how many more wait", () => {

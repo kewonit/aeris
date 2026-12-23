@@ -1,5 +1,6 @@
 import {
   LEADER_DIRECTIONS,
+  type ControllerPresetId,
   type JRingNm,
   type LeaderDirection,
   type RingSpacing,
@@ -13,8 +14,10 @@ import { JRING_STEPS, PTL_STEPS, RANGE_LADDER, RING_STEPS, stepIn, stepRange } f
  * steps, and which buttons a width of screen keeps. The bar itself
  * (components/scope/chrome/dcb.tsx) only draws and wires these.
  *
- * Values are lettered as STARS letters them: capitals, three-digit
- * altitudes in hundreds of feet, OFF for a tool at zero.
+ * Controls are lettered as the real consoles letter them, abbreviations
+ * and all, each with its plain name for a tooltip and a screen reader.
+ * Values follow STARS: capitals, three-digit altitudes in hundreds of
+ * feet, OFF for a tool at zero.
  */
 
 /* ── Spinners ─────────────────────────────────────────────────────────── */
@@ -42,6 +45,15 @@ export type SettingsUpdate = {
 
 /** A step: up or down (times over, finer with Shift), or straight to a limit. */
 export type SpinMove = { dir: 1 | -1; times?: number; fine?: boolean } | { to: "min" | "max" };
+
+/** The lettering on every control, as a US approach scope and a European console have it. */
+type Lettering = Readonly<Record<ControllerPresetId, string>>;
+
+function lettering(def: Lettering, preset: ScopePresetId): string {
+  return preset === "enroute" ? def.enroute : def.terminal;
+}
+
+const both = (label: string): Lettering => ({ terminal: label, enroute: label });
 
 export type SpinnerView = {
   /** Lettering on the button: "RANGE". */
@@ -83,7 +95,7 @@ const LEADER_NAMES: Record<LeaderDirection, string> = {
 };
 
 type SpinnerDef = {
-  label: string;
+  label: Lettering;
   name: string;
   get: (s: ScopeSettings) => number;
   min: (s: ScopeSettings, preset: ScopePresetId) => number;
@@ -142,7 +154,7 @@ function numberSpinner(min: number, max: number, size: number): Pick<SpinnerDef,
 
 function briteSpinner(
   which: keyof typeof BRITE,
-  label: string,
+  label: Lettering,
   name: string,
   offAtZero: boolean,
 ): SpinnerDef {
@@ -159,7 +171,7 @@ function briteSpinner(
 
 const SPINNERS: Record<SpinnerId, SpinnerDef> = {
   range: {
-    label: "RANGE",
+    label: both("RANGE"),
     name: "Range",
     get: (s) => s.range,
     min: () => RANGE_LADDER[0],
@@ -170,7 +182,7 @@ const SPINNERS: Record<SpinnerId, SpinnerDef> = {
     speak: (v) => `Range, ${Math.round(v)} nautical miles`,
   },
   rr: {
-    label: "RINGS",
+    label: { terminal: "RR", enroute: "RINGS" },
     name: "Range rings",
     get: (s) => s.ringSpacing,
     ...listSpinner(() => RING_STEPS),
@@ -179,7 +191,7 @@ const SPINNERS: Record<SpinnerId, SpinnerDef> = {
     speak: (v) => (v === 0 ? "Range rings, off" : `Range rings, every ${v} nautical miles`),
   },
   history: {
-    label: "TRAIL",
+    label: { terminal: "HISTORY", enroute: "TRAIL" },
     name: "Trail",
     get: (s) => s.history,
     ...numberSpinner(0, HISTORY_MAX, 1),
@@ -188,7 +200,7 @@ const SPINNERS: Record<SpinnerId, SpinnerDef> = {
     speak: (v) => (v === 0 ? "Trail, off" : `Trail, ${plural(v, "dot", "dots")}`),
   },
   ptl: {
-    label: "AHEAD",
+    label: { terminal: "PTL", enroute: "VECTOR" },
     name: "Line ahead",
     get: (s) => s.ptl,
     ...listSpinner((preset) => PTL_STEPS[preset]),
@@ -197,7 +209,7 @@ const SPINNERS: Record<SpinnerId, SpinnerDef> = {
     speak: (v) => (v === 0 ? "Line ahead, off" : `Line ahead, ${plural(v, "minute", "minutes")}`),
   },
   jring: {
-    label: "RING",
+    label: { terminal: "J-RING", enroute: "RING" },
     name: "Ring round the selected aircraft",
     get: (s) => s.jRing,
     ...listSpinner(() => JRING_STEPS),
@@ -205,11 +217,11 @@ const SPINNERS: Record<SpinnerId, SpinnerDef> = {
     show: (v) => (v === 0 ? "OFF" : String(v)),
     speak: (v) => (v === 0 ? "Ring, off" : `Ring, ${v} nautical miles`),
   },
-  briteMap: briteSpinner("map", "MAP", "Map brightness", true),
-  briteData: briteSpinner("data", "LABELS", "Label brightness", false),
-  briteWx: briteSpinner("wx", "WEATHER", "Weather brightness", false),
+  briteMap: briteSpinner("map", { terminal: "MPA", enroute: "MAP" }, "Map brightness", true),
+  briteData: briteSpinner("data", { terminal: "FDB", enroute: "LABEL" }, "Label brightness", false),
+  briteWx: briteSpinner("wx", both("WX"), "Weather brightness", false),
   ldrDir: {
-    label: "SIDE",
+    label: { terminal: "LDR DIR", enroute: "LABEL" },
     name: "Label side",
     get: (s) => Math.max(0, LEADER_CHOICES.indexOf(s.leaderDir)),
     ...numberSpinner(0, LEADER_CHOICES.length - 1, 1),
@@ -222,7 +234,7 @@ const SPINNERS: Record<SpinnerId, SpinnerDef> = {
     wrap: true,
   },
   ldrLen: {
-    label: "DISTANCE",
+    label: { terminal: "LDR", enroute: "LEADER" },
     name: "Label distance",
     get: (s) => s.leaderLen,
     ...numberSpinner(0, LEADER_LEN_MAX, 1),
@@ -231,7 +243,7 @@ const SPINNERS: Record<SpinnerId, SpinnerDef> = {
     speak: (v) => `Label distance, ${v}`,
   },
   charData: {
-    label: "LABELS",
+    label: { terminal: "DATA", enroute: "LABEL" },
     name: "Label size",
     get: (s) => s.charSize,
     ...numberSpinner(0, CHAR_SIZE_MAX, 1),
@@ -240,7 +252,7 @@ const SPINNERS: Record<SpinnerId, SpinnerDef> = {
     speak: (v) => `Label size, ${v + 1} of ${CHAR_SIZE_MAX + 1}`,
   },
   charList: {
-    label: "STATUS",
+    label: { terminal: "LISTS", enroute: "LISTS" },
     name: "Status text size",
     get: (s) => s.listSize,
     ...numberSpinner(0, LIST_SIZE_MAX, 1),
@@ -250,7 +262,7 @@ const SPINNERS: Record<SpinnerId, SpinnerDef> = {
   },
   // The two ends of the altitude filter never cross.
   altLo: {
-    label: "FROM",
+    label: both("LOWER"),
     name: "Lowest altitude shown",
     get: (s) => s.altFilter.lo,
     min: () => 0,
@@ -261,7 +273,7 @@ const SPINNERS: Record<SpinnerId, SpinnerDef> = {
     speak: (v) => `Lowest altitude shown, ${feet(v)}`,
   },
   altHi: {
-    label: "TO",
+    label: both("UPPER"),
     name: "Highest altitude shown",
     get: (s) => s.altFilter.hi,
     min: (s) => s.altFilter.lo,
@@ -277,7 +289,7 @@ export function spinnerView(id: SpinnerId, settings: ScopeSettings, preset: Scop
   const def = SPINNERS[id];
   const now = def.get(settings);
   return {
-    label: def.label,
+    label: lettering(def.label, preset),
     value: def.show(now),
     name: def.name,
     now: Math.round(now * 10) / 10,
@@ -317,7 +329,7 @@ export function spinnerStep(
 
 /* ── Button values ────────────────────────────────────────────────────── */
 
-/** The ALTITUDE button: both ends, "001 240". */
+/** The FILTER button: both ends, "001 240". */
 export function altFilterValue(filter: ScopeSettings["altFilter"]): string {
   return `${formatHundreds(filter.lo)} ${formatHundreds(filter.hi)}`;
 }
@@ -326,12 +338,7 @@ export function altFilterText(filter: ScopeSettings["altFilter"]): string {
   return `Altitudes shown, ${feet(filter.lo)} to ${feet(filter.hi)}`;
 }
 
-/** The LABELS button: side and distance, "AUTO 2". */
-export function leaderValue(settings: Pick<ScopeSettings, "leaderDir" | "leaderLen">): string {
-  return `${settings.leaderDir === "auto" ? "AUTO" : settings.leaderDir} ${settings.leaderLen}`;
-}
-
-/** The MEASURE button: ARMED while picking, else how many lines are drawn. */
+/** The RBL button: ARMED while picking, else how many lines are drawn. */
 export function rblValue(rbl: { count: number; armed: boolean }): string {
   if (rbl.armed) return "ARMED";
   return rbl.count > 0 ? String(rbl.count) : "";
@@ -341,15 +348,19 @@ export function onOff(on: boolean): string {
   return on ? "ON" : "OFF";
 }
 
-/** The STYLE button: a US approach scope or a European en-route one. */
+/** The MODE button: a US approach (terminal) scope or a European en-route one. */
 export function modeValue(preset: ScopePresetId): string {
-  return preset === "terminal" ? "US" : "EU";
+  return preset === "terminal" ? "TRML" : "ENRT";
 }
 
 /* ── Which buttons a screen keeps ─────────────────────────────────────── */
 
 /** phone < 640 px; medium 640–1279 px; wide from 1280 px (Tailwind sm and xl). */
 export type DcbLayout = "phone" | "medium" | "wide";
+
+/** The video maps with a key of their own on a wide bar, in map-number order. */
+export const DCB_MAP_KEYS = ["geo", "rwy", "fix", "nav", "awy", "labels"] as const;
+export type DcbMapKey = (typeof DCB_MAP_KEYS)[number];
 
 export type DcbButtonKey =
   | "back"
@@ -358,9 +369,11 @@ export type DcbButtonKey =
   | "offcntr"
   | "rr"
   | "maps"
+  | DcbMapKey
   | "wx"
   | "brite"
-  | "ldr"
+  | "ldrdir"
+  | "ldrlen"
   | "char"
   | "mode"
   | "site"
@@ -375,36 +388,72 @@ export type DcbButtonKey =
   | "shift"
   | "menu";
 
+/** A key's lettering; the spinners' is their own (spinnerView). */
+const BUTTON_LETTERING = {
+  plain: both("PLAIN"),
+  offcntr: { terminal: "OFF CNTR", enroute: "CENTRE" },
+  maps: both("MAPS"),
+  geo: both("COAST"),
+  rwy: both("RUNWAY"),
+  fix: both("FIXES"),
+  nav: { terminal: "NAVAID", enroute: "BEACON" },
+  awy: { terminal: "AIRWAY", enroute: "ROUTES" },
+  airspace: both("AIRSPC"),
+  labels: both("NAMES"),
+  wx: both("WX"),
+  brite: { terminal: "BRITE", enroute: "BRIGHT" },
+  char: { terminal: "CHAR SIZE", enroute: "TEXT SIZE" },
+  mode: both("MODE"),
+  site: { terminal: "SITE", enroute: "FIELD" },
+  altfil: { terminal: "FILTER", enroute: "LEVELS" },
+  rbl: both("RBL"),
+  ca: { terminal: "CA", enroute: "STCA" },
+  comm: { terminal: "COMM", enroute: "RADIO" },
+  help: both("HELP"),
+  shift: { terminal: "SHIFT", enroute: "MORE" },
+  menu: both("MENU"),
+} as const satisfies Record<string, Lettering>;
+
+export type LetteredKey = keyof typeof BUTTON_LETTERING;
+
+export function buttonLabel(key: LetteredKey, preset: ScopePresetId): string {
+  return lettering(BUTTON_LETTERING[key], preset);
+}
+
 /**
- * Every button, in the order STARS lays them out, then MORE and MENU. The
- * way back to the plain view sits beside the way back to the map.
+ * The bar, cell by cell, in the order STARS lays it out: a cell is one
+ * full key, or two half ones over each other. The way back to the plain
+ * view sits under the way back to the map.
  */
-export const DCB_BUTTONS: readonly DcbButtonKey[] = [
-  "back",
-  "plain",
-  "range",
-  "offcntr",
-  "rr",
-  "maps",
-  "wx",
-  "brite",
-  "ldr",
-  "char",
-  "mode",
-  "site",
-  "history",
-  "ptl",
-  "altfil",
-  "rbl",
-  "jring",
-  "ca",
-  "comm",
-  "help",
-  "shift",
-  "menu",
+export const DCB_CELLS: readonly (readonly DcbButtonKey[])[] = [
+  ["back", "plain"],
+  ["range"],
+  ["offcntr"],
+  ["rr"],
+  ["maps"],
+  ["geo", "rwy"],
+  ["fix", "nav"],
+  ["awy", "labels"],
+  ["wx"],
+  ["brite"],
+  ["ldrdir", "ldrlen"],
+  ["char"],
+  ["mode"],
+  ["site"],
+  ["history", "ptl"],
+  ["altfil"],
+  ["rbl", "jring"],
+  ["ca"],
+  ["comm"],
+  ["help"],
+  ["shift"],
+  ["menu"],
 ];
 
-/** The main bar's controls that MORE swaps out (1–9). */
+/** Every key, in the bar's order. */
+export const DCB_BUTTONS: readonly DcbButtonKey[] = DCB_CELLS.flat();
+
+/** The main bar's controls that SHIFT swaps out. */
 const MAIN: ReadonlySet<DcbButtonKey> = new Set([
   "range",
   "offcntr",
@@ -412,12 +461,14 @@ const MAIN: ReadonlySet<DcbButtonKey> = new Set([
   "maps",
   "wx",
   "brite",
-  "ldr",
+  "ldrdir",
+  "ldrlen",
   "char",
   "mode",
 ]);
-/** The auxiliary bar's (11–16). */
+/** The auxiliary bar's. */
 const AUX: ReadonlySet<DcbButtonKey> = new Set(["history", "ptl", "altfil", "rbl", "jring", "ca"]);
+const MAP_KEYS: ReadonlySet<DcbButtonKey> = new Set(DCB_MAP_KEYS);
 
 export function isAuxButton(key: DcbButtonKey): boolean {
   return AUX.has(key);
@@ -427,11 +478,15 @@ export function isMainButton(key: DcbButtonKey): boolean {
   return MAIN.has(key);
 }
 
+export function isMapKey(key: DcbButtonKey): key is DcbMapKey {
+  return MAP_KEYS.has(key);
+}
+
 /**
  * Whether a button shows. Wide screens show the whole bar. Medium ones
  * show the main bar or, shifted, the auxiliary one, as STARS swaps its
- * two. Phones keep back, plain, range, site and comm, and the rest go in
- * MENU.
+ * two, and leave the single maps to the MAPS menu. Phones keep back,
+ * plain, range, site and comm, and the rest go in MENU.
  */
 export function dcbButtonVisible(key: DcbButtonKey, layout: DcbLayout, shifted: boolean): boolean {
   if (key === "shift") return layout === "medium";
@@ -439,19 +494,20 @@ export function dcbButtonVisible(key: DcbButtonKey, layout: DcbLayout, shifted: 
   if (key === "back" || key === "plain" || key === "site" || key === "comm") return true;
   if (layout === "phone") return key === "range";
   if (layout === "wide") return true;
+  if (MAP_KEYS.has(key)) return false;
   if (MAIN.has(key)) return !shifted;
   if (AUX.has(key)) return shifted;
   return true;
 }
 
-/** The buttons that lead the bar whatever it shows. */
-const FIRST: readonly DcbButtonKey[] = ["back", "plain"];
-
-/** Bar order: shifted, the auxiliary controls take the main ones' place. */
-export function dcbButtonOrder(shifted: boolean): readonly DcbButtonKey[] {
-  if (!shifted) return DCB_BUTTONS;
-  const aux = DCB_BUTTONS.filter((k) => AUX.has(k));
-  const main = DCB_BUTTONS.filter((k) => MAIN.has(k));
-  const rest = DCB_BUTTONS.filter((k) => !FIRST.includes(k) && !AUX.has(k) && !MAIN.has(k));
-  return [...FIRST, ...aux, ...main, ...rest];
+/** Cells in bar order: shifted, the auxiliary controls take the main ones' place. */
+export function dcbCellOrder(shifted: boolean): readonly (readonly DcbButtonKey[])[] {
+  if (!shifted) return DCB_CELLS;
+  const aux = DCB_CELLS.filter(([k]) => AUX.has(k));
+  const main = DCB_CELLS.filter(([k]) => MAIN.has(k) || MAP_KEYS.has(k));
+  const [first, ...others] = DCB_CELLS.filter((cell) => !aux.includes(cell) && !main.includes(cell));
+  return [first, ...aux, ...main, ...others];
 }
+
+/** The keys the phone's MENU sheet lists: every one, less the maps the MAPS menu has. */
+export const DCB_SHEET_KEYS: readonly DcbButtonKey[] = DCB_BUTTONS.filter((k) => !MAP_KEYS.has(k));

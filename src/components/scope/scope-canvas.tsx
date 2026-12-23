@@ -30,15 +30,20 @@ import {
 } from "@/lib/scope/activity";
 import { createStcaState, detectConflicts } from "@/lib/scope/conflicts";
 import { createEmergencyHold, heldEmergencies } from "@/lib/scope/emergency-hold";
-import { blinkOn, formatBlock, timeSharePhase, TIME_SHARE_PERIOD_MS } from "@/lib/scope/format";
+import { controllerAlerts, controllerTargets } from "@/lib/scope/controller";
+import { blinkOn, controllerRole, formatBlock, timeSharePhase, TIME_SHARE_PERIOD_MS } from "@/lib/scope/format";
 import { glideFrameMs } from "@/lib/scope/glide";
 import {
   nearestPlacement,
   pin,
+  placeAt,
+  segmentHitsBox,
+  segmentsCross,
   solveLabels,
   unpin,
   type LabelConfig,
   type LabelInput,
+  type Segment,
   type LabelPlacement,
   type LabelState,
 } from "@/lib/scope/labels";
@@ -46,6 +51,7 @@ import { plainTags, type PlainTag } from "@/lib/scope/plain-labels";
 import { queryRadiusNm } from "@/lib/scope/settings";
 import { emergencyAlertId } from "@/lib/scope/ssa";
 import {
+  isControllerPreset,
   LEADER_DIRECTIONS,
   type DataBlock,
   type LeaderDirection,
@@ -61,6 +67,7 @@ import {
   type ScopeTarget,
 } from "@/lib/scope/types";
 import {
+  contains,
   affineFromMap,
   blockBlinks,
   blockColumns,
@@ -73,7 +80,6 @@ import {
   mercatorY,
   offScreen,
   PLAIN_HISTORY_DOTS,
-  pxPerNm,
   symbolRadiusPx,
   targetAlertStates,
   TOUCH_HIT_SLOP_PX,
@@ -111,10 +117,14 @@ const MAX_BLOCKS = 300;
  * anything else over the glass that marks itself with data-scope-chrome.
  */
 const CHROME_SELECTOR =
-  ".scope-west > *, .scope-ssa-clock, .scope-strip, .scope-key, .scope-credits, [data-scope-chrome]";
+  ".scope-west > :not([data-blank]), .scope-ssa-clock, .scope-list, .scope-strip, .scope-key, .scope-credits, [data-scope-chrome]";
 const NO_RECTS: readonly Rect[] = [];
 /** Clear glass kept round each block when blocks are thinned out. */
-const BLOCK_GAP_PX = 1;
+const BLOCK_GAP_PX = 3;
+/** A block on the glass counts this much more than one off it, so a crowded picture holds still. */
+const LETTERED_BONUS = 0.4;
+/** Line height over letter size: the console face carries its own room. */
+const LINE_RATIO: Record<ScopePresetId, number> = { plain: 1.15, terminal: 1.08, enroute: 1.15 };
 /** Selected, alerting and emergency blocks rank at or above this and are always lettered. */
 const FORCED_PRIORITY = 2;
 /** A press that moves further than this is a pan or a drag, not a click. */
@@ -328,7 +338,7 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
     /* Lettering */
 
     const loadFont = () => {
-      const { fontFamily, settings } = propsRef.current;
+      const { fontFamily, preset, settings } = propsRef.current;
       const sizePx = charSizePx(settings.charSize);
       const key = `${fontFamily}|${sizePx}`;
       if (key === fontKey) return;
@@ -341,7 +351,7 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
         .then(() => {
           // A newer size was asked for while this one loaded.
           if (destroyed || fontKey !== key) return;
-          font = renderer.measureFont(fontFamily, sizePx);
+          font = renderer.measureFont(fontFamily, sizePx, LINE_RATIO[preset]);
           tagFamily = sans;
           needsSolve = true;
           requestFrame();
@@ -353,22 +363,31 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
     const runSweep = (atMs: number) => {
       const p = propsRef.current;
       const settings = p.settings;
-      targets = buildTargets(table, trailMapRef.current, atMs, {
+      const everything = buildTargets(table, trailMapRef.current, atMs, {
         centre: centre(),
         // The plain view spaces its trail out as it zooms out, so it keeps more history.
         settings: p.preset === "plain" ? { ...settings, history: PLAIN_HISTORY_DOTS } : settings,
         maxRangeNm: queryRadiusNm(settings.range),
       });
-      alerts = settings.conflictAlert
-        ? detectConflicts(stca, targets, {
+      const conflicts = settings.conflictAlert
+        ? detectConflicts(stca, everything, {
             preset: p.preset,
             origin: centre(),
             fieldElevationFt: p.airport.elevationFt ?? 0,
             runwayHeadings: p.airport.runwayHeadings,
           }, atMs)
         : [];
-      activities = updateActivities(activityState, targets, fieldContext(), atMs);
-      queue = landingQueue(targets, activities);
+      activities = updateActivities(activityState, everything, fieldContext(), atMs);
+      queue = landingQueue(everything, activities);
+      const controller = isControllerPreset(p.preset) ? p.preset : null;
+      targets = controller
+        ? controllerTargets(everything, activities, {
+            preset: controller,
+            selectedId: p.selectedId,
+            qnhHpa: p.qnhHpa,
+          })
+        : everything;
+      alerts = controller ? controllerAlerts(conflicts, activities) : conflicts;
       held = heldEmergencies(emergencyHold, targets, atMs);
       sweepAtMs = atMs;
       const offset = clockOffsetMs(clock);
@@ -468,25 +487,48 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
         const { charW, lineH } = font;
         const { width, height } = renderer.size();
         const states = targetAlertStates(alerts, p.ackedAlertIds);
+        if (solve || !chrome) chrome = chromeRects();
+        const panels = chrome;
+        const letter = (t: ScopeTarget, hovered: boolean): DataBlock | null => {
+          const activity = activities.get(t.id);
+          return formatBlock(t, {
+            preset: p.preset,
+            selected: t.id === p.selectedId,
+            nowMs: now,
+            reducedMotion: p.reducedMotion,
+            alert: states.get(t.id) ?? "none",
+            emergencyAcked: t.emergency
+              ? p.ackedAlertIds.has(emergencyAlertId(t.id, t.emergency))
+              : false,
+            role: controllerRole(activity),
+            runway: activity?.runway ?? null,
+            hovered,
+          });
+        };
         const candidate = (t: ScopeTarget, priority?: number): Candidate | null => {
           const selected = t.id === p.selectedId;
           const x = affine.ax * mercatorX(t.lng, p.airport.lng) + affine.bx;
           const y = affine.ay * mercatorY(t.lat) + affine.by;
           if (!selected && offScreen(x, y, width, height, CULL_MARGIN_PX)) return null;
-          const alert = states.get(t.id) ?? "none";
-          const block = formatBlock(t, {
-            preset: p.preset,
-            selected,
-            nowMs: now,
-            reducedMotion: p.reducedMotion,
-            alert,
-            emergencyAcked: t.emergency
-              ? p.ackedAlertIds.has(emergencyAlertId(t.id, t.emergency))
-              : false,
-          });
+          // Under a list: neither the target nor its block is drawn.
+          if (!selected && panels.some((box) => contains(box, x, y, symbolRadiusPx(p.preset)))) return null;
+          const block = letter(t, false);
           if (!block) return null;
-          return { t, block, x, y, priority: priority ?? labelPriority(t, selected, alert !== "none") };
+          const owned = controllerRole(activities.get(t.id)) !== null;
+          return { t, block, x, y, priority: priority ?? labelPriority(t, selected, states.has(t.id), owned) };
         };
+        const labelInput = ({ t, block, x, y, priority }: Candidate): LabelInput => ({
+          id: t.id,
+          x,
+          y,
+          w: blockColumns(block) * charW,
+          h: block.lines.length * lineH,
+          trackDeg: t.trackDeg,
+          priority,
+          symbolRadius: symbolRadiusPx(p.preset),
+          // Other people's short blocks sit closer in, so the airport's own stand out.
+          yields: block.level === "partial" || block.level === "limited",
+        });
 
         let kept: Candidate[] = [];
         if (solve || !solved) {
@@ -498,20 +540,8 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
           candidates.sort((a, b) => b.priority - a.priority || (a.t.id < b.t.id ? -1 : 1));
           kept = candidates.slice(0, MAX_BLOCKS);
           labelInputs = new Map();
-          const inputs: LabelInput[] = kept.map(({ t, block, x, y, priority }) => {
-            const input: LabelInput = {
-              id: t.id,
-              x,
-              y,
-              w: blockColumns(block) * charW,
-              h: block.lines.length * lineH,
-              trackDeg: t.trackDeg,
-              priority,
-              symbolRadius: symbolRadiusPx(p.preset, pxPerNm(affine, t.lat)),
-            };
-            labelInputs.set(t.id, input);
-            return input;
-          });
+          const inputs = kept.map(labelInput);
+          for (const input of inputs) labelInputs.set(input.id, input);
           solved = {
             placements: solveLabels(inputs, labelState, cfg),
             priorities: new Map(kept.map((c) => [c.t.id, c.priority])),
@@ -525,20 +555,46 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
           }
         }
         placements = solved.placements;
+
+        // Under the pointer a shortened or hidden block is written out in
+        // full where it hangs, and the solver never hears of it.
+        const under = hoverId === null ? undefined : targets.find((t) => t.id === hoverId);
+        const whole = under && under.id !== p.selectedId ? letter(under, true) : null;
+        if (under && whole) {
+          let c = kept.find((k) => k.t.id === under.id);
+          if (!c) {
+            const x = affine.ax * mercatorX(under.lng, p.airport.lng) + affine.bx;
+            const y = affine.ay * mercatorY(under.lat) + affine.by;
+            c = { t: under, block: whole, x, y, priority: 0 };
+            kept.push(c);
+          }
+          c.block = whole;
+          const at = labelState.get(under.id);
+          const place = placeAt(labelInput(c), at?.dir ?? 0, at?.len ?? cfg.leaderLen, cfg);
+          placements = new Map(placements).set(under.id, place);
+        }
         for (const c of kept) blocks.set(c.t.id, c.block);
 
         // Where the solver could not keep blocks apart (a busy airport on a
-        // small screen), a block that would cover another or the status
-        // lettering, or run off the screen, is left out: its target keeps
+        // small screen), a block that would cover another, a target, a
+        // leader or a list, or run off the screen, is left out: its target keeps
         // its symbol and history, and the block shows on hover or
         // selection. Blocks already shown go first, so a crowded picture
         // does not flicker from sweep to sweep.
         const rank = (c: Candidate) =>
           c.priority >= FORCED_PRIORITY || c.t.id === hoverId
             ? 10 + c.priority
-            : c.priority + (lettered.has(c.t.id) ? 1 : 0);
-        if (solve || !chrome) chrome = chromeRects();
-        const taken = [...chrome];
+            : c.priority + (lettered.has(c.t.id) ? LETTERED_BONUS : 0);
+        // Every other target counts as covered glass too, a pixel in from its edge.
+        const symbols = targets.flatMap((t) => {
+          if (t.filtered && t.id !== p.selectedId) return [];
+          const r = symbolRadiusPx(p.preset) - 1;
+          const x = affine.ax * mercatorX(t.lng, p.airport.lng) + affine.bx;
+          const y = affine.ay * mercatorY(t.lat) + affine.by;
+          return [{ id: t.id, x: x - r, y: y - r, w: 2 * r, h: 2 * r }];
+        });
+        const taken = [...panels];
+        const leaders: Segment[] = [];
         const shown = new Set<string>();
         for (const c of [...kept].sort((a, b) => rank(b) - rank(a) || (a.t.id < b.t.id ? -1 : 1))) {
           const place = placements.get(c.t.id);
@@ -554,11 +610,30 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
           };
           const clipped =
             box.x < 0 || box.y < 0 || box.x + box.w > width || box.y + box.h > height;
-          if (rank(c) < 10 && (clipped || taken.some((other) => overlaps(other, box)))) {
+          const leader = {
+            x0: c.x + place.leaderStart.x,
+            y0: c.y + place.leaderStart.y,
+            x1: c.x + place.leaderEnd.x,
+            y1: c.y + place.leaderEnd.y,
+          };
+          const blocked = () =>
+            clipped ||
+            taken.some((other) => overlaps(other, box) || segmentHitsBox(leader.x0, leader.y0, leader.x1, leader.y1, other)) ||
+            symbols.some(
+              (other) =>
+                other.id !== c.t.id &&
+                (overlaps(other, box) || segmentHitsBox(leader.x0, leader.y0, leader.x1, leader.y1, other)),
+            ) ||
+            leaders.some(
+              (other) =>
+                segmentHitsBox(other.x0, other.y0, other.x1, other.y1, box) || segmentsCross(leader, other),
+            );
+          if (rank(c) < 10 && blocked()) {
             blocks.delete(c.t.id);
             continue;
           }
           taken.push(box);
+          leaders.push(leader);
           shown.add(c.t.id);
         }
         lettered = shown;
@@ -569,10 +644,10 @@ export default function ScopeCanvas(props: ScopeCanvasProps) {
           }
         }
         // Lowest priority first, so the most important block is drawn on top.
-        order = kept
+        order = [...kept]
+          .sort((a, b) => rank(a) - rank(b) || (a.t.id < b.t.id ? 1 : -1))
           .map(({ t }) => t.id)
-          .filter((id) => shown.has(id))
-          .reverse();
+          .filter((id) => shown.has(id));
       }
       // The plain view draws no conflict alerts, so it has none to blink.
       if (p.preset !== "plain" && alerts.some((alert) => !p.ackedAlertIds.has(alert.id))) {

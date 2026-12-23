@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   blinkOn,
   blockLevel,
+  controllerRole,
   emergencyKind,
   emergencyLabel,
   formatAltitude,
@@ -11,6 +12,7 @@ import {
   formatSpeedTens,
   nextTrend,
   PLAIN_NAME_MAX_CHARS,
+  positionSymbol,
   plainName,
   pressureCorrectionFt,
   timeSharePhase,
@@ -48,8 +50,10 @@ function target(over: Partial<ScopeTarget> = {}): ScopeTarget {
   };
 }
 
+/** The airport's own arrival, unless a test says otherwise. */
 function ctx(over: Partial<FormatContext> = {}): FormatContext {
   return {
+    role: "A",
     preset: "terminal",
     selected: false,
     nowMs: 0,
@@ -104,8 +108,10 @@ test("a climb arrow appears at 500 ft/min and stays until 200", () => {
   assert.equal(nextTrend(-1, -100), 0);
   assert.equal(nextTrend(1, -600), -1);
   assert.equal(nextTrend(1, null), 0);
-  assert.equal(lines(block(target({ trend: 1, typeCode: null })))[1], "180↑ 31H");
-  assert.equal(lines(block(target({ trend: -1, typeCode: null })))[1], "180↓ 31H");
+  // Only the en-route label shows it: a US approach scope has none.
+  assert.equal(lines(block(target({ trend: 1 }), { preset: "enroute" }))[1], "180 ↑");
+  assert.equal(lines(block(target({ trend: -1 }), { preset: "enroute" }))[1], "180 ↓");
+  assert.equal(lines(block(target({ trend: 1, typeCode: null })))[1], "180  31 H");
 });
 
 test("time-share and blink run on the clock", () => {
@@ -121,15 +127,18 @@ test("time-share and blink run on the clock", () => {
   assert.equal(blinkOn(1_000), true);
 });
 
-test("a terminal block shows speed for two seconds and type for one", () => {
+test("a terminal block shows altitude and speed for two seconds, runway and type for one", () => {
   const t = target();
   const at = (nowMs: number) => lines(block(t, { nowMs }))[1];
   assert.deepEqual(lines(block(t, { nowMs: 0 }))[0], "UAL899");
-  assert.equal(at(0).trimEnd(), "180  31H");
-  assert.equal(at(1_999).trimEnd(), "180  31H");
+  assert.equal(at(0).trimEnd(), "180  31 H");
+  assert.equal(at(1_999).trimEnd(), "180  31 H");
   assert.equal(at(2_000), "180  B77W");
   assert.equal(at(2_999), "180  B77W");
-  assert.equal(at(3_000).trimEnd(), "180  31H");
+  assert.equal(at(3_000).trimEnd(), "180  31 H");
+  // Lined up with a runway, that takes the altitude's place.
+  assert.equal(lines(block(t, { nowMs: 2_000, runway: "04R" }))[1], "04R  B77W");
+  assert.equal(lines(block(t, { nowMs: 2_000, runway: "9" }))[1], "9    B77W");
   // Both halves are one width, so the block does not jump as it cycles.
   assert.equal(at(0).length, at(2_000).length);
 });
@@ -137,17 +146,17 @@ test("a terminal block shows speed for two seconds and type for one", () => {
 test("a block with no type never time-shares", () => {
   const t = target({ typeCode: null });
   for (const nowMs of [0, 2_000, 2_500]) {
-    assert.equal(lines(block(t, { nowMs }))[1], "180  31H");
+    assert.equal(lines(block(t, { nowMs }))[1], "180  31 H");
   }
 });
 
 test("speed holds while alerting, coasting or under reduced motion", () => {
   const t = target();
-  assert.equal(lines(block(t, { nowMs: 2_500, reducedMotion: true }))[1], "180  31H");
-  assert.equal(lines(block(t, { nowMs: 2_500, alert: "active" }))[2], "180  31H");
+  assert.equal(lines(block(t, { nowMs: 2_500, reducedMotion: true }))[1], "180  31 H");
+  assert.equal(lines(block(t, { nowMs: 2_500, alert: "active" }))[2], "180  31 H");
   assert.equal(
     lines(block(target({ squawk: "7700", emergency: "emergency" }), { nowMs: 2_500 }))[2],
-    "180  31H",
+    "180  31 H",
   );
   assert.equal(lines(block(target({ status: "coast" }), { nowMs: 2_500 }))[1], "180  CST");
 });
@@ -155,13 +164,13 @@ test("speed holds while alerting, coasting or under reduced motion", () => {
 test("a heavy, a super and a 757 read H, J and F", () => {
   const read = (typeCode: string, wake: ScopeTarget["wake"]) =>
     lines(block(target({ typeCode, wake })))[1].trimEnd();
-  assert.equal(read("B77W", "H"), "180  31H");
-  assert.equal(read("A388", "J"), "180  31J");
-  assert.equal(read("B752", "M"), "180  31F");
+  assert.equal(read("B77W", "H"), "180  31 H");
+  assert.equal(read("A388", "J"), "180  31 J");
+  assert.equal(read("B752", "M"), "180  31 F");
   assert.equal(read("B738", "M"), "180  31");
 });
 
-test("a VFR aircraft reads V before its wake letter", () => {
+test("a VFR aircraft shows its altitude alone, and its name to whoever points at it", () => {
   const vfr = target({
     callsign: "N24614",
     altitudeFt: 2_200,
@@ -172,11 +181,10 @@ test("a VFR aircraft reads V before its wake letter", () => {
     vfr: true,
     squawk: "1200",
   });
-  assert.deepEqual(lines(block(vfr)), ["N24614", "022↓ 12V"]);
-  const heavyVfr = target({ typeCode: null, vfr: true });
-  assert.equal(lines(block(heavyVfr))[1], "180  31VH");
-  // En route has no VFR letter.
-  assert.equal(lines(block(vfr, { preset: "enroute" }))[2], "12L");
+  assert.deepEqual(lines(block(vfr, { role: null })), ["022"]);
+  assert.deepEqual(lines(block(vfr, { role: null, hovered: true })), ["N24614", "022  12"]);
+  assert.equal(positionSymbol(vfr, null), "V");
+  assert.deepEqual(lines(block(vfr, { role: null, preset: "enroute" })), ["N24614", "022 ↓"]);
 });
 
 test("emergencies come from the squawk first, then the broadcast status", () => {
@@ -237,8 +245,8 @@ test("a conflict alert reads CA, blinking until acknowledged; STCA en route", ()
 test("an ident blinks ID after the callsign", () => {
   const b = block(target({ ident: true }));
   assert.deepEqual(b.lines[0], [
-    { text: "UAL899", color: "data" },
-    { text: " ID", color: "data", blink: true },
+    { text: "UAL899", color: "dataSelected" },
+    { text: " ID", color: "dataSelected", blink: true },
   ]);
 });
 
@@ -246,10 +254,14 @@ test("an aircraft with no callsign gets squawk over altitude", () => {
   const t = target({ callsign: null, trend: 1 });
   const b = block(t);
   assert.equal(b.level, "limited");
-  assert.deepEqual(lines(b), ["4521", "180↑"]);
+  assert.deepEqual(lines(b), ["4521", "180"]);
   assert.deepEqual(lines(block(t, { preset: "enroute" })), ["4521", "180 ↑"]);
-  // Selected, it adds its speed and its address.
-  assert.deepEqual(lines(block(t, { selected: true })), ["4521", "180↑ 31", "A1B2C3"]);
+  // Selected, it adds its speed and type.
+  assert.deepEqual(lines(block(t, { selected: true })), ["4521", "180  31 H"]);
+  // With no code either there is only the height, and picked, the address.
+  const bare = target({ callsign: null, squawk: null, typeCode: null });
+  assert.deepEqual(lines(block(bare)), ["180"]);
+  assert.deepEqual(lines(block(bare, { selected: true })), ["A1B2C3", "180  31 H"]);
 });
 
 test("callsigns are cut to the block's width", () => {
@@ -258,13 +270,13 @@ test("callsigns are cut to the block's width", () => {
   assert.equal(lines(block(t, { preset: "enroute" }))[0], "ABCDEFGH");
 });
 
-test("selected altitude reads S240 on a full terminal block only", () => {
+test("a picked terminal block turns cyan and keeps to two lines", () => {
   const t = target({ selectedAltFt: 24_000, typeCode: null });
-  assert.deepEqual(lines(block(t)), ["UAL899", "180  31H"]);
+  assert.deepEqual(lines(block(t)), ["UAL899", "180  31 H"]);
   const full = block(t, { selected: true });
   assert.equal(full.level, "full");
-  assert.deepEqual(lines(full), ["UAL899", "180  31H", "4521 S240"]);
-  assert.ok(full.lines.every((line) => line.every((s) => s.color === "dataSelected")));
+  assert.deepEqual(lines(full), ["UAL899", "180  31 H"]);
+  assert.ok(full.lines.every((line) => line.every((s) => s.color === "highlight")));
   // En route it is a bare level beside the actual one, never S240.
   const enroute = lines(block(t, { selected: true, preset: "enroute" }));
   assert.ok(enroute.every((line) => !line.includes("S240")));
@@ -304,7 +316,9 @@ test("a coasting target reads CST", () => {
   const coast = target({ status: "coast", typeCode: null });
   const b = block(coast);
   assert.deepEqual(lines(b), ["UAL899", "180  CST"]);
-  assert.ok(b.lines.every((line) => line.every((s) => s.color === "dataDim")));
+  const others = block(coast, { role: null });
+  assert.deepEqual(lines(others), ["180  CST"]);
+  assert.ok(others.lines.every((line) => line.every((s) => s.color === "dataDim")));
   assert.deepEqual(lines(block(target({ status: "coast" }), { preset: "enroute" })), [
     "UAL899",
     "180",
@@ -317,7 +331,39 @@ test("a filtered target has no block unless selected", () => {
   assert.equal(blockLevel(t, false), null);
   assert.equal(formatBlock(t, ctx()), null);
   assert.equal(blockLevel(t, true), "full");
-  assert.equal(blockLevel(target(), false), "standard");
+  // Under the pointer it is written out, wherever it flies.
+  assert.equal(blockLevel(t, false, null, true), "standard");
+});
+
+test("the airport's own traffic gets a full label, anyone else's a short one", () => {
+  const t = target({ typeCode: null });
+  assert.equal(blockLevel(t, false, "D"), "standard");
+  assert.equal(blockLevel(t, false, null), "partial");
+  assert.equal(blockLevel(target({ vfr: true }), false, null), "limited");
+
+  const own = block(t, { role: "D" });
+  assert.deepEqual(lines(own), ["UAL899", "180  31 H"]);
+  assert.ok(own.lines.every((line) => line.every((s) => s.color === "dataSelected")));
+  const other = block(t, { role: null });
+  assert.deepEqual(lines(other), ["180  31"]);
+  assert.ok(other.lines.every((line) => line.every((s) => s.color === "data")));
+
+  // En route: bright and three lines for its own, grey with flight and level for the rest.
+  const sector = block(target(), { role: null, preset: "enroute" });
+  assert.deepEqual(lines(sector), ["UAL899", "180"]);
+  assert.ok(sector.lines.every((line) => line.every((s) => s.color === "dataDim")));
+  assert.equal(lines(block(target(), { preset: "enroute" })).length, 3);
+});
+
+test("the letter on a target says which controller would have it", () => {
+  assert.equal(controllerRole({ kind: "arriving" }), "A");
+  assert.equal(controllerRole({ kind: "departing" }), "D");
+  assert.equal(controllerRole({ kind: "passing" }), null);
+  assert.equal(controllerRole(undefined), null);
+  assert.equal(positionSymbol(target(), "A"), "A");
+  assert.equal(positionSymbol(target({ vfr: true }), "D"), "D");
+  assert.equal(positionSymbol(target({ vfr: true }), null), "V");
+  assert.equal(positionSymbol(target(), null), "*");
 });
 
 test("no block ever carries a destination or an assigned altitude", () => {
@@ -409,10 +455,9 @@ test("no plain name is longer than a label can hold", () => {
   }
 });
 
-test("the plain view has no data block, and the controller labels are as they were", () => {
+test("the plain view has no data block", () => {
   const t = target();
   assert.equal(formatBlock(t, ctx({ preset: "plain" })), null);
   assert.equal(formatBlock(t, ctx({ preset: "plain", selected: true })), null);
-  assert.deepEqual(lines(block(t)), ["UAL899", "180  31H "]);
   assert.equal(emergencyLabel("radio", "plain"), "RF");
 });

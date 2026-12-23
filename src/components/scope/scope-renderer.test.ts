@@ -3,7 +3,10 @@ import { test } from "node:test";
 import { markRadiusPx } from "@/lib/scope/marks";
 import {
   affineFromPoints,
+  compassLayout,
+  contains,
   firstClearBox,
+  labelPriority,
   mercatorX,
   mercatorY,
   PLAIN_HISTORY_DOTS,
@@ -51,10 +54,10 @@ test("before the map loads, aircraft are placed where the map will open", () => 
 /* The plain view. */
 
 test("a plain mark's reach follows its size; the controller looks keep their symbol", () => {
-  assert.equal(targetRadiusPx("plain", { wake: "L", rotorcraft: false }, 50), 5.5);
-  assert.equal(targetRadiusPx("plain", { wake: "H", rotorcraft: false }, 50), 9);
-  assert.equal(targetRadiusPx("plain", { wake: "M", rotorcraft: true }, 50), markRadiusPx("rotor"));
-  assert.equal(targetRadiusPx("enroute", { wake: "H", rotorcraft: false }, 50), targetRadiusPx("enroute", { wake: "L", rotorcraft: false }, 50));
+  assert.equal(targetRadiusPx("plain", { wake: "L", rotorcraft: false }), 5.5);
+  assert.equal(targetRadiusPx("plain", { wake: "H", rotorcraft: false }), 9);
+  assert.equal(targetRadiusPx("plain", { wake: "M", rotorcraft: true }), markRadiusPx("rotor"));
+  assert.equal(targetRadiusPx("enroute", { wake: "H", rotorcraft: false }), targetRadiusPx("enroute", { wake: "L", rotorcraft: false }));
 });
 
 test("a runway number sits short of its threshold, on the side aircraft land from", () => {
@@ -127,4 +130,50 @@ test("labels keep off the home runways, from end to end and past each number", (
   // An end with no partner keeps a square of its own; no ends, no boxes.
   assert.equal(runwayClearBoxes([{ x: 0, y: 0, headingDeg: 90 }], 6, 0).length, 1);
   assert.deepEqual(runwayClearBoxes([], 6, 20), []);
+});
+
+/* The controller looks. */
+
+test("the compass has a bearing every ten degrees, and none lie on each other", () => {
+  const cell = { charW: 9, lineH: 13 };
+  const wide = compassLayout(1500, 860, cell);
+  assert.equal(wide.ticks.length, 72);
+  assert.equal(wide.labels.length, 36);
+  assert.ok(wide.labels.every((l) => l.x >= 0 && l.y >= 0 && l.x + l.w <= 1500 && l.y + l.h <= 860));
+  // On a phone the ones that would touch are left out.
+  for (const [w, h] of [[375, 700], [1500, 860], [700, 320]]) {
+    const { labels } = compassLayout(w, h, cell);
+    assert.ok(labels.length > 12);
+    for (const a of labels) {
+      for (const b of labels) {
+        if (a === b) continue;
+        assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, `${a.text} ${b.text}`);
+      }
+    }
+  }
+});
+
+test("a crowded spot goes to the picked, the alerting, the emergency, then the airport's own", () => {
+  const near = { distanceNm: 1, emergency: null } as Parameters<typeof labelPriority>[0];
+  const far = { ...near, distanceNm: 90 };
+  const order = [
+    labelPriority(far, true, false),
+    labelPriority(far, false, true),
+    labelPriority({ ...far, emergency: "radio" }, false, false),
+    labelPriority(near, false, false, true),
+    labelPriority(far, false, false, true),
+    labelPriority(near, false, false),
+    labelPriority(far, false, false),
+  ];
+  assert.deepEqual(order, [...order].sort((a, b) => b - a));
+  assert.equal(new Set(order).size, order.length);
+  // The airport's own still wins over a passing block that is already lettered (+0.4).
+  assert.ok(labelPriority(far, false, false, true) > labelPriority(near, false, false) + 0.4);
+});
+
+test("a target under a list, or cut by its edge, counts as covered", () => {
+  const box = { x: 100, y: 100, w: 50, h: 20 };
+  assert.ok(contains(box, 120, 110));
+  assert.ok(!contains(box, 96, 110));
+  assert.ok(contains(box, 96, 110, 6));
 });

@@ -4,7 +4,7 @@ import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { DEFAULT_SCOPE_SETTINGS, SCOPE_STORAGE_KEY } from "@/lib/scope/settings";
+import { DEFAULT_SCOPE_SETTINGS, SCOPE_STORAGE_KEY, SCOPE_STORAGE_VERSION } from "@/lib/scope/settings";
 import type { ScopeState } from "@/lib/scope/types";
 
 import { useScopeSettings } from "./use-scope-settings";
@@ -27,7 +27,7 @@ function Capture({ onRender }: { onRender: (api: ReturnType<typeof useScopeSetti
 test("the server renders the scope with the default settings", () => {
   assert.equal(
     renderToStaticMarkup(createElement(Probe)),
-    "<output>plain 25 80</output>",
+    "<output>plain 25 60</output>",
   );
 });
 
@@ -83,25 +83,25 @@ test("a visit opens the address's look and saves each look's changes apart", (t)
     const raw = stored.get(SCOPE_STORAGE_KEY);
     assert.ok(raw);
     const envelope = JSON.parse(raw) as { v: number; data: ScopeState };
-    assert.equal(envelope.v, 2);
+    assert.equal(envelope.v, SCOPE_STORAGE_VERSION);
     return envelope.data;
   };
 
-  update("range", 60);
+  update("range", 100);
   let saved = settle();
   assert.equal(saved.preset, "enroute");
-  assert.equal(saved.sets.enroute.range, 60);
+  assert.equal(saved.sets.enroute.range, 100);
   // The old save's terminal range went with it.
   assert.deepEqual(saved.sets.terminal, DEFAULT_SCOPE_SETTINGS.terminal);
   assert.deepEqual(saved.sets.plain, DEFAULT_SCOPE_SETTINGS.plain);
-  assert.equal(addresses.at(-1), "/scope/jfk?range=60&mode=enrt");
+  assert.equal(addresses.at(-1), "/scope/jfk?range=100&mode=enrt");
 
   setPreset("plain");
   update("range", 30);
   saved = settle();
   assert.equal(saved.preset, "plain");
   assert.equal(saved.sets.plain.range, 30);
-  assert.equal(saved.sets.enroute.range, 60);
+  assert.equal(saved.sets.enroute.range, 100);
   assert.equal(addresses.at(-1), "/scope/jfk?range=30");
 
   setPreset("terminal");
@@ -118,6 +118,6 @@ test("a visit opens the address's look and saves each look's changes apart", (t)
   saved = settle();
   assert.deepEqual(saved.sets.terminal, DEFAULT_SCOPE_SETTINGS.terminal);
   assert.deepEqual(saved.sets.plain, DEFAULT_SCOPE_SETTINGS.plain);
-  assert.equal(saved.sets.enroute.range, 60);
+  assert.equal(saved.sets.enroute.range, 100);
   assert.equal(addresses.at(-1), "/scope/jfk");
 });

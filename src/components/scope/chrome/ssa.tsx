@@ -100,11 +100,12 @@ export function Ssa({ preset, airport, settings, sweep, feed, altimeterHpa, clas
         className={`scope-ssa scope-text ${listSizeClass(settings.listSize)} ${className}`}
       >
         {!enroute && (
-          // STARS heads its status area with a red triangle; while it's there,
-          // the system is up.
-          <p className="scope-ssa-mark scope-tone-alert" aria-hidden="true">
-            ▼
-          </p>
+          // STARS heads its status area with a red triangle in a box; while
+          // it's there, the system is up.
+          <svg className="scope-ssa-mark" viewBox="0 0 11 11" aria-hidden="true">
+            <path className="scope-ssa-box" d="M.5.5h10v10H.5z" />
+            <path className="scope-ssa-up" d="M2 3h7L5.5 8.5z" />
+          </svg>
         )}
         {lines.map((line) => (
           <Line key={line.key} line={line} />

@@ -1,4 +1,5 @@
 import { lookupAirline, lookupAirlineIata, parseFlightNumber } from "@/lib/airlines";
+import type { Activity } from "./activity";
 import type {
   BlockLevel,
   BlockSegment,
@@ -14,12 +15,21 @@ import { terminalWakeSuffix } from "./wake";
 /*
  * Data blocks: the text beside each target, in the three looks.
  *
+ * A controller's screen is quiet because it letters in full only the
+ * traffic that is theirs. The scope plays the controllers of one airport,
+ * so the aircraft landing at and leaving it are its own, and the rest are
+ * other people's: drawn, but shortened.
+ *
  * Terminal follows STARS (vNAS CRC and vice reproductions; FAA figure
- * TC-TN-10/04): altitude in hundreds of feet, ground speed in tens of
- * knots time-shared with the aircraft type, a wake letter after the
- * speed, alerts on a line above. En route follows the EUROCONTROL
- * reference label (EEC Report 292): callsign, level with trend arrow,
- * then speed, wake and type.
+ * TC-TN-10/04). Its own aircraft have a white full block: callsign, then
+ * altitude in hundreds of feet and speed in tens of knots, which give way
+ * for a second in three to the runway and the type. Anyone else's is a
+ * green partial block, altitude and speed alone, and a VFR aircraft's a
+ * limited one, altitude alone. Alerts go on a line above.
+ *
+ * En route follows the EUROCONTROL reference label (EEC Report 292):
+ * callsign, level with trend arrow, then speed, wake and type for its own
+ * traffic, and callsign over level in grey for the rest.
  *
  * The plain look is for someone who has never seen a scope: the flight
  * as a passenger would name it, over its height and speed in full units.
@@ -39,7 +49,29 @@ export type FormatContext = {
   alert: "none" | "active" | "acked";
   /** The target's emergency has been acknowledged, so its label stops blinking. */
   emergencyAcked?: boolean;
+  /** Which of the airport's controllers has it; null for traffic that is not the airport's. */
+  role?: ControllerRole | null;
+  /** The runway it is lined up to land on, for the terminal block's scratchpad. */
+  runway?: string | null;
+  /** Under the pointer: its block is written out in full. */
+  hovered?: boolean;
 };
+
+/**
+ * The letter on an aircraft the scope's own controllers have: A for
+ * approach, bringing it in to land, D for departure, taking it away.
+ */
+export type ControllerRole = "A" | "D";
+
+export function controllerRole(activity: Pick<Activity, "kind"> | null | undefined): ControllerRole | null {
+  if (activity?.kind === "arriving") return "A";
+  return activity?.kind === "departing" ? "D" : null;
+}
+
+/** The position symbol over a terminal target: whose it is, V for VFR, or an asterisk. */
+export function positionSymbol(t: Pick<ScopeTarget, "vfr">, role: ControllerRole | null): string {
+  return role ?? (t.vfr ? "V" : "*");
+}
 
 /**
  * Trend arrows come on at this rate and go off below the lower one, so a
@@ -49,7 +81,7 @@ export type FormatContext = {
 export const TREND_ON_FPM = 500;
 export const TREND_OFF_FPM = 200;
 
-/** STARS time-share: speed for 2 s, then type for 1 s (vice's default rhythm). */
+/** STARS time-share: altitude and speed for 2 s, then runway and type for 1 s (vice's default rhythm). */
 export const TIME_SHARE_PERIOD_MS = 3_000;
 const TIME_SHARE_SPEED_MS = 2_000;
 /** Blinking text: on for 500 ms, off for 500 ms, as vice draws it. */
@@ -117,8 +149,8 @@ export function blinkOn(nowMs: number): boolean {
 /**
  * How far pressure altitude reads above true altitude at a QNH, in feet:
  * the ISA pressure-altitude equation. About +281 ft at 1003 hPa and
- * -454 ft at 1030 hPa. For the status line only: targets always show
- * pressure altitude, as broadcast.
+ * -454 ft at 1030 hPa. A terminal scope takes it off what aircraft
+ * broadcast (controllerTargets); elsewhere they read as broadcast.
  */
 export function pressureCorrectionFt(qnhHpa: number): number {
   return 145_366.45 * (1 - Math.pow(qnhHpa / 1013.25, 0.190284));
@@ -202,17 +234,21 @@ export function emergencyLabel(
 
 /**
  * Which block a target gets: none when the altitude filter hides it, full
- * when selected, limited without a callsign (squawk over altitude), else
- * standard.
+ * when selected, standard for the scope's own traffic and whatever is
+ * under the pointer, partial for anyone else's, and limited without a
+ * callsign or for a VFR aircraft, which no controller here has.
  */
 export function blockLevel(
   t: ScopeTarget,
   selected: boolean,
+  role: ControllerRole | null = null,
+  hovered = false,
 ): BlockLevel | null {
-  if (t.filtered && !selected) return null;
+  if (t.filtered && !selected && !hovered) return null;
   if (selected) return "full";
   if (!t.callsign) return "limited";
-  return "standard";
+  if (role !== null || hovered) return "standard";
+  return t.vfr ? "limited" : "partial";
 }
 
 type Line = BlockSegment[];
@@ -241,9 +277,20 @@ function alertLine(t: ScopeTarget, ctx: FormatContext): Line | null {
   return line.length > 0 ? line : null;
 }
 
-function bodyColor(t: ScopeTarget, selected: boolean): ScopeColorKey {
+/**
+ * Terminal: cyan for the selected block, white for the scope's own, green
+ * for the rest. En route: a white plaque for the selected one, the label
+ * colour for its own and grey for the rest.
+ */
+function bodyColor(t: ScopeTarget, ctx: FormatContext): ScopeColorKey {
+  if (ctx.preset === "terminal") {
+    if (ctx.selected) return "highlight";
+    if (ctx.role) return "dataSelected";
+    return t.status === "coast" ? "dataDim" : "data";
+  }
+  if (ctx.selected) return "dataSelected";
   if (t.status === "coast") return "dataDim";
-  return selected ? "dataSelected" : "data";
+  return ctx.role || ctx.hovered ? "data" : "dataDim";
 }
 
 function acid(callsign: string, chars: number): string {
@@ -260,83 +307,61 @@ function beaconOrAddress(t: ScopeTarget): string {
   return t.squawk ?? t.id.toUpperCase();
 }
 
-/** Selected altitude in hundreds of feet, three digits, or null. */
-function selectedHundreds(t: ScopeTarget): string | null {
-  return t.selectedAltFt === null ? null : formatAltitude(t.selectedAltFt);
-}
+/** The width of the terminal's second field: "28 H" and "B772" alike. */
+const TERMINAL_FIELD_CHARS = 4;
 
-function terminalLines(
-  t: ScopeTarget,
-  level: BlockLevel,
-  ctx: FormatContext,
-  alerting: boolean,
-): Line[] {
-  const color = bodyColor(t, ctx.selected);
+function terminalLines(t: ScopeTarget, level: BlockLevel, ctx: FormatContext, alerting: boolean): Line[] {
+  const color = bodyColor(t, ctx);
   const coast = t.status === "coast";
-  const altitude = formatAltitude(t.altitudeFt) + trendChar(t.trend);
+  const altitude = formatAltitude(t.altitudeFt);
   const ident = t.ident ? seg(" ID", color, true) : null;
-  const lines: Line[] = [];
+  const speed = coast ? "CST" : formatSpeedTens(t.groundSpeedKt);
 
-  if (level === "limited" || !t.callsign) {
-    // Squawk over altitude, as an unassociated STARS track.
-    const first = beaconOrAddress(t);
-    lines.push(ident ? [seg(first, color), ident] : [seg(first, color)]);
-    if (level === "limited") {
-      lines.push([seg(altitude.trimEnd(), color)]);
-      return lines;
-    }
-    // Selected: the speed and the aircraft's address join it.
-    const speed = coast ? "CST" : formatSpeedTens(t.groundSpeedKt);
-    lines.push([seg(`${altitude} ${speed}`.trimEnd(), color)]);
-    if (t.squawk !== null) lines.push([seg(t.id.toUpperCase(), color)]);
+  // Someone else's: altitude and speed. VFR: altitude alone.
+  if (level === "partial" || (level === "limited" && t.callsign)) {
+    const only = level === "partial" ? `${altitude}  ${speed}`.trimEnd() : altitude;
+    return [ident ? [seg(only, color), ident] : [seg(only, color)]];
+  }
+
+  // With neither a name nor a code there is only the height to give.
+  if (level === "limited" && !t.squawk) return [ident ? [seg(altitude, color), ident] : [seg(altitude, color)]];
+
+  const first = t.callsign ? acid(t.callsign, TERMINAL_ACID_CHARS) : beaconOrAddress(t);
+  const lines: Line[] = [ident ? [seg(first, color), ident] : [seg(first, color)]];
+  if (level === "limited") {
+    // Beacon code over altitude, as an unassociated STARS track.
+    lines.push([seg(altitude, color)]);
     return lines;
   }
 
-  lines.push(
-    ident
-      ? [seg(acid(t.callsign, TERMINAL_ACID_CHARS), color), ident]
-      : [seg(acid(t.callsign, TERMINAL_ACID_CHARS), color)],
-  );
-
-  const speed = coast
-    ? "CST"
-    : formatSpeedTens(t.groundSpeedKt) + (t.vfr ? "V" : "") + terminalWakeSuffix(t);
+  const suffix = terminalWakeSuffix(t);
+  const right = coast ? speed : `${speed}${suffix ? ` ${suffix}` : ""}`;
   const type = typeField(t);
-  const timeShares = type !== null && !coast && !alerting && !ctx.reducedMotion;
-  let right = speed;
-  if (timeShares) {
-    // Both halves padded alike, so the block keeps its width as it cycles.
-    const width = Math.max(speed.length, type.length);
-    right = (timeSharePhase(ctx.nowMs) === 0 ? speed : type).padEnd(width);
+  const timeShares = !coast && !alerting && !ctx.reducedMotion && (type !== null || Boolean(ctx.runway));
+  if (!timeShares) {
+    lines.push([seg(`${altitude}  ${right}`.trimEnd(), color)]);
+    return lines;
   }
-  const second = `${altitude} ${right}`;
-  lines.push([seg(timeShares ? second : second.trimEnd(), color)]);
-
-  if (level === "full") {
-    const selectedAlt = selectedHundreds(t);
-    const third = [t.squawk, selectedAlt === null ? null : `S${selectedAlt}`]
-      .filter((part) => part !== null)
-      .join(" ");
-    if (third) lines.push([seg(third, color)]);
-  }
+  // Both halves padded alike, so the block keeps its width as it cycles.
+  const fields =
+    timeSharePhase(ctx.nowMs) === 0
+      ? [altitude, right]
+      : [(ctx.runway ?? altitude).slice(0, 3).padEnd(3), type ?? right];
+  lines.push([seg(`${fields[0]}  ${fields[1].padEnd(TERMINAL_FIELD_CHARS)}`, color)]);
   return lines;
 }
 
 function enrouteLines(t: ScopeTarget, level: BlockLevel, ctx: FormatContext): Line[] {
-  const color = bodyColor(t, ctx.selected);
+  const color = bodyColor(t, ctx);
   const coast = t.status === "coast";
   const altitude = `${formatAltitude(t.altitudeFt)} ${trendChar(t.trend)}`;
-  const lines: Line[] = [];
+  const name = t.callsign ? acid(t.callsign, ENROUTE_ACID_CHARS) : beaconOrAddress(t);
+  const lines: Line[] = [[seg(name, color)]];
 
-  if (level === "limited") {
-    lines.push([seg(beaconOrAddress(t), color)]);
+  if (level === "limited" || level === "partial") {
     lines.push([seg(altitude.trimEnd(), color)]);
     return lines;
   }
-
-  lines.push([
-    seg(t.callsign ? acid(t.callsign, ENROUTE_ACID_CHARS) : beaconOrAddress(t), color),
-  ]);
 
   // The selected level only where it says something: the aircraft is
   // climbing or descending to it, not sitting on it.
@@ -463,7 +488,7 @@ function blockKey(
 export function formatBlock(t: ScopeTarget, ctx: FormatContext): DataBlock | null {
   // The plain view writes its own labels (plain-labels.ts).
   if (ctx.preset === "plain") return null;
-  const level = blockLevel(t, ctx.selected);
+  const level = blockLevel(t, ctx.selected, ctx.role ?? null, ctx.hovered);
   if (level === null) return null;
   const alert = alertLine(t, ctx);
   const body =

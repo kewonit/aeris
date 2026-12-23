@@ -16,14 +16,16 @@ import {
 } from "react";
 import Link from "next/link";
 import {
-  DCB_BUTTONS,
+  DCB_MAP_KEYS,
+  DCB_SHEET_KEYS,
   altFilterText,
   altFilterValue,
-  dcbButtonOrder,
+  buttonLabel,
   dcbButtonVisible,
+  dcbCellOrder,
   isAuxButton,
   isMainButton,
-  leaderValue,
+  isMapKey,
   modeValue,
   onOff,
   rblValue,
@@ -31,12 +33,13 @@ import {
   spinnerView,
   type DcbButtonKey,
   type DcbLayout,
+  type LetteredKey,
   type SpinMove,
   type SpinnerId,
 } from "@/lib/scope/dcb";
 import type { ScopeMapToggles, ScopePresetId, ScopeSettings } from "@/lib/scope/types";
 
-export type DcbMenu = "maps" | "brite" | "ldr" | "char" | "altfil" | "rbl" | "more";
+export type DcbMenu = "maps" | "brite" | "char" | "altfil" | "rbl" | "more";
 export type DcbPanel = "site" | "comm" | "help";
 
 export type DcbProps = {
@@ -97,6 +100,8 @@ const WHEEL_STEP_PX = 40;
 const SPINNER_KEYS: Partial<Record<DcbButtonKey, SpinnerId>> = {
   range: "range",
   rr: "rr",
+  ldrdir: "ldrDir",
+  ldrlen: "ldrLen",
   history: "history",
   ptl: "ptl",
   jring: "jring",
@@ -106,27 +111,25 @@ const SPINNER_KEYS: Partial<Record<DcbButtonKey, SpinnerId>> = {
 const MENU_BUTTON: Record<DcbMenu, DcbButtonKey> = {
   maps: "maps",
   brite: "brite",
-  ldr: "ldr",
   char: "char",
   altfil: "altfil",
   rbl: "rbl",
   more: "menu",
 };
 
-const MENU_TITLE: Record<DcbMenu, string> = {
-  maps: "MAPS",
-  brite: "BRIGHT",
-  ldr: "LABELS",
-  char: "TEXT SIZE",
-  altfil: "ALTITUDE",
-  rbl: "MEASURE",
-  more: "MENU",
+/** The key whose lettering heads each menu's sheet. */
+const MENU_TITLE: Record<DcbMenu, LetteredKey> = {
+  maps: "maps",
+  brite: "brite",
+  char: "char",
+  altfil: "altfil",
+  rbl: "rbl",
+  more: "menu",
 };
 
 const MENU_NAME: Record<DcbMenu, string> = {
   maps: "Maps",
   brite: "Brightness",
-  ldr: "Where labels sit",
   char: "Text size",
   altfil: "Altitudes shown",
   rbl: "Measure distance",
@@ -135,20 +138,20 @@ const MENU_NAME: Record<DcbMenu, string> = {
 
 const MENU_SPINNERS: Partial<Record<DcbMenu, readonly SpinnerId[]>> = {
   brite: ["briteMap", "briteData", "briteWx"],
-  ldr: ["ldrDir", "ldrLen"],
   char: ["charData", "charList"],
   altfil: ["altLo", "altHi"],
 };
 
-const MAP_TOGGLES: readonly { key: keyof ScopeMapToggles; label: string; title: string }[] = [
-  { key: "geo", label: "COAST", title: "Coastlines, lakes and borders" },
-  { key: "rwy", label: "RUNWAYS", title: "Runways and extended centrelines" },
-  { key: "fix", label: "FIXES", title: "Waypoints: named points aircraft fly between" },
-  { key: "nav", label: "BEACONS", title: "VOR, DME and NDB radio beacons" },
-  { key: "awy", label: "AIRWAYS", title: "Airways: the routes between waypoints" },
-  { key: "airspace", label: "AIRSPACE", title: "Airspace outlines" },
-  { key: "labels", label: "NAMES", title: "Names beside waypoints, beacons and airports" },
-];
+const MAP_TITLE: Record<keyof ScopeMapToggles, string> = {
+  geo: "Coastlines, lakes and borders",
+  rwy: "Runways and final approach courses",
+  fix: "Waypoints: named points aircraft fly between",
+  nav: "VOR, DME and NDB radio beacons",
+  awy: "Airways: the routes between waypoints",
+  labels: "Names beside waypoints, beacons and airports",
+  airspace: "Airspace outlines",
+};
+const MAP_ORDER: readonly (keyof ScopeMapToggles)[] = [...DCB_MAP_KEYS, "airspace"];
 
 const SPINNER_TITLE: Record<SpinnerId, string> = {
   range: "Range: wheel, arrows or − and +",
@@ -167,20 +170,16 @@ const SPINNER_TITLE: Record<SpinnerId, string> = {
   altHi: "Hide aircraft above this, in hundreds of feet (Shift for single steps)",
 };
 
-/** Bar position, per width and shift, as classes so it holds before the browser measures. */
-function visibility(key: DcbButtonKey, shifted: boolean, spinner: boolean): string {
+/** Which cells show, per width and shift, as classes so it holds before the browser measures. */
+function cellVisibility(cell: readonly DcbButtonKey[], shifted: boolean): string {
+  const [key] = cell;
   if (key === "help") return "hidden sm:flex";
   if (key === "shift") return "hidden sm:flex xl:hidden";
   if (key === "menu") return "sm:hidden";
-  if (key === "range") return shifted ? "sm:hidden xl:contents" : "";
-  if (isMainButton(key)) {
-    if (spinner) return shifted ? "hidden xl:contents" : "hidden sm:contents";
-    return shifted ? "hidden xl:flex" : "hidden sm:flex";
-  }
-  if (isAuxButton(key)) {
-    if (spinner) return shifted ? "hidden sm:contents" : "hidden xl:contents";
-    return shifted ? "hidden sm:flex" : "hidden xl:flex";
-  }
+  if (key === "range") return shifted ? "sm:hidden xl:flex" : "";
+  if (isMapKey(key)) return "hidden xl:flex";
+  if (isMainButton(key)) return shifted ? "hidden xl:flex" : "hidden sm:flex";
+  if (isAuxButton(key)) return shifted ? "hidden sm:flex" : "hidden xl:flex";
   return "";
 }
 
@@ -225,6 +224,16 @@ function DcbButton({ label, value, quietValue, className = "", ...props }: Butto
   );
 }
 
+/** A two-word key, a word to a line: "CHAR SIZE". */
+function TwoLines({ text }: { text: string }) {
+  return text.split(" ").map((word, i) => (
+    <span key={word} className="block">
+      {i > 0 ? " " : ""}
+      {word}
+    </span>
+  ));
+}
+
 type ItemProps = {
   tabIndex?: number;
   onFocus?: () => void;
@@ -239,7 +248,6 @@ function Spinner({
   preset,
   armed,
   steps,
-  className = "",
   item,
   onArm,
   onStep,
@@ -252,7 +260,6 @@ function Spinner({
   armed: boolean;
   /** Draw − and + beside it while armed (shown on touch screens only). */
   steps: boolean;
-  className?: string;
   item?: ItemProps;
   onArm: (armed: boolean) => void;
   onStep: (move: SpinMove) => void;
@@ -311,7 +318,7 @@ function Spinner({
   };
 
   return (
-    <span className={`scope-dcb-spin ${className}`} data-spin-wrap={wrapKey}>
+    <span className="scope-dcb-spin" data-spin-wrap={wrapKey}>
       <button
         type="button"
         role="spinbutton"
@@ -366,10 +373,11 @@ function Spinner({
 type Where = "bar" | "grid";
 
 /**
- * The Display Control Bar: STARS's row of two-line buttons across the top
- * of the glass, label over value. Spinners arm with a click and step with
- * the wheel, the arrow keys or, on a touch screen, − and +. Menus open a
- * row underneath; on a phone everything moves into a MENU sheet.
+ * The Display Control Bar: STARS's row of square keys across the top of
+ * the glass, some split in half, label over value. Spinners arm with a
+ * click and step with the wheel, the arrow keys or, on a touch screen, −
+ * and + in a row underneath, where the menus open too. On a phone
+ * everything moves into a MENU sheet.
  */
 export function Dcb(props: DcbProps) {
   const {
@@ -420,6 +428,8 @@ export function Dcb(props: DcbProps) {
 
   const arm = (id: SpinnerId, scope: string, on: boolean) => {
     setArmedAt(on ? { id, scope } : null);
+    // The row under the bar is the armed key's now.
+    if (on && scope === "bar" && menu !== null) onMenu(null);
   };
 
   // A press anywhere but the armed spinner lets it go, as STARS releases
@@ -549,6 +559,29 @@ export function Dcb(props: DcbProps) {
     moveFocus(event, items);
   };
 
+  /* ── A video map's switch, on its own key or in the MAPS menu ───── */
+
+  const mapToggle = (key: keyof ScopeMapToggles) => {
+    const reason =
+      key === "fix" && !availability.fix
+        ? "No fixes here: US data only"
+        : key === "nav" && !availability.nav
+          ? "No navaids here"
+          : key === "awy" && !availability.awy
+            ? "No airways here: US data only"
+            : key === "airspace" && !airspaceAvailable
+              ? "Airspace needs an OpenAIP key on this server"
+              : undefined;
+    return {
+      title: reason ?? MAP_TITLE[key],
+      "aria-pressed": settings.maps[key] && !reason,
+      "aria-disabled": reason ? true : undefined,
+      onClick: () => {
+        if (!reason) onUpdate("maps", { ...settings.maps, [key]: !settings.maps[key] });
+      },
+    };
+  };
+
   /* ── One button, in the bar or the phone grid ───────────────────── */
 
   const renderKey = (key: DcbButtonKey, where: Where): ReactNode => {
@@ -562,7 +595,7 @@ export function Dcb(props: DcbProps) {
           "data-dcb-key": key,
         }
       : {};
-    const className = bar ? visibility(key, shifted, spinnerId !== undefined) : "";
+    const letters = (k: LetteredKey) => buttonLabel(k, preset);
     // In the sheet a panel or a recentre takes the user back to the scope.
     const leaveSheet = () => {
       if (!bar) onMenu(null);
@@ -578,8 +611,7 @@ export function Dcb(props: DcbProps) {
           settings={settings}
           preset={preset}
           armed={armed?.id === spinnerId && armed.scope === scope}
-          steps={bar}
-          className={className}
+          steps={false}
           item={item}
           onArm={(on) => arm(spinnerId, scope, on)}
           onStep={(move) => step(spinnerId, move)}
@@ -587,7 +619,7 @@ export function Dcb(props: DcbProps) {
       );
     }
 
-    const menuButton = (m: DcbMenu, label: string, value?: string, title?: string) => (
+    const menuButton = (m: DcbMenu, label: ReactNode, value?: string, title?: string) => (
       <DcbButton
         key={key}
         label={label}
@@ -595,11 +627,22 @@ export function Dcb(props: DcbProps) {
         title={title}
         aria-expanded={bar ? menu === m : false}
         aria-controls={bar && menu === m ? subId : undefined}
-        className={className}
         onClick={(event) => toggleMenu(m, event)}
         {...item}
       />
     );
+
+    if (isMapKey(key)) {
+      return (
+        <DcbButton
+          key={key}
+          label={String(DCB_MAP_KEYS.indexOf(key) + 1)}
+          value={letters(key)}
+          {...mapToggle(key)}
+          {...item}
+        />
+      );
+    }
 
     switch (key) {
       case "back":
@@ -622,7 +665,7 @@ export function Dcb(props: DcbProps) {
         return bar ? (
           <DcbButton
             key={key}
-            label="PLAIN"
+            label={letters("plain")}
             title="Back to the plain view"
             data-tone="neutral"
             onClick={onPlainView}
@@ -633,12 +676,11 @@ export function Dcb(props: DcbProps) {
         return (
           <DcbButton
             key={key}
-            label="CENTRE"
+            label={<TwoLines text={letters("offcntr")} />}
             title={offCentre ? "Recentre on the airport (Home)" : "Centred on the airport"}
-            aria-label="CENTRE: recentre on the airport"
+            aria-label={`${letters("offcntr")}: recentre on the airport`}
             aria-disabled={offCentre ? undefined : true}
             data-lit={offCentre ? "true" : undefined}
-            className={className}
             onClick={() => {
               if (!offCentre) return;
               onRecentre();
@@ -648,36 +690,31 @@ export function Dcb(props: DcbProps) {
           />
         );
       case "maps":
-        return menuButton("maps", "MAPS", undefined, "Maps");
+        return menuButton("maps", letters("maps"), undefined, "Maps");
       case "wx":
         return (
           <DcbButton
             key={key}
-            label="WEATHER"
-            value={onOff(settings.wx)}
-            quietValue
+            label={letters("wx")}
             title="Weather radar"
+            aria-label={`${letters("wx")}, weather radar`}
             aria-pressed={settings.wx}
-            className={className}
             onClick={() => onUpdate("wx", !settings.wx)}
             {...item}
           />
         );
       case "brite":
-        return menuButton("brite", "BRIGHT", undefined, "Brightness");
-      case "ldr":
-        return menuButton("ldr", "LABELS", leaderValue(settings), "Where labels sit beside each aircraft");
+        return menuButton("brite", letters("brite"), undefined, "Brightness");
       case "char":
-        return menuButton("char", "TEXT", "SIZE", "Text size");
+        return menuButton("char", <TwoLines text={letters("char")} />, undefined, "Text size");
       case "mode":
         return (
           <DcbButton
             key={key}
-            label="STYLE"
+            label={letters("mode")}
             value={modeValue(preset)}
             title="A US approach scope (STARS) or a European en-route one"
-            aria-label={`Style, ${preset === "terminal" ? "US approach" : "European en route"}`}
-            className={className}
+            aria-label={`Mode, ${preset === "terminal" ? "US approach" : "European en route"}`}
             onClick={() => onPreset(preset === "terminal" ? "enroute" : "terminal")}
             {...item}
           />
@@ -686,13 +723,12 @@ export function Dcb(props: DcbProps) {
         return (
           <DcbButton
             key={key}
-            label="AIRPORT"
+            label={letters("site")}
             value={siteIata}
             title="Change airport (/)"
-            aria-label={`Airport, ${siteIata}`}
+            aria-label={`${letters("site")}, airport ${siteIata}`}
             aria-haspopup="dialog"
             aria-expanded={panel === "site"}
-            className={className}
             onClick={() => {
               togglePanel("site");
             }}
@@ -700,18 +736,17 @@ export function Dcb(props: DcbProps) {
           />
         );
       case "altfil":
-        return menuButton("altfil", "ALTITUDE", altFilterValue(settings.altFilter), altFilterText(settings.altFilter));
+        return menuButton("altfil", letters("altfil"), altFilterValue(settings.altFilter), altFilterText(settings.altFilter));
       case "rbl":
         return (
           <DcbButton
             key={key}
-            label="MEASURE"
+            label={letters("rbl")}
             value={rblValue(rbl)}
-            title="Measure distance and bearing between two points (*)"
+            title="Range and bearing line: measure between two points (*)"
             aria-expanded={bar ? menu === "rbl" : false}
             aria-controls={bar && menu === "rbl" ? subId : undefined}
             data-lit={rbl.armed ? "true" : undefined}
-            className={className}
             onClick={(event) => toggleMenu("rbl", event)}
             {...item}
           />
@@ -720,12 +755,12 @@ export function Dcb(props: DcbProps) {
         return (
           <DcbButton
             key={key}
-            label="CONFLICT"
+            label={letters("ca")}
             value={onOff(settings.conflictAlert)}
             quietValue
-            title="Warn when two aircraft look set to pass close"
+            title="Conflict alert: warn when two aircraft look set to pass close"
+            aria-label={`${letters("ca")}, conflict alert`}
             aria-pressed={settings.conflictAlert}
-            className={className}
             onClick={() => onUpdate("conflictAlert", !settings.conflictAlert)}
             {...item}
           />
@@ -734,14 +769,13 @@ export function Dcb(props: DcbProps) {
         return (
           <DcbButton
             key={key}
-            label="RADIO"
+            label={letters("comm")}
             value={comm.label}
             title={comm.available ? "Live radio (Space)" : "No live audio near this airport"}
-            aria-label={`Radio, ${comm.label}`}
+            aria-label={`${letters("comm")}, radio, ${comm.label}`}
             aria-haspopup="dialog"
             aria-expanded={panel === "comm"}
             aria-disabled={comm.available ? undefined : true}
-            className={className}
             onClick={() => {
               if (comm.available) togglePanel("comm");
             }}
@@ -752,11 +786,10 @@ export function Dcb(props: DcbProps) {
         return (
           <DcbButton
             key={key}
-            label="HELP"
+            label={letters("help")}
             title="How to read the scope (?)"
             aria-haspopup="dialog"
             aria-expanded={panel === "help"}
-            className={className}
             onClick={() => togglePanel("help")}
             {...item}
           />
@@ -765,10 +798,9 @@ export function Dcb(props: DcbProps) {
         return bar ? (
           <DcbButton
             key={key}
-            label="MORE"
+            label={letters("shift")}
             title="Swap in the other controls"
             aria-pressed={shiftedState}
-            className={className}
             onClick={() => setShifted((s) => !s)}
             {...item}
           />
@@ -777,11 +809,10 @@ export function Dcb(props: DcbProps) {
         return bar ? (
           <DcbButton
             key={key}
-            label="MENU"
+            label={letters("menu")}
             title="Every control"
             aria-haspopup="dialog"
             aria-expanded={sheet}
-            className={className}
             onClick={() => {
               if (menu !== null) {
                 onMenu(null);
@@ -805,31 +836,15 @@ export function Dcb(props: DcbProps) {
   const renderMenu = (m: Exclude<DcbMenu, "more">, inSheet: boolean): ReactNode[] => {
     const nodes: ReactNode[] = [];
     if (m === "maps") {
-      for (const toggle of MAP_TOGGLES) {
-        const reason =
-          toggle.key === "fix" && !availability.fix
-            ? "No fixes here: US data only"
-            : toggle.key === "nav" && !availability.nav
-              ? "No navaids here"
-              : toggle.key === "awy" && !availability.awy
-                ? "No airways here: US data only"
-                : toggle.key === "airspace" && !airspaceAvailable
-                  ? "Airspace needs an OpenAIP key on this server"
-                  : null;
-        const on = settings.maps[toggle.key] && reason === null;
+      for (const key of MAP_ORDER) {
+        const toggle = mapToggle(key);
         nodes.push(
           <DcbButton
-            key={toggle.key}
-            label={toggle.label}
-            value={onOff(on)}
+            key={key}
+            label={buttonLabel(key, preset)}
+            value={onOff(toggle["aria-pressed"])}
             quietValue
-            title={reason ?? toggle.title}
-            aria-pressed={on}
-            aria-disabled={reason ? true : undefined}
-            onClick={() => {
-              if (reason) return;
-              onUpdate("maps", { ...settings.maps, [toggle.key]: !settings.maps[toggle.key] });
-            }}
+            {...toggle}
           />,
         );
       }
@@ -944,7 +959,7 @@ export function Dcb(props: DcbProps) {
             <DcbButton label="BACK" aria-label="Back to all controls" onClick={() => onMenu("more")} />
           ) : null}
           <h2 className="scope-strong flex flex-[2] items-center justify-center text-caption">
-            {MENU_TITLE[menu]}
+            {buttonLabel(MENU_TITLE[menu], preset)}
           </h2>
           <DcbButton label="CLOSE" aria-label="Close the menu" onClick={closeMenu} />
         </div>
@@ -956,7 +971,7 @@ export function Dcb(props: DcbProps) {
           className="scope-dcb-grid min-h-0 flex-1 overflow-y-auto"
         >
           {menu === "more"
-            ? DCB_BUTTONS.map((key) => renderKey(key, "grid"))
+            ? DCB_SHEET_KEYS.map((key) => renderKey(key, "grid"))
             : renderMenu(menu, true)}
         </div>
         {armedHere && view ? (
@@ -982,8 +997,11 @@ export function Dcb(props: DcbProps) {
     );
   };
 
+  const barArmed =
+    armed?.scope === "bar" ? { id: armed.id, view: spinnerView(armed.id, settings, preset) } : null;
+
   return (
-    <div ref={rootRef} className="relative z-30 shrink-0 text-micro">
+    <div ref={rootRef} className="scope-dcb-root relative z-30 shrink-0 text-micro">
       <div
         ref={barRef}
         role="toolbar"
@@ -991,8 +1009,24 @@ export function Dcb(props: DcbProps) {
         className="scope-dcb"
         onKeyDown={onBarKey}
       >
-        {dcbButtonOrder(shifted).map((key) => renderKey(key, "bar"))}
+        {dcbCellOrder(shifted).map((cell) => (
+          <div key={cell[0]} className={`scope-dcb-cell ${cellVisibility(cell, shifted)}`} data-split={cell.length > 1 || undefined}>
+            {cell.map((key) => renderKey(key, "bar"))}
+          </div>
+        ))}
       </div>
+      {barArmed && menu === null ? (
+        // A mouse has the wheel; a finger gets − and +.
+        <div className="scope-dcb-sub scope-dcb-touch absolute inset-x-0 top-full" data-spin-wrap={armedKey ?? undefined}>
+          <p className="flex flex-1 items-center justify-center gap-2 text-caption" aria-hidden="true">
+            <span>{barArmed.view.label}</span>
+            <span className="scope-fg-highlight">{barArmed.view.value}</span>
+          </p>
+          <DcbButton label="−" aria-label={`${barArmed.view.name} down`} onClick={() => step(barArmed.id, { dir: -1 })} />
+          <DcbButton label="+" aria-label={`${barArmed.view.name} up`} onClick={() => step(barArmed.id, { dir: 1 })} />
+          <DcbButton label="DONE" onClick={() => setArmedAt(null)} />
+        </div>
+      ) : null}
       {menu !== null && menu !== "more" && !sheet ? (
         <div
           ref={subRef}

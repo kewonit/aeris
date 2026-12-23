@@ -18,6 +18,9 @@ export type AlertListProps = {
   className?: string;
 };
 
+/** The STARS list of low altitude, conflict and Mode C intruder alerts; en route, plainly. */
+const TITLE: Record<ScopePresetId, string> = { plain: "ALERTS", terminal: "LA/CA/MCI", enroute: "ALERTS" };
+
 /**
  * The alert list: special conditions (7700 and the like) and predicted
  * proximity pairs. A new row blinks until it is pressed, which selects
@@ -34,17 +37,18 @@ export function AlertList({
   className = "",
 }: AlertListProps) {
   const rows = alertListRows(alerts, targets, preset);
-  if (rows.length === 0) return null;
+  const empty = rows.length === 0;
+  // An empty list keeps its heading on a US scope, where there is room for it.
+  if (empty && preset !== "terminal") return null;
   const shown = rows.slice(0, ALERT_LIST_ROWS);
-  const title = preset === "enroute" ? "ALERTS" : "CA/SPC";
 
   return (
     <section
       aria-label={preset === "enroute" ? "Alerts" : "Conflict and special code alerts"}
-      className={`scope-alerts scope-text ${listSizeClass(listSize)} ${className}`}
+      className={`scope-alerts scope-text ${empty ? "scope-alerts-empty" : ""} ${listSizeClass(listSize)} ${className}`}
     >
       <p className="scope-tone-list" aria-hidden="true">
-        {title}
+        {TITLE[preset]}
       </p>
       <ul>
         {shown.map((row) => {

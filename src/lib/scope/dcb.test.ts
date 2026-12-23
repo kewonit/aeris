@@ -9,10 +9,13 @@ import { HelpSheet } from "@/components/scope/chrome/help-sheet";
 import { SitePanel } from "@/components/scope/chrome/site-panel";
 import {
   DCB_BUTTONS,
+  DCB_CELLS,
+  DCB_SHEET_KEYS,
   altFilterValue,
-  dcbButtonOrder,
+  buttonLabel,
   dcbButtonVisible,
-  leaderValue,
+  dcbCellOrder,
+  modeValue,
   rblValue,
   spinnerStep,
   spinnerView,
@@ -81,9 +84,9 @@ test("character sizes are counted from one", () => {
   assert.equal(spinnerView("charList", s, "terminal").value, "3");
 });
 
-test("the LDR and RBL buttons letter their state", () => {
-  assert.equal(leaderValue({ leaderDir: "auto", leaderLen: 2 }), "AUTO 2");
-  assert.equal(leaderValue({ leaderDir: "SW", leaderLen: 0 }), "SW 0");
+test("the MODE and RBL buttons letter their state", () => {
+  assert.equal(modeValue("terminal"), "TRML");
+  assert.equal(modeValue("enroute"), "ENRT");
   assert.equal(rblValue({ count: 0, armed: true }), "ARMED");
   assert.equal(rblValue({ count: 2, armed: false }), "2");
   assert.equal(rblValue({ count: 0, armed: false }), "");
@@ -164,7 +167,7 @@ test("track lines step through the look's own lengths", () => {
 /* ── Layout ───────────────────────────────────────────────────────────── */
 
 function shown(layout: "phone" | "medium" | "wide", shifted: boolean): DcbButtonKey[] {
-  return dcbButtonOrder(shifted).filter((k) => dcbButtonVisible(k, layout, shifted));
+  return dcbCellOrder(shifted).flat().filter((k) => dcbButtonVisible(k, layout, shifted));
 }
 
 test("a phone keeps back, plain, range, site and comm in the bar, and MENU for the rest", () => {
@@ -189,7 +192,8 @@ test("a medium screen shows the main bar, or shifted the auxiliary one in its pl
     "maps",
     "wx",
     "brite",
-    "ldr",
+    "ldrdir",
+    "ldrlen",
     "char",
     "mode",
     "site",
@@ -218,6 +222,36 @@ test("a wide screen shows every control, with no SHIFT or MENU", () => {
     shown("wide", false),
     DCB_BUTTONS.filter((k) => k !== "shift" && k !== "menu"),
   );
+});
+
+test("each look letters its controls its own way, a word or two apiece", () => {
+  assert.equal(spinnerView("rr", settings(), "terminal").label, "RR");
+  assert.equal(spinnerView("rr", settings(), "enroute").label, "RINGS");
+  assert.equal(buttonLabel("char", "terminal"), "CHAR SIZE");
+  assert.equal(buttonLabel("ca", "enroute"), "STCA");
+  // The narrowest key on a wide bar holds eight characters.
+  for (const key of ["plain", "maps", "wx", "brite", "site", "altfil", "rbl", "comm", "help"] as const) {
+    for (const preset of ["terminal", "enroute"] as const) {
+      assert.ok(buttonLabel(key, preset).split(" ").every((word) => word.length <= 7), key);
+    }
+  }
+});
+
+test("a cell holds one key or two halves, and its halves come and go together", () => {
+  assert.ok(DCB_CELLS.every((cell) => cell.length === 1 || cell.length === 2));
+  assert.equal(new Set(DCB_BUTTONS).size, DCB_BUTTONS.length);
+  for (const layout of ["phone", "medium", "wide"] as const) {
+    for (const shifted of [false, true]) {
+      for (const cell of DCB_CELLS) {
+        const seen = new Set(cell.map((key) => dcbButtonVisible(key, layout, shifted)));
+        assert.equal(seen.size, 1, `${cell.join("/")} ${layout} ${shifted}`);
+      }
+    }
+  }
+  // Shifting moves cells about and loses none.
+  assert.deepEqual([...dcbCellOrder(true)].flat().sort(), [...DCB_BUTTONS].sort());
+  // The phone's sheet leaves the single maps to its MAPS menu.
+  assert.ok(DCB_SHEET_KEYS.includes("maps") && !DCB_SHEET_KEYS.includes("fix"));
 });
 
 /* ── The components, drawn on the server ──────────────────────────────── */
@@ -253,18 +287,21 @@ test("the bar lays out the controls in STARS order, label over value", () => {
   const keys = [...html.matchAll(/data-dcb-key="([a-z]+)"/g)].map((m) => m[1]);
   assert.deepEqual(keys, DCB_BUTTONS);
   assert.match(html, /role="toolbar" aria-label="Scope controls"/);
-  assert.match(html, /<span class="scope-dcb-label">RANGE<\/span><span class="scope-dcb-value">40<\/span>/);
-  assert.match(html, /aria-valuetext="Range, 40 nautical miles"/);
+  assert.match(html, /<span class="scope-dcb-label">RANGE<\/span><span class="scope-dcb-value">30<\/span>/);
+  assert.match(html, /aria-valuetext="Range, 30 nautical miles"/);
   assert.match(html, /‹<span class="hidden sm:inline"> AERIS<\/span>/);
-  for (const label of ["PLAIN", "CENTRE", "RINGS", "MAPS", "WEATHER", "BRIGHT", "LABELS", "TEXT", "STYLE", "AIRPORT",
-    "TRAIL", "AHEAD", "ALTITUDE", "MEASURE", "RING", "CONFLICT", "RADIO", "HELP"]) {
+  for (const label of ["PLAIN", "RR", "MAPS", "WX", "BRITE", "LDR DIR", "LDR", "MODE", "SITE", "HISTORY", "PTL",
+    "FILTER", "RBL", "J-RING", "CA", "COMM", "HELP"]) {
     assert.match(html, new RegExp(`class="scope-dcb-label">${label}<`), label);
   }
+  // Two words go on two lines, and the maps by number over name.
+  assert.match(html, /<span class="block">OFF<\/span><span class="block"> CNTR<\/span>/);
+  assert.match(html, /<span class="scope-dcb-label">2<\/span><span class="scope-dcb-value">RUNWAY<\/span>/);
   assert.match(html, /title="Back to the plain view" data-tone="neutral"[^>]*data-dcb-key="plain"/);
-  // STYLE still swaps only the two controller looks.
-  assert.match(html, /aria-label="Style, US approach"/);
-  // Centred, CENTRE has nothing to do.
-  assert.match(html, /aria-label="CENTRE: recentre on the airport" aria-disabled="true"/);
+  // MODE swaps only the two controller looks.
+  assert.match(html, /aria-label="Mode, US approach"/);
+  // Centred, OFF CNTR has nothing to do.
+  assert.match(html, /aria-label="OFF CNTR: recentre on the airport" aria-disabled="true"/);
 });
 
 test("an open menu draws its row under the bar and says why a map is missing", () => {
@@ -289,7 +326,7 @@ test("COMM without audio nearby is disabled and says why", () => {
   const html = renderToStaticMarkup(
     createElement(Dcb, dcbProps({ comm: { label: "NA", available: false } })),
   );
-  assert.match(html, /title="No live audio near this airport" aria-label="Radio, NA"[^>]*aria-disabled="true"/);
+  assert.match(html, /title="No live audio near this airport" aria-label="COMM, radio, NA"[^>]*aria-disabled="true"/);
 });
 
 const AIRPORT: ScopeAirport = {
@@ -338,13 +375,14 @@ test("the help sheet takes a block apart in the scope's own lettering", () => {
   assert.match(terminal, /Reading the scope/);
   assert.match(terminal, /aria-modal="true"/);
   assert.match(terminal, />UAL899</);
-  assert.match(terminal, />045↑ 25H</);
-  assert.match(terminal, />4521 S240</);
+  assert.match(terminal, />045  25 H</);
+  assert.match(terminal, />045  25</);
   assert.match(terminal, /This is not radar and not an air traffic control system/);
-  assert.match(terminal, /SIL Open Font License/);
+  assert.match(terminal, /Typeface: Aeris Scope/);
 
   const enroute = renderToStaticMarkup(createElement(HelpSheet, { preset: "enroute", onClose: () => {} }));
   assert.match(enroute, />BAW2345</);
   assert.match(enroute, />230 ↑ 310</);
   assert.match(enroute, />45H B772</);
+  assert.match(enroute, /SIL Open Font License/);
 });
