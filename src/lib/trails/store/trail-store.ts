@@ -6,11 +6,11 @@ import { findTakeoff } from "@/lib/takeoff";
 
 import {
   angleBetween,
+  buildParts,
   isContinuous,
   mergeHistoryAndLive,
   offsetMeters,
   sampleFromFlight,
-  splitIntoParts,
   trackToSamples,
 } from "../geometry/trail-parts";
 import { flyStraight } from "../geometry/flight-path";
@@ -159,7 +159,7 @@ export function createTrailStore() {
       revision += 1;
       entry.track = {
         icao24,
-        parts: splitIntoParts(mergeHistoryAndLive(entry.history, entry.live)),
+        ...buildParts(mergeHistoryAndLive(entry.history, entry.live)),
         revision,
         hasHistory: entry.history.length > 0,
       };

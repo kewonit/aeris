@@ -5,6 +5,7 @@ import type { FlightState, FlightTrack } from "@/lib/opensky";
 
 import type { TrailSample } from "../types";
 import {
+  buildParts,
   MAX_PART_GAP_MS,
   mergeHistoryAndLive,
   sampleFromFlight,
@@ -511,4 +512,39 @@ test("a light aircraft with a failing altitude encoder keeps its real height", (
     part.map((sample) => Math.round(sample.alt! / FT)),
     [5_300, 5_300, 5_300, 5_300],
   );
+});
+
+test("the newest heights are believed once four in a row agree", () => {
+  // Twelve false readings from the first, then the aircraft's own.
+  const reports = (good: number) =>
+    [...Array<number>(12).fill(11_900), ...Array<number>(good).fill(400)].map(
+      (alt, index) => eastbound(index, { alt }),
+    );
+  const newestAltitude = (good: number) =>
+    splitIntoParts(reports(good)).at(-1)!.at(-1)!.alt;
+  assert.equal(newestAltitude(3), 11_900);
+  assert.equal(newestAltitude(4), 400);
+
+  // Which run is false is not known yet, so both are drawn, with no line
+  // between them; once the newer is as long, the older one goes.
+  const both = splitIntoParts(reports(4));
+  assert.deepEqual(both.map((part) => part.length), [12, 4]);
+  assert.ok(both[0].every((sample) => sample.alt === 11_900));
+  const [settled, ...rest] = splitIntoParts(reports(12));
+  assert.equal(rest.length, 0);
+  assert.ok(settled.every((sample) => sample.alt === 400));
+});
+
+test("an aircraft flies on down to a high runway, where no line is drawn", () => {
+  const air = [0, 1, 2].map((index) => eastbound(index, { alt: 1_700 - index * 15 }));
+  const ground = [3, 4].map((index) => eastbound(index, { alt: 0, onGround: true }));
+  const landing = buildParts([...air, ...ground]);
+  assert.deepEqual(landing.parts, [air, ground]);
+  assert.deepEqual(landing.flown, [...air, ...ground]);
+
+  // Taking off, it starts again in the air: there is no way up to fly.
+  const away = [5, 6].map((index) => eastbound(index, { alt: 1_720 }));
+  const takeoff = buildParts([...air, ...ground, ...away]);
+  assert.deepEqual(takeoff.parts, [air, ground, away]);
+  assert.equal(takeoff.flown, undefined);
 });

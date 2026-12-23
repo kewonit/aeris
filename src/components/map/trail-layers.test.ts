@@ -973,3 +973,63 @@ test("an aircraft not yet at its trail draws no head", () => {
   );
   assert.equal(head, null);
 });
+
+test("landing at a high airfield, the trail stays with the aircraft all the way", () => {
+  const air = Array.from({ length: 20 }, (_, index) =>
+    ({ ...eastbound(index), alt: 1_760 - index * 5 }),
+  );
+  const ground = [20, 21].map((index) =>
+    ({ ...eastbound(index), alt: 0, onGround: true }),
+  );
+  const trail: TrailTrack = {
+    icao24: "abc123",
+    parts: [air, ground],
+    flown: [...air, ...ground],
+    revision: 1,
+    hasHistory: false,
+  };
+  const cache = createTrailRenderCache();
+  const pathsAt = (index: number, now: number) => {
+    const time = 1_000_000 + index * 5_000;
+    const place = eastbound(index);
+    const aircraft = flight({
+      longitude: place.lng,
+      baroAltitude: index < 20 ? 1_665 : 0,
+      onGround: index >= 20,
+    });
+    const layers = buildTrailLayers({
+      ...HEAD_OPTIONS,
+      flights: [aircraft],
+      aircraftSizes: new Map([["abc123", SIZE]]),
+      pitchByIcao: new Map(),
+      trailMap: new Map([["abc123", trail]]),
+      selectedIcao24: null,
+      trailMinutes: 30,
+      ceilingMeters: null,
+      glow: false,
+      thickness: 2,
+      opacity: 1,
+      cache,
+      now,
+      renderTime: time,
+    });
+    const paths = layers
+      .filter((layer) => !String(layer.props.id).includes("glow"))
+      .flatMap((layer) =>
+        (layer.props.data as Array<{ path: number[][] }>).map((d) => d.path),
+      );
+    return { lng: place.lng, paths };
+  };
+
+  // Still in the air, though the ground reports are in: it draws up to the
+  // aircraft and no further.
+  const before = pathsAt(18.5, 1_000);
+  const newest = Math.max(...before.paths.flat().map(([lng]) => lng));
+  assert.ok(newest <= before.lng + 1e-9 && newest > before.lng - 0.01);
+  // Rolling out, its approach stays drawn, and nothing joins the two.
+  const after = pathsAt(20.8, 12_500);
+  const heights = after.paths.map((path) => path.map(([, , z]) => z));
+  assert.ok(heights.some((path) => Math.min(...path) > 1_600));
+  assert.ok(heights.some((path) => Math.max(...path) < 100));
+  assert.ok(heights.every((path) => Math.max(...path) - Math.min(...path) < 200));
+});

@@ -1,6 +1,6 @@
 import type { FlightState, FlightTrack } from "@/lib/opensky";
 
-import type { TrailSample } from "../types";
+import type { TrailSample, TrailTrack } from "../types";
 
 /** A gap in reception longer than this is shown as a gap, not a line. */
 export const MAX_PART_GAP_MS = 5 * 60_000;
@@ -145,6 +145,12 @@ const MAX_CLIMB_SPEED_SHARE = 0.5;
 const REPORTED_CLIMB_MARGIN = 1.5;
 /** Allowance for coarse and late readings, whatever the time between them. */
 const ALTITUDE_NOISE_METERS = 100;
+/**
+ * This many of the newest readings, each following from the one before, are
+ * believed over any older ones. The aircraft is drawn from the newest, and
+ * reports a few seconds apart can't agree for this long by chance.
+ */
+const ESTABLISHED_READINGS = 4;
 
 /** Whether an aircraft could have changed height by `rise` between samples. */
 function canChangeHeight(
@@ -171,13 +177,18 @@ function canChangeHeight(
  * told by its neighbours alone. Kept instead is the longest chain of
  * readings an aircraft could have flown from each to the next, the one
  * reaching the newest reading on a tie.
+ *
+ * The part's newest readings, once established, are kept beside a longer
+ * chain they don't follow from: which of the two is false can't be told
+ * yet, but the aircraft must not be held at an old height. Returned then is
+ * the index they start at, where no line may be drawn; otherwise null.
  */
 function clearBadHeights(
   part: TrailSample[],
   altitudes: Array<number | null>,
   from: number,
   to: number,
-): void {
+): number | null {
   const reachable = (a: number, b: number) =>
     canChangeHeight(part[a], part[b], altitudes[b]! - altitudes[a]!);
 
@@ -191,7 +202,7 @@ function clearBadHeights(
     }
     known.push(index);
   }
-  if (flyable) return;
+  if (flyable) return null;
 
   // The most readings a chain ending with each one can hold, and the
   // reading before it there: the nearest of those that serve as well.
@@ -215,26 +226,41 @@ function clearBadHeights(
 
   const kept = new Set<number>();
   for (let end = best; end >= 0; end = previous[end]) kept.add(known[end]);
+
+  let newest = known.length - 1;
+  while (newest > 0 && reachable(known[newest - 1], known[newest])) newest -= 1;
+  const established =
+    to === part.length &&
+    best < newest &&
+    known.length - newest >= ESTABLISHED_READINGS;
+  if (established) {
+    for (const index of known.slice(newest)) kept.add(index);
+  }
+
   for (const index of known) {
     if (!kept.has(index)) altitudes[index] = null;
   }
+  return established ? known[newest] : null;
 }
 
 /**
- * Fills unknown heights evenly between the known ones either side of them.
- * Before the first known height and past the last, that height is held.
+ * Fills unknown heights, from `from` up to `to`, evenly between the known
+ * ones either side of them. Before the first known height and past the
+ * last, that height is held.
  */
 function fillHeights(
   part: TrailSample[],
   altitudes: Array<number | null>,
+  from: number,
+  to: number,
 ): void {
-  let before = -1;
-  for (let index = 0; index <= altitudes.length; index += 1) {
-    const atEnd = index === altitudes.length;
+  let before = from - 1;
+  for (let index = from; index <= to; index += 1) {
+    const atEnd = index === to;
     if (!atEnd && altitudes[index] == null) continue;
-    if (atEnd && before < 0) return;
+    if (atEnd && before < from) return;
     for (let gap = before + 1; gap < index; gap += 1) {
-      if (before < 0) altitudes[gap] = altitudes[index];
+      if (before < from) altitudes[gap] = altitudes[index];
       else if (atEnd) altitudes[gap] = altitudes[before];
       else {
         const share =
@@ -254,19 +280,22 @@ const ALTITUDE_GLITCH_METERS = 300;
  * A part with impossible heights and lone altitude glitches removed, and
  * those and unknown heights filled from their neighbours, copying only the
  * samples that change. The aircraft and its trail both fly these heights,
- * so they stay together.
+ * so they stay together. It is cut in two where its newest readings are
+ * believed though they don't follow from the rest.
  */
-function cleanAltitudes(part: TrailSample[]): TrailSample[] {
+function cleanAltitudes(part: TrailSample[]): TrailSample[][] {
   const altitudes = part.map((sample) => sample.alt);
+  let cut: number | null = null;
   // On the ground a sample's height is 0 wherever it is, not a reading, so
   // each stretch in the air is judged on its own.
   for (let index = 0; index < part.length; index += 1) {
     if (part[index].onGround) continue;
     const from = index;
     while (index < part.length && !part[index].onGround) index += 1;
-    clearBadHeights(part, altitudes, from, index);
+    cut = clearBadHeights(part, altitudes, from, index);
   }
-  fillHeights(part, altitudes);
+  if (cut !== null) fillHeights(part, altitudes, 0, cut);
+  fillHeights(part, altitudes, cut ?? 0, part.length);
   for (let index = 1; index < altitudes.length - 1; index += 1) {
     const before = altitudes[index - 1];
     const value = altitudes[index];
@@ -286,7 +315,8 @@ function cleanAltitudes(part: TrailSample[]): TrailSample[] {
     changed = true;
     return { ...sample, alt: altitudes[index] };
   });
-  return changed ? cleaned : part;
+  const whole = changed ? cleaned : part;
+  return cut === null ? [whole] : [whole.slice(0, cut), whole.slice(cut)];
 }
 
 /** No aircraft averages a climb or descent this fast next to the ground. */
@@ -296,10 +326,17 @@ const MAX_RUNWAY_CLIMB_MPS = 30;
  * Cuts a part where it leaves or meets the ground at an airfield far above
  * sea level. The ground is drawn at 0 and heights in the air are measured
  * from the sea, so a line between them would be a cliff at the runway.
+ *
+ * A landing aircraft still has to get down it, in its last moments in the
+ * air. `flown` is the path it does so on: everything since it last took off.
  */
-function splitAtRaisedGround(part: TrailSample[]): TrailSample[][] {
+function splitAtRaisedGround(part: TrailSample[]): {
+  pieces: TrailSample[][];
+  flown: TrailSample[];
+} {
   const pieces: TrailSample[][] = [];
   let from = 0;
+  let flownFrom = 0;
   for (let index = 1; index < part.length; index += 1) {
     const a = part[index - 1];
     const b = part[index];
@@ -312,31 +349,49 @@ function splitAtRaisedGround(part: TrailSample[]): TrailSample[][] {
     ) {
       pieces.push(part.slice(from, index));
       from = index;
+      if (a.onGround) flownFrom = index;
     }
   }
-  if (from === 0) return [part];
+  if (from === 0) return { pieces: [part], flown: part };
   pieces.push(part.slice(from));
-  return pieces;
+  return { pieces, flown: part.slice(flownFrom) };
 }
 
-/** Splits time-ordered samples into the runs a line may be drawn through. */
-export function splitIntoParts(samples: TrailSample[]): TrailSample[][] {
+/**
+ * Splits time-ordered samples into the runs a line may be drawn through,
+ * and gives the newest run as the aircraft flies it where that differs
+ * (see TrailTrack).
+ */
+export function buildParts(
+  samples: TrailSample[],
+): Pick<TrailTrack, "parts" | "flown"> {
   const parts: TrailSample[][] = [];
+  let flown: TrailSample[] = [];
   let part: TrailSample[] = [];
+  const finish = () => {
+    for (const piece of cleanAltitudes(part)) {
+      const split = splitAtRaisedGround(piece);
+      parts.push(...split.pieces);
+      flown = split.flown;
+    }
+  };
 
   for (const sample of dropPositionSpikes(samples)) {
     const last = part[part.length - 1];
     if (last && (sample.afterGap || !isContinuous(last, sample))) {
-      parts.push(...splitAtRaisedGround(cleanAltitudes(part)));
+      finish();
       part = [];
     }
     part.push(sample);
   }
+  if (part.length > 0) finish();
+  const newest = parts[parts.length - 1];
+  return newest && flown.length > newest.length ? { parts, flown } : { parts };
+}
 
-  if (part.length > 0) {
-    parts.push(...splitAtRaisedGround(cleanAltitudes(part)));
-  }
-  return parts;
+/** Splits time-ordered samples into the runs a line may be drawn through. */
+export function splitIntoParts(samples: TrailSample[]): TrailSample[][] {
+  return buildParts(samples).parts;
 }
 
 /**

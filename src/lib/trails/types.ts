@@ -43,6 +43,13 @@ export type TrailSample = {
 export type TrailTrack = {
   icao24: string;
   parts: TrailSample[][];
+  /**
+   * The newest parts as the aircraft flies them, joined, when a landing at
+   * an airfield far above sea level parts them (see trail-parts). The
+   * aircraft flies down across that break, which no line is drawn over.
+   * Unset, it flies the last part.
+   */
+  flown?: TrailSample[];
   /** Changes whenever `parts` changes, so geometry can be cached on it. */
   revision: number;
   /** True when the parts include fetched history. */

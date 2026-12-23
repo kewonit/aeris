@@ -724,7 +724,10 @@ function joinFor(
     return fresh;
   }
   if (join.lead !== lead) {
-    join.previous = join.lead;
+    // A lead that starts after the old one ended is another stretch, with a
+    // break between them: there is no shape to ease from.
+    const { times } = join.lead;
+    join.previous = times[times.length - 1] < lead.times[0] ? null : join.lead;
     join.lead = lead;
     join.changedAt = now;
   }
@@ -834,15 +837,20 @@ export function buildTrailLayers(params: TrailLayerParams) {
     bodies.push(...geometry.bodies);
 
     const size = params.aircraftSizes.get(flight.icao24);
-    if (!geometry.lead || !size) continue;
+    let lead = geometry.lead;
+    if (!lead || !size) continue;
+    const { approach } = geometry;
+    if (approach) {
+      const { path, colors, times } = approach;
+      const time = params.renderTime;
+      if (time != null && time < times[times.length - 1]) lead = approach;
+      else if (path.length >= 2) {
+        heads.push({ icao24: flight.icao24, path, colors });
+      }
+    }
     const pitch = params.pitchByIcao.get(flight.icao24);
-    let head = buildTrailHead(geometry.lead, flight, size, params, pitch);
-    const join = joinFor(
-      params.cache.joins,
-      flight.icao24,
-      geometry.lead,
-      params.now,
-    );
+    let head = buildTrailHead(lead, flight, size, params, pitch);
+    const join = joinFor(params.cache.joins, flight.icao24, lead, params.now);
     if (head && join.previous) {
       const eased = (params.now - join.changedAt) / JOIN_EASE_MS;
       const old =
