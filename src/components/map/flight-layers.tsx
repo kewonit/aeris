@@ -8,6 +8,7 @@ import { useMap } from "./map";
 import { cameraLngLatAltitude } from "./map-camera";
 import type { FlightState } from "@/lib/opensky";
 import type { TrailTrack } from "@/lib/trails/types";
+import { pollIntervalMs } from "@/lib/flight-api";
 import {
   type Layer,
   type PickingInfo,
@@ -343,7 +344,7 @@ export function FlightLayers({
 
     // Traffic fades in on a blank map, or back in on return to a tab left
     // long enough for it to have moved on.
-    const stale = dataTimestampRef.current === 0 || elapsed > FLIGHT_RENDER_STALE_MS;
+    const stale = dataTimestampRef.current === 0 || elapsed > Math.max(FLIGHT_RENDER_STALE_MS, pollIntervalMs() * 1.5);
     if (
       flights.length > 0 &&
       (!hadTrafficRef.current || (stale && staleResumeRef.current))
@@ -644,7 +645,8 @@ export function FlightLayers({
       // fades it back in where it is, rather than jumping it there.
       if (
         dataTimestampRef.current > 0 &&
-        performance.now() - dataTimestampRef.current > FLIGHT_RENDER_STALE_MS
+        performance.now() - dataTimestampRef.current >
+          Math.max(FLIGHT_RENDER_STALE_MS, pollIntervalMs() * 1.5)
       ) {
         staleResumeRef.current = true;
       }

@@ -4,15 +4,11 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import type { FlightState } from "@/lib/opensky";
 import {
   fetchFlightsByPoint,
+  pollIntervalMs,
+  rateLimitBackoffMs,
   PROVIDER_CHANGE_EVENT,
 } from "@/lib/flight-api";
 import type { City } from "@/lib/cities";
-
-/** Normal polling interval - readsb allows 1 req/s; 5s gives 2× data density at 0.2 req/s. */
-const POLL_INTERVAL_MS = 5_000;
-
-/** Backoff on rate limit (429). */
-const RATE_LIMIT_BACKOFF_MS = 15_000;
 
 /** If tab was hidden longer than this, fetch immediately on resume. */
 const VISIBILITY_RESUME_STALE_MS = 15_000;
@@ -208,8 +204,9 @@ export function useFlights(
 
         if (result.rateLimited) {
           setRateLimited(true);
-          startCountdown(RATE_LIMIT_BACKOFF_MS);
-          scheduleNext(target, RATE_LIMIT_BACKOFF_MS);
+          const backoff = rateLimitBackoffMs();
+          startCountdown(backoff);
+          scheduleNext(target, backoff);
           return;
         }
 
@@ -218,7 +215,7 @@ export function useFlights(
 
         // All circuits open - preserve last-known flights
         if (result.source === "none" && result.flights.length === 0) {
-          scheduleNext(target, POLL_INTERVAL_MS);
+          scheduleNext(target, pollIntervalMs());
           return;
         }
 
@@ -233,7 +230,7 @@ export function useFlights(
           if (emptyStreakRef.current < MAX_EMPTY_STREAK) {
             // Preserve existing flights - schedule next poll normally.
             lastFetchRef.current = Date.now();
-            scheduleNext(target, POLL_INTERVAL_MS);
+            scheduleNext(target, pollIntervalMs());
             return;
           }
         } else {
@@ -250,7 +247,7 @@ export function useFlights(
           if (position) fpvCenterRef.current = position;
         }
 
-        scheduleNext(target, POLL_INTERVAL_MS);
+        scheduleNext(target, pollIntervalMs());
       } catch (err) {
         // Only this fetch's own abort is a cancel: a newer fetch or the hook
         // winding down replaced it and owns the schedule. Anything else,
@@ -258,7 +255,7 @@ export function useFlights(
         if (controller.signal.aborted) return;
         setSource("none");
         setError(err instanceof Error ? err.message : "Unknown error");
-        scheduleNext(target, POLL_INTERVAL_MS);
+        scheduleNext(target, pollIntervalMs());
       } finally {
         if (abortRef.current === controller) setLoading(false);
       }
@@ -286,11 +283,11 @@ export function useFlights(
 
       const elapsed = Date.now() - lastFetchRef.current;
 
-      if (elapsed >= VISIBILITY_RESUME_STALE_MS) {
+      if (elapsed >= Math.max(VISIBILITY_RESUME_STALE_MS, pollIntervalMs())) {
         clearSchedule();
         fetchData(activeCity);
       } else {
-        const remaining = Math.max(1_000, POLL_INTERVAL_MS - elapsed);
+        const remaining = Math.max(1_000, pollIntervalMs() - elapsed);
         clearSchedule();
         scheduleNext(activeCity, remaining);
       }

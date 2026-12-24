@@ -31,6 +31,16 @@ export type ProviderName =
 
 export const PROVIDER_CHANGE_EVENT = "aeris:provider-change";
 
+/** Between polls. readsb allows 1 req/s; 5s gives 2× data density at 0.2 req/s. */
+export function pollIntervalMs(): number {
+  return 5_000;
+}
+
+/** Wait after a rate limit (429). */
+export function rateLimitBackoffMs(): number {
+  return 15_000;
+}
+
 export interface FlightApiFetchResult {
   flights: FlightState[];
   rateLimited: boolean;

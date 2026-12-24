@@ -31,6 +31,8 @@ export {
   getProviderOverride,
   setProviderOverride,
   PROVIDER_CHANGE_EVENT,
+  pollIntervalMs,
+  rateLimitBackoffMs,
   getCircuitState,
   resetAllCircuits,
 } from "./flight-api-client";
